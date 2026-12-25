@@ -1,0 +1,63 @@
+import { batch, computed, effect, signal, type Signal } from "@preact/signals";
+import type { GitStatus, Settings, Workspace } from "../shared/types";
+import { call } from "./api";
+import { toastError } from "./ui/overlays";
+
+export type SidebarView = "explorer" | "search" | "git";
+
+function persisted<T>(key: string, fallback: T): Signal<T> {
+  let start = fallback;
+  try { const raw = localStorage.getItem(key); if (raw !== null) start = JSON.parse(raw); } catch { /* use the default */ }
+  const s = signal<T>(start);
+  effect(() => { localStorage.setItem(key, JSON.stringify(s.value)); });
+  return s;
+}
+
+export const workspace = signal<Workspace | null>(null);
+export const settings = signal<Settings | null>(null);
+export const gitStatus = signal<GitStatus | null>(null);
+
+export const layout = {
+  view: persisted<SidebarView>("view", "explorer"),
+  sidebar: persisted("sidebar", true),
+  chat: persisted("chat", true),
+  bottom: persisted("bottom", false),
+  preview: signal(false),
+  sidebarWidth: persisted("sidebarWidth", 250),
+  chatWidth: persisted("chatWidth", 390),
+  bottomHeight: persisted("bottomHeight", 250),
+  previewWidth: persisted("previewWidth", 420),
+};
+
+/** path -> strongest git letter, for colouring the file tree. */
+export const gitMarks = computed(() => {
+  const marks = new Map<string, string>();
+  for (const f of gitStatus.value?.files ?? []) {
+    const letter = f.conflicted ? "!" : f.work === "?" ? "U" : f.work !== "." ? f.work : f.index;
+    marks.set(f.path, letter);
+    for (let i = f.path.lastIndexOf("/"); i > 0; i = f.path.lastIndexOf("/", i - 1)) marks.set(f.path.slice(0, i), "•");
+  }
+  return marks;
+});
+
+let gitTimer = 0;
+export function refreshGit(delay = 150): void {
+  clearTimeout(gitTimer);
+  gitTimer = window.setTimeout(async () => {
+    if (!workspace.value) { gitStatus.value = null; return; }
+    const root = workspace.value.root;
+    try {
+      const status = await call("git:status");
+      if (workspace.value?.root === root) gitStatus.value = status;
+    } catch (error) { toastError(error); }
+  }, delay);
+}
+
+export async function updateSettings(patch: Partial<Settings>): Promise<boolean> {
+  try { settings.value = await call("settings:set", patch); return true; } catch (error) { toastError(error); return false; }
+}
+
+export const showView = (view: SidebarView) => batch(() => {
+  if (layout.sidebar.value && layout.view.value === view) layout.sidebar.value = false;
+  else { layout.view.value = view; layout.sidebar.value = true; }
+});

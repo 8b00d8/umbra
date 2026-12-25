@@ -1,0 +1,54 @@
+import type { ProviderConfig } from "../../shared/types";
+import { AnthropicProvider } from "./anthropic";
+import { OpenAIProvider } from "./openai";
+
+export interface JsonSchema {
+  type: "object";
+  properties: Record<string, { type: string; description?: string; enum?: string[]; items?: unknown }>;
+  required: string[];
+}
+export interface ToolDef { name: string; description: string; schema: JsonSchema }
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** Raw text when the model produced arguments that are not valid JSON. */
+  invalid?: string;
+  /** Vendor data that must be echoed back (Gemini thought signatures). */
+  extra?: unknown;
+}
+export interface ToolResult { id: string; name: string; content: string; isError: boolean }
+
+/** Provider-neutral history. It is only ever appended to, never edited. */
+export type Message =
+  | { role: "user"; text: string }
+  | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
+  | { role: "tool"; results: ToolResult[] };
+
+export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal }
+export interface TurnHandlers {
+  onText(delta: string): void;
+  onThinking(delta: string): void;
+  onNotice(text: string): void;
+  /** The model has begun writing a tool call; its input is still streaming. */
+  onToolDraft(name: string): void;
+}
+export interface Turn {
+  message: Extract<Message, { role: "assistant" }>;
+  /** Only "tools" means the calls are complete and may run. */
+  stop: "end" | "tools" | "length" | "refusal" | "pause";
+  detail?: string;
+  usage: { input: number; output: number };
+}
+
+export interface Provider {
+  turn(request: TurnRequest, handlers: TurnHandlers): Promise<Turn>;
+  /** One short, tool-free answer. */
+  complete(system: string, prompt: string, signal: AbortSignal): Promise<string>;
+  models(): Promise<string[]>;
+}
+
+export function createProvider(config: ProviderConfig, key: string | null): Provider {
+  return config.kind === "anthropic" ? new AnthropicProvider(config, key) : new OpenAIProvider(config, key);
+}

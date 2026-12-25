@@ -1,0 +1,111 @@
+import type * as T from "./types";
+
+/** Request/response channels. The preload script only forwards names listed in CHANNELS. */
+export interface Api {
+  "ws:pick"(): T.Workspace | null;
+  "ws:open"(path: string): T.Workspace;
+  "ws:current"(): T.Workspace | null;
+  "ws:close"(): void;
+
+  "fs:list"(dir: string): T.Entry[];
+  "fs:read"(path: string): T.FileData;
+  /** Fails with a CONFLICT error when the file changed on disk since `expectedMtime`. */
+  "fs:write"(path: string, content: string, expectedMtime: number | null): number;
+  "fs:create"(path: string, kind: "file" | "dir"): void;
+  "fs:move"(from: string, to: string): void;
+  "fs:trash"(path: string): void;
+  "fs:import"(sources: string[], targetDir: string): string[];
+  "fs:reveal"(path: string): void;
+  "fs:files"(): string[];
+  "fs:search"(options: T.SearchOptions): T.SearchResult;
+  "fs:replace"(options: T.SearchOptions, replacement: string, paths: string[]): T.ReplaceResult;
+
+  "git:status"(): T.GitStatus;
+  "git:init"(): void;
+  "git:diff"(path: string, staged: boolean, origPath?: string): T.DiffContent;
+  "git:stage"(paths: string[]): void;
+  "git:unstage"(paths: string[]): void;
+  "git:discard"(path: string, untracked: boolean): void;
+  "git:commit"(message: string, all: boolean): string;
+  "git:branches"(): T.GitBranch[];
+  "git:switch"(name: string, remote: boolean): void;
+  "git:createBranch"(name: string): void;
+  "git:deleteBranch"(name: string, force: boolean): void;
+  "git:log"(): T.GitCommit[];
+  "git:sync"(action: "push" | "pull" | "fetch"): string;
+  "git:suggestMessage"(): string;
+
+  "term:create"(cols: number, rows: number): { id: string; shell: string };
+  "term:write"(id: string, data: string): void;
+  "term:resize"(id: string, cols: number, rows: number): void;
+  "term:kill"(id: string): void;
+
+  "preview:start"(): string;
+  "preview:external"(url: string): void;
+
+  "settings:get"(): T.Settings;
+  "settings:set"(patch: Partial<T.Settings>): T.Settings;
+  "keys:state"(): Record<string, T.KeyState>;
+  "keys:set"(provider: string, key: string): T.KeyState;
+  "keys:clear"(provider: string): void;
+  "keys:secure"(): boolean;
+
+  "ai:send"(request: T.ChatRequest): void;
+  "ai:continue"(): void;
+  "ai:cancel"(): void;
+  "ai:reset"(): void;
+  "ai:approve"(id: string, decision: T.ApprovalDecision): void;
+  "ai:models"(provider: string): string[];
+  "ai:test"(provider: string): string;
+  "ai:complete"(path: string, before: string, after: string): string;
+  "changes:list"(): T.Change[];
+  "changes:content"(id: string): T.ChangeContent;
+  "changes:apply"(ids: string[]): T.Change[];
+  "changes:reject"(ids: string[]): T.Change[];
+  "changes:undo"(id: string): T.Change;
+
+  "app:dirty"(paths: string[]): void;
+  "app:closeReady"(): void;
+  "app:runCommand"(path: string): string;
+}
+export type Channel = keyof Api;
+
+export const CHANNELS: Channel[] = [
+  "ws:pick", "ws:open", "ws:current", "ws:close",
+  "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:search", "fs:replace",
+  "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
+  "git:createBranch", "git:deleteBranch", "git:log", "git:sync", "git:suggestMessage",
+  "term:create", "term:write", "term:resize", "term:kill",
+  "preview:start", "preview:external",
+  "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
+  "ai:send", "ai:continue", "ai:cancel", "ai:reset", "ai:approve", "ai:models", "ai:test", "ai:complete",
+  "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
+  "app:dirty", "app:closeReady", "app:runCommand",
+];
+
+/** Main -> renderer pushes. */
+export interface Events {
+  "fs:changed": { paths: string[]; bulk: boolean };
+  "git:changed": null;
+  "term:data": { id: string; data: string };
+  "term:exit": { id: string; code: number };
+  "ai:event": T.AgentEvent;
+  "changes:updated": T.Change[];
+  "ws:changed": T.Workspace | null;
+  "menu": string;
+  "app:saveAllAndClose": null;
+  "app:error": string;
+}
+export type EventName = keyof Events;
+export const EVENTS: EventName[] = [
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+];
+
+export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };
+
+export interface Bridge {
+  invoke(channel: string, args: unknown[]): Promise<Envelope>;
+  on(event: string, listener: (payload: unknown) => void): () => void;
+  pathForFile(file: File): string;
+  platform: string;
+}

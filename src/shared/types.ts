@@ -1,0 +1,131 @@
+// Data contracts shared by the main process, preload bridge and renderer.
+// All paths crossing this boundary are POSIX-style and relative to the open folder.
+
+export interface Entry { name: string; path: string; kind: "file" | "dir" }
+
+export interface FileData {
+  path: string;
+  content: string;
+  mtime: number;
+  /** Set when the file cannot be edited as text. */
+  unsupported?: "binary" | "too-large";
+  /** data: URL when the file is a displayable image. */
+  image?: string;
+  size: number;
+}
+
+export interface Workspace { root: string; name: string }
+
+export interface SearchOptions {
+  query: string;
+  regex?: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  glob?: string;
+}
+export interface SearchMatch { line: number; column: number; length: number; text: string }
+export interface SearchFile { path: string; matches: SearchMatch[] }
+export interface SearchResult { files: SearchFile[]; total: number; truncated: boolean }
+export interface ReplaceResult { files: number; replacements: number; failed: { path: string; error: string }[] }
+
+// ---- git -------------------------------------------------------------------
+export interface GitFile {
+  path: string;
+  origPath?: string;
+  /** Staged status letter, "." when unchanged in the index. */
+  index: string;
+  /** Working tree status letter, "." when unchanged, "?" when untracked. */
+  work: string;
+  conflicted: boolean;
+}
+export interface GitStatus {
+  available: boolean;
+  isRepo: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFile[];
+}
+export interface GitBranch { name: string; current: boolean; remote: boolean; upstream: string; subject: string }
+export interface GitCommit { hash: string; short: string; author: string; date: string; subject: string }
+export interface DiffContent { original: string; modified: string; binary: boolean }
+
+// ---- settings --------------------------------------------------------------
+export type ProviderKind = "anthropic" | "openai";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  /** Empty for Anthropic's default endpoint. */
+  baseUrl: string;
+  model: string;
+  effort: Effort;
+}
+export interface Settings {
+  providers: ProviderConfig[];
+  activeProvider: string;
+  /** "review": every edit waits for approval. "auto": only protected files wait. */
+  editMode: "review" | "auto";
+  protectedPatterns: string[];
+  inlineCompletions: boolean;
+  fontSize: number;
+  tabSize: number;
+  wordWrap: boolean;
+  minimap: boolean;
+  recents: string[];
+}
+export type KeyState = "none" | "stored" | "session" | "environment";
+
+// ---- AI --------------------------------------------------------------------
+export type ChatMode = "agent" | "ask";
+export interface Attachment { path: string; startLine?: number; endLine?: number; text?: string }
+export interface ChatRequest {
+  text: string;
+  mode: ChatMode;
+  activeFile?: string;
+  attachments: Attachment[];
+  problems?: string[];
+}
+export interface PlanStep { title: string; status: "pending" | "in_progress" | "completed" }
+
+export type ChangeState = "pending" | "applied" | "rejected" | "undone";
+export interface Change {
+  id: string;
+  path: string;
+  kind: "create" | "modify" | "delete";
+  state: ChangeState;
+  protected: boolean;
+  additions: number;
+  deletions: number;
+  /** Why the last attempt to apply or undo failed. */
+  error?: string;
+}
+export interface ChangeContent { change: Change; before: string; after: string }
+
+export type ApprovalDecision = "allow" | "allow-session" | "apply-and-allow" | "deny";
+export interface Approval {
+  id: string;
+  kind: "command" | "read-secret";
+  detail: string;
+  reason?: string;
+}
+
+export type ToolStatus = "running" | "ok" | "error" | "denied" | "cancelled";
+export type StopReason = "done" | "cancelled" | "step-limit" | "refused" | "truncated" | "error";
+export type AgentEvent =
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  | { type: "notice"; text: string }
+  | { type: "tool-start"; id: string; name: string; title: string }
+  | { type: "tool-output"; id: string; chunk: string }
+  | { type: "tool-end"; id: string; status: ToolStatus; title: string; summary: string }
+  | { type: "plan"; steps: PlanStep[] }
+  | { type: "approval"; approval: Approval }
+  | { type: "approval-closed"; id: string }
+  | { type: "usage"; input: number; output: number }
+  | { type: "end"; reason: StopReason; message?: string };
+
+export interface PreviewMessage { level: "error" | "warn" | "log"; text: string }

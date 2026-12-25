@@ -1,0 +1,25 @@
+/** Keyword and snippet completion for languages without a built-in language service. */
+const w = (s: string) => s.split(" ");
+export const KEYWORDS: Record<string, string[]> = {
+  python: w("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield print len range str int float list dict set tuple enumerate zip map filter sorted sum min max open isinstance super self property staticmethod classmethod"),
+  swift: w("actor any as associatedtype async await break case catch class continue default defer deinit do else enum extension fallthrough fileprivate final for func guard if import in init inout internal is let mutating nil open override private protocol public repeat rethrows return self some static struct subscript super switch throw throws try typealias var weak where while String Int Double Bool Array Dictionary Set Optional Result print @State @Binding @Observable @MainActor @main View Text VStack HStack ZStack Button NavigationStack List ForEach"),
+  go: w("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false string int error byte rune bool append len cap make new panic recover"),
+  rust: w("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while String Vec Option Some None Result Ok Err Box println!"),
+  java: w("abstract boolean break case catch class continue default do double else enum extends final finally float for if implements import instanceof int interface long new null package private protected public record return static String super switch this throw throws try var void while"),
+  kotlin: w("abstract as break by class companion continue data do else enum false final for fun if import in interface internal is lateinit null object open override package private protected public return sealed super suspend this throw true try typealias val var when while"),
+  c: w("break case char const continue default do double else enum extern float for goto if inline int long return short signed sizeof static struct switch typedef union unsigned void volatile while #include #define NULL printf malloc free"),
+  cpp: w("auto bool break case catch char class const constexpr continue default delete do double else enum explicit false float for friend if inline int long namespace new noexcept nullptr operator override private protected public return static struct switch template this throw true try typename using virtual void while std::string std::vector std::cout std::unique_ptr #include"),
+  ruby: w("begin break case class def do else elsif end ensure false for if in module next nil not or raise redo rescue retry return self super then true unless until when while yield puts require attr_accessor"),
+  php: w("abstract array as break case catch class const continue default do echo else elseif extends false final finally fn for foreach function if implements interface match namespace new null private protected public return static switch this throw true try use var while"),
+  shell: w("if then elif else fi for in do done while until case esac function return local export echo printf read exit set source cd test"),
+};
+export const SNIPPETS: Record<string, [string, string][]> = {
+  python: [["def", "def ${1:name}(${2}):\n    ${0:pass}"], ["class", "class ${1:Name}:\n    def __init__(self${2}):\n        ${0:pass}"], ["ifmain", 'if __name__ == "__main__":\n    ${0:main()}'], ["for", "for ${1:item} in ${2:items}:\n    ${0:pass}"], ["try", "try:\n    ${1:pass}\nexcept ${2:Exception} as error:\n    ${0:raise}"], ["with", 'with open(${1:path}) as file:\n    ${0:pass}']],
+  swift: [["func", "func ${1:name}(${2}) {\n    ${0}\n}"], ["struct", "struct ${1:Name} {\n    ${0}\n}"], ["guardlet", "guard let ${1:value} else {\n    ${0:return}\n}"], ["view", "struct ${1:Name}View: View {\n    var body: some View {\n        ${0:Text(\"Hello\")}\n    }\n}"], ["docatch", "do {\n    try ${1}\n} catch {\n    ${0:print(error)}\n}"]],
+  go: [["func", "func ${1:name}(${2}) ${3:error} {\n\t${0}\n}"], ["iferr", "if err != nil {\n\t${0:return err}\n}"], ["struct", "type ${1:Name} struct {\n\t${0}\n}"]],
+  rust: [["fn", "fn ${1:name}(${2}) {\n    ${0}\n}"], ["impl", "impl ${1:Type} {\n    ${0}\n}"], ["match", "match ${1:value} {\n    ${2:_} => ${0},\n}"], ["test", "#[test]\nfn ${1:name}() {\n    ${0}\n}"]],
+  java: [["main", "public static void main(String[] args) {\n    ${0}\n}"], ["sout", "System.out.println(${0});"]],
+  cpp: [["main", "int main() {\n    ${0}\n    return 0;\n}"], ["for", "for (const auto& ${1:item} : ${2:items}) {\n    ${0}\n}"]],
+  c: [["main", "int main(void) {\n    ${0}\n    return 0;\n}"]],
+  shell: [["if", "if [[ ${1:condition} ]]; then\n  ${0}\nfi"], ["for", "for ${1:item} in ${2:items}; do\n  ${0}\ndone"]],
+};

@@ -1,0 +1,39 @@
+import { Menu, type MenuItemConstructorOptions as Item } from "electron";
+import type { App } from "./main";
+
+/** Shortcuts live here so that they work wherever the focus is, including inside the preview. */
+export function buildMenu(app: App): void {
+  const mac = process.platform === "darwin";
+  const cmd = (label: string, id: string, accelerator?: string): Item => ({ label, id, accelerator, click: () => app.emit("menu", id) });
+  const sep: Item = { type: "separator" };
+  const template: Item[] = [
+    ...(mac ? [{ label: "Umbra", submenu: [{ role: "about" }, sep, cmd("Settings…", "settings.open", "Cmd+,"), sep, { role: "services" }, sep, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, sep, { role: "quit" }] } as Item] : []),
+    { label: "File", submenu: [
+      cmd("New File…", "file.new", "CmdOrCtrl+N"), cmd("Open Folder…", "folder.open", "CmdOrCtrl+O"), cmd("Close Folder", "folder.close"), sep,
+      cmd("Save", "file.save", "CmdOrCtrl+S"), cmd("Save All", "file.saveAll", "CmdOrCtrl+Alt+S"), sep,
+      cmd("Close Tab", "tab.close", "CmdOrCtrl+W"),
+      ...(mac ? [] : [cmd("Settings…", "settings.open", "Ctrl+,"), sep, { role: "quit" } as Item]),
+    ] },
+    { label: "Edit", submenu: [
+      { role: "undo" }, { role: "redo" }, sep, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }, sep,
+      cmd("Find", "editor.find", "CmdOrCtrl+F"), cmd("Replace", "editor.replace", mac ? "Cmd+Alt+F" : "Ctrl+H"),
+      cmd("Find in Project", "view.search", "CmdOrCtrl+Shift+F"), cmd("Format Document", "editor.format", "Shift+Alt+F"),
+    ] },
+    { label: "View", submenu: [
+      cmd("Command Palette…", "palette.commands", "CmdOrCtrl+Shift+P"), cmd("Go to File…", "palette.files", "CmdOrCtrl+P"), sep,
+      cmd("Explorer", "view.explorer", "CmdOrCtrl+Shift+E"), cmd("Source Control", "view.git", "CmdOrCtrl+Shift+G"),
+      cmd("Toggle Sidebar", "view.sidebar", "CmdOrCtrl+B"), cmd("Toggle Terminal", "view.terminal", "CmdOrCtrl+J"),
+      cmd("Toggle Preview", "view.preview", "CmdOrCtrl+Shift+V"), cmd("Toggle Assistant", "view.chat", "CmdOrCtrl+L"), sep,
+      cmd("Zoom In Editor", "editor.zoomIn", "CmdOrCtrl+="), cmd("Zoom Out Editor", "editor.zoomOut", "CmdOrCtrl+-"),
+      { role: "togglefullscreen" }, { role: "toggleDevTools" },
+    ] },
+    { label: "Assistant", submenu: [
+      cmd("Ask About Selection", "ai.selection", "CmdOrCtrl+K"), cmd("New Chat", "ai.new", "CmdOrCtrl+Shift+N"), sep,
+      cmd("Explain", "ai.explain"), cmd("Fix Problems", "ai.fix"), cmd("Refactor", "ai.refactor"), cmd("Suggest Improvements", "ai.improve"), sep,
+      cmd("Accept All Changes", "ai.acceptAll"), cmd("Reject All Changes", "ai.rejectAll"),
+    ] },
+    { label: "Run", submenu: [cmd("Run Current File", "run.file", "CmdOrCtrl+R"), cmd("New Terminal", "terminal.new", "Ctrl+Shift+`")] },
+    { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, ...(mac ? [sep, { role: "front" } as Item] : [])] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}

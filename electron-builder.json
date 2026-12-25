@@ -1,0 +1,23 @@
+{
+  "appId": "dev.umbra.editor",
+  "productName": "Umbra",
+  "directories": { "output": "release", "buildResources": "build" },
+  "files": ["dist/**", "package.json", "!node_modules/node-pty/{src,deps,third_party,scripts,typings,binding.gyp}", "!**/*.map", "!**/*.pdb", "!**/*.test.js", "!node_modules/node-addon-api", "!node_modules/node-pty/node-addon-api"],
+  "asarUnpack": ["node_modules/node-pty/**"],
+  "npmRebuild": false,
+  "electronLanguages": ["en"],
+  "electronFuses": { "runAsNode": false, "enableNodeOptionsEnvironmentVariable": false, "enableNodeCliInspectArguments": false, "onlyLoadAppFromAsar": true },
+  "mac": {
+    "category": "public.app-category.developer-tools",
+    "icon": "build/icon.png",
+    "target": ["dmg", "zip"],
+    "identity": "-",
+    "hardenedRuntime": false,
+    "gatekeeperAssess": false,
+    "minimumSystemVersion": "13.0",
+    "darkModeSupport": true,
+    "files": ["!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
+    "extendInfo": { "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
+  },
+  "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"] }
+}

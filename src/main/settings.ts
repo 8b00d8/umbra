@@ -1,0 +1,132 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { KeyState, ProviderConfig, Settings } from "../shared/types";
+import { UserError } from "./errors";
+
+export const DEFAULTS: Settings = {
+  providers: [
+    { id: "anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "", model: "claude-opus-5-6", effort: "medium" },
+    { id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", model: "", effort: "medium" },
+    { id: "gemini", name: "Google Gemini", kind: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "", effort: "medium" },
+    { id: "openrouter", name: "OpenRouter", kind: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "", effort: "medium" },
+    { id: "ollama", name: "Ollama (local)", kind: "openai", baseUrl: "http://localhost:11434/v1", model: "", effort: "medium" },
+    { id: "lmstudio", name: "LM Studio (local)", kind: "openai", baseUrl: "http://localhost:1234/v1", model: "", effort: "medium" },
+  ],
+  activeProvider: "anthropic",
+  editMode: "review",
+  protectedPatterns: [".env*", "*.pem", "*.key", "package.json", "*lock*", "Package.swift", "*.xcodeproj/**", "Dockerfile", ".github/**", "tsconfig*.json", "pyproject.toml", "Cargo.toml"],
+  inlineCompletions: false,
+  fontSize: 13,
+  tabSize: 2,
+  wordWrap: false,
+  minimap: false,
+  recents: [],
+};
+
+function writeJson(file: string, value: unknown, mode = 0o600) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file + ".tmp", JSON.stringify(value, null, 2), { mode });
+  renameSync(file + ".tmp", file);
+}
+function readJson(file: string): any { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } }
+
+export class SettingsStore {
+  private data: Settings;
+  constructor(private file: string) {
+    const saved = readJson(file);
+    this.data = { ...structuredClone(DEFAULTS), ...pick(saved) };
+    // Presets added in later versions appear for existing users.
+    for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id)) this.data.providers.push({ ...p });
+  }
+  get(): Settings { return structuredClone(this.data); }
+  set(patch: Partial<Settings>): Settings {
+    const next = { ...this.data, ...pick(patch) };
+    for (const p of next.providers) checkBaseUrl(p);
+    if (!next.providers.some((p) => p.id === next.activeProvider)) next.activeProvider = next.providers[0]?.id ?? "anthropic";
+    next.fontSize = Math.min(32, Math.max(8, next.fontSize));
+    next.tabSize = Math.min(8, Math.max(1, next.tabSize));
+    writeJson(this.file, next);
+    this.data = next;
+    return this.get();
+  }
+  provider(id = this.data.activeProvider): ProviderConfig {
+    const found = this.data.providers.find((p) => p.id === id);
+    if (!found) throw new UserError(`Unknown AI provider: ${id}`);
+    return { ...found };
+  }
+}
+
+/** Keeps known keys whose type matches the default, so a damaged file or bad patch cannot break the app. */
+function pick(input: Record<string, any>): Partial<Settings> {
+  const out: Record<string, unknown> = {};
+  for (const [key, fallback] of Object.entries(DEFAULTS)) {
+    const value = input?.[key];
+    if (value === undefined || typeof value !== typeof fallback || Array.isArray(value) !== Array.isArray(fallback)) continue;
+    if (typeof value === "number" && !Number.isFinite(value)) continue;
+    if (key === "providers") {
+      out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind));
+    } else out[key] = value;
+  }
+  return out as Partial<Settings>;
+}
+
+export function isLoopback(url: URL): boolean { return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); }
+
+function checkBaseUrl(p: ProviderConfig) {
+  if (!p.baseUrl && p.kind === "anthropic") return;
+  let url: URL;
+  try { url = new URL(p.baseUrl); } catch { throw new UserError(`${p.name}: "${p.baseUrl}" is not a valid address`); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url))) {
+    throw new UserError(`${p.name}: use https. Plain http would send your code and API key unencrypted, so it is only allowed for this computer.`);
+  }
+}
+
+export interface Cipher { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string }
+
+/** API keys, encrypted with a key held in the macOS Keychain. Plaintext keys never reach the disk or the UI. */
+export class KeyStore {
+  private stored: Record<string, string>;
+  private session = new Map<string, string>();
+  constructor(private file: string, private cipher: Cipher) { this.stored = readJson(file); }
+
+  secure(): boolean { return this.cipher.available(); }
+  set(provider: string, key: string): KeyState {
+    const clean = key.trim();
+    if (!clean) throw new UserError("Enter an API key");
+    if (/[^\x21-\x7e]/.test(clean)) throw new UserError("That does not look like an API key: it contains spaces or special characters");
+    if (!this.cipher.available()) { this.session.set(provider, clean); return "session"; }
+    this.stored = { ...this.stored, [provider]: this.cipher.encrypt(clean).toString("base64") };
+    writeJson(this.file, this.stored);
+    this.session.delete(provider);
+    return "stored";
+  }
+  clear(provider: string): void {
+    this.session.delete(provider);
+    const { [provider]: _removed, ...rest } = this.stored;
+    this.stored = rest;
+    writeJson(this.file, rest);
+  }
+  get(provider: ProviderConfig): string | null {
+    const live = this.session.get(provider.id);
+    if (live) return live;
+    const saved = this.stored[provider.id];
+    if (saved) {
+      try { return this.cipher.decrypt(Buffer.from(saved, "base64")); }
+      catch { throw new UserError(`The saved ${provider.name} key could not be decrypted. Enter it again in Settings.`); }
+    }
+    return fromEnv(provider);
+  }
+  state(provider: ProviderConfig): KeyState {
+    if (this.session.has(provider.id)) return "session";
+    if (this.stored[provider.id]) return "stored";
+    return fromEnv(provider) ? "environment" : "none";
+  }
+}
+
+/** Environment keys are used only with the vendor's own endpoint, never a custom one. */
+function fromEnv(p: ProviderConfig): string | null {
+  const preset = DEFAULTS.providers.find((d) => d.id === p.id);
+  if (!preset || preset.baseUrl !== p.baseUrl) return null;
+  const name = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" }[p.id];
+  return (name && process.env[name]) || null;
+}
