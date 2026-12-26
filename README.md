@@ -23,9 +23,28 @@ The app is signed ad hoc, not notarized. A copy you build yourself opens normall
 
 The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Chat** and **Editor** at the top switch between this and a classic editor layout (⇧⌘L). Chats can be renamed and exported as Markdown from their ⋯ menu.
 
-- **Every AI can operate the app.** It can open files and pictures, look at what is open, show the web preview, show or hide panels, close tabs and switch layouts. It is told what really happened, including when something did not work.
+- **Every AI can operate the app.** It sees what is open and selected, problems in open files, the terminal and errors of the web preview. It can type in the terminal, open files and pictures, show or hide panels, change how the app looks, go to another project, and open or quit apps on your Mac. It is told what really happened, including when something did not work.
 - **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.
 - **No project needed.** Pick an AI on the first screen and Umbra uses a folder named `Umbra` in your home folder.
+
+### Several projects at once
+
+Each open folder has a tab at the top, with its own chat, AI, files and terminal. All of them keep working while you look at another one. A dot shows what the AI there is doing: pulsing violet is working, amber needs your answer, green is done. Umbra also tells you when another project finishes or needs you.
+
+| | |
+| --- | --- |
+| Open another project | **+** beside the tabs, or ⌘O |
+| Go to a project | click its tab, ⌘1 to ⌘9, ⌃Tab for the next one, or ⇧⌘J to search by name |
+
+Open projects come back the next time you start Umbra. A project is only loaded when you first look at it.
+
+### Local AIs
+
+The chat of an AI on your computer looks like a console. Umbra sends it only what a message needs: a greeting or a general question goes without tools, project files or long rules, so the answer starts quickly. It gets everything when the message is about your files, the app or the internet. **Fast** under the message box answers right away; click it for **Thinks first**, which is slower and better for hard work. If a local AI explains what you could type instead of doing it, Umbra tells it to do the work itself.
+
+### Internet
+
+AIs can search the web and read pages. No key is needed: searches go to DuckDuckGo, or to Wikipedia when DuckDuckGo does not answer. A page is opened without asking when you named it or it came from a search or another page. An address that the AI made up is shown to you first, because it could carry your data to a stranger. Addresses on your computer or in your home network are never read this way. Turn all of this off in Settings → Permissions.
 
 ### Together
 
@@ -43,7 +62,7 @@ An AI can also ask another one while it works. If the question would leave this 
 
 ### Claude Code
 
-Claude Code has its own screen. It is your own installed `claude` program, signed in with your own Claude account, so it needs no API key. Umbra gives it the same controls through a small MCP server that only listens on your computer and needs a token that changes on every start. Those controls are pre-approved; everything else follows your Claude Code permissions, and its edits are written directly instead of going through Umbra's review list. Umbra never reads its sign-in. If it is missing, the screen offers Anthropic's install command.
+Claude Code has its own screen. It is your own installed `claude` program, signed in with your own Claude account, so it needs no API key. Umbra gives it the same controls through a small MCP server that only listens on your computer and needs a token that changes on every start. Those controls are pre-approved, but Umbra still asks before anything risky is typed into the terminal or an app is quit; everything else follows your Claude Code permissions, and its edits are written directly instead of going through Umbra's review list. Umbra never reads its sign-in. If it is missing, the screen offers Anthropic's install command.
 
 ## Connect the other AIs
 
@@ -56,7 +75,7 @@ Open **Settings** (⌘,), choose a provider, and paste its key.
 | Ollama, LM Studio | No key. Start the local server; Umbra lists its models and picks the loaded one. Use a model that supports tool calling |
 | Any OpenAI-compatible server | Its address, plus a key if it needs one |
 
-Local models get extra instructions to act through tools (`list_files`, `open_file`, `read_file` and so on) instead of asking. For Ollama, Umbra requests a 16,384-token context, because Ollama's usual default of 4,096 is too small for a coding assistant. Very small models (about 3B) still make mistakes; 7B or larger is recommended.
+Local models get extra instructions to act through tools (`list_files`, `open_file`, `read_file` and so on) instead of asking. For Ollama, Umbra requests a 16,384-token context (32,768 with more than 30 GB of memory), because Ollama's usual default of 4,096 is too small for a coding assistant. Very small models (about 3B) still make mistakes; 7B or larger is recommended.
 
 For Anthropic, requests that the model's safety system declines may be answered by another Claude model (server-side fallback). The chat says so when it happens.
 
@@ -64,11 +83,13 @@ Keys are encrypted with a key in the macOS Keychain. macOS may ask for permissio
 
 ## How AI edits work
 
-1. The AI reads and searches the project, then proposes edits. Proposals are held in memory, not on disk.
-2. You review diffs and accept or reject each file, or all at once. An edit is refused if the file changed in the meantime or has unsaved edits, and accepted edits can be undone.
-3. Every shell command needs approval. Reading files that usually hold secrets (`.env`, keys) needs approval too.
+Choose how much the AI may do alone, under the message box:
 
-"Write immediately" mode skips step 2 except for files matching the protected patterns in Settings. Unreviewed edits are not kept after you quit.
+- **Smart** (default). Edits are written at once and can be undone; protected files, such as `package.json` and `.env`, wait for your review. Harmless commands run without a question: looking around (`cd`, `ls`, `git status`, reading ordinary files of the project) and making new folders and empty files in the project. Everything else asks, such as deleting, moving, installing, running programs, or anything Umbra does not fully understand. Plain code in `src/main/ai/safety.ts` decides this, not the AI.
+- **Asks first.** Every edit waits as a diff, and every command asks.
+- **Read only.** The AI answers and changes nothing.
+
+In every mode, an edit is refused if the file changed in the meantime or has unsaved edits, and reading files that usually hold secrets (`.env`, keys) needs approval. Unreviewed edits are not kept after you quit.
 
 Chats are saved as plain files in the app's own folder (`~/Library/Application Support/Umbra/chats`), readable only by your user account. Contents of files that usually hold secrets are left out, but anything else in a chat, such as command output or a key you type yourself, is stored as it is. Deleting a chat removes its file.
 
@@ -99,4 +120,5 @@ To add an AI provider with its own protocol, implement `Provider` in `src/main/a
 - Full language intelligence (types, go to definition, errors) covers TypeScript, JavaScript, JSON, HTML and CSS. Other languages get highlighting plus keyword, snippet and word completion.
 - TypeScript does not load types from `node_modules`, so errors about missing packages are hidden.
 - Files must be UTF-8 and at most 5 MB to be edited.
-- One window and one folder at a time.
+- One window. Every open project that you have looked at uses memory of its own.
+- Quitting apps works on macOS only.

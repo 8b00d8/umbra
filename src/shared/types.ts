@@ -63,6 +63,8 @@ export interface ProviderConfig {
   baseUrl: string;
   model: string;
   effort: Effort;
+  /** Local models: think before answering. Better on hard work, much slower. */
+  think?: boolean;
 }
 export interface AiProfile { instructions: string; memory: string }
 export interface ModelInfo { id: string; /** In memory and ready to answer. Only local servers report it. */ loaded?: boolean }
@@ -71,6 +73,12 @@ export interface Settings {
   activeProvider: string;
   /** "review": every edit waits for approval. "auto": only protected files wait. */
   editMode: "review" | "auto";
+  /** Harmless commands run without asking. The rest always asks. */
+  smartCommands: boolean;
+  /** AIs may search the internet and read web pages. */
+  web: boolean;
+  /** Folders that are open, each with the AI last used in it. */
+  openProjects: OpenProject[];
   protectedPatterns: string[];
   inlineCompletions: boolean;
   fontSize: number;
@@ -87,6 +95,9 @@ export interface Settings {
   quickKey: boolean;
   recents: string[];
 }
+export interface OpenProject { root: string; ai: string }
+/** An open folder, as its tab shows it. */
+export interface ProjectTab { root: string; name: string; active: boolean; state: "idle" | "working" | "waiting" | "done" }
 export interface SavedPrompt { name: string; text: string }
 export interface ChatHit { meta: ChatMeta; /** The words around the match, or empty when the title matched. */ snippet: string }
 export type KeyState = "none" | "stored" | "session" | "environment";
@@ -168,6 +179,7 @@ export interface ChatView { meta: ChatMeta | null; items: ChatItem[] }
 export type UiAction =
   | { type: "open-file"; path: string; line?: number }
   | { type: "show-image"; path: string }
+  | { type: "confirm"; command: string }
   | { type: "control"; action: string; target?: string };
 export interface ClaudeCodeStatus { path: string | null }
 

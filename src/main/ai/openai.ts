@@ -46,14 +46,37 @@ export class OpenAIProvider implements Provider {
     return this.config.model;
   }
 
+  async warm(): Promise<void> {}
+
+  /** What tells LM Studio to answer without thinking, for a model that can do both. */
+  private quiet: { model: string; body: object } | null = null;
+  private async withoutThinking(model: string): Promise<object> {
+    if (this.quiet?.model === model) return this.quiet.body;
+    const list = (await this.local("/api/v1/models"))?.models;
+    const entry = Array.isArray(list) ? list.find((m: any) => m.key === model || (m.loaded_instances ?? []).some((i: any) => i.id === model)) : null;
+    const options: unknown = entry?.capabilities?.reasoning?.allowed_options;
+    const body = !Array.isArray(options) ? {} : options.includes("off") ? { reasoning_effort: "none" } : options.includes("low") ? { reasoning_effort: "low" } : {};
+    this.quiet = { model, body };
+    return body;
+  }
+
   async turn(request: TurnRequest, on: TurnHandlers): Promise<Turn> {
-    const res = await this.request("/chat/completions", {
+    const calm = this.config.id === "lmstudio" && (request.fast || !this.config.think), quiet = calm ? await this.withoutThinking(this.model()) : {};
+    const send = (extra: object) => this.request("/chat/completions", {
+      ...extra,
       model: this.model(),
       stream: true,
       stream_options: { include_usage: true },
       messages: [{ role: "system", content: request.system }, ...request.messages.flatMap(toOpenAI)],
       ...(request.tools.length && { tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) }),
     }, request.signal);
+    let res: Response;
+    try { res = await send(quiet); }
+    catch (error) {
+      if (!Object.keys(quiet).length || request.signal.aborted) throw error;
+      res = await send({}); // a version that does not know the switch
+      this.quiet = { model: this.model(), body: {} };
+    }
 
     // Some local models write a tool call as text. Text that starts like one is held back until it is clear what it is.
     const known = isLocal(this.config) ? new Set(request.tools.map((t) => t.name)) : null;
@@ -124,14 +147,17 @@ export class OpenAIProvider implements Provider {
     return ids.filter((id) => !state.embeddings.has(id)).map((id) => ({ id, loaded: state.loaded.has(id) }));
   }
 
+  /** Reads from the app's own API. Null when it does not answer. */
+  private async local(path: string): Promise<any> {
+    try {
+      const res = await fetch(new URL(path, this.config.baseUrl), { redirect: "error", signal: AbortSignal.timeout(3000), headers: this.key ? { authorization: `Bearer ${this.key}` } : {} });
+      return res.ok ? await res.json() : null;
+    } catch { return null; }
+  }
+
   /** Which models are in memory, from the app's own API. Null when it cannot say; the plain list still works then. */
   private async localState(): Promise<{ loaded: Set<string>; embeddings: Set<string> } | null> {
-    const get = async (path: string): Promise<any> => {
-      try {
-        const res = await fetch(new URL(path, this.config.baseUrl), { redirect: "error", signal: AbortSignal.timeout(3000), headers: this.key ? { authorization: `Bearer ${this.key}` } : {} });
-        return res.ok ? await res.json() : null;
-      } catch { return null; }
-    };
+    const get = (path: string) => this.local(path);
     if (this.config.id !== "ollama") { // LM Studio
       const list = (await get("/api/v0/models"))?.data;
       if (Array.isArray(list)) return { loaded: new Set(list.filter((m) => m.state === "loaded").map((m) => String(m.id))), embeddings: new Set(list.filter((m) => m.type === "embeddings").map((m) => String(m.id))) };

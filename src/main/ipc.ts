@@ -7,14 +7,15 @@ import path from "node:path";
 import { groupItems, toMarkdown } from "../shared/chat";
 import { imageSource } from "./ai/app-tools";
 import { findClaude } from "./claude-code";
-import type { App, Project } from "./main";
+import { isLocal } from "./settings";
+import type { App, Main, Project } from "./main";
 import { UserError, messageOf } from "./errors";
 import { replaceAll, search } from "./search";
 import { runCommandFor } from "./terminal";
 
 type Handlers = { [K in keyof Api]: (...args: Parameters<Api[K]>) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>> };
 
-export function registerIpc(app: App, origin: string): void {
+function handlersFor(app: App): Handlers {
   const project = (): Project => {
     if (!app.project) throw new UserError("Open a folder first");
     return app.project;
@@ -23,19 +24,22 @@ export function registerIpc(app: App, origin: string): void {
   const background = (run: Promise<void>) => { run.catch((error) => app.emit("ai:event", { type: "end", reason: "error", message: messageOf(error) })); };
   let completion: AbortController | null = null;
 
-  const handlers: Handlers = {
+  return {
     "ws:pick": async () => {
       const result = await dialog.showOpenDialog(app.window, { properties: ["openDirectory", "createDirectory"], buttonLabel: "Open" });
-      return result.canceled ? null : app.open(result.filePaths[0]!).info;
+      return result.canceled ? null : app.main.openFolder(result.filePaths[0]!, app).info;
     },
-    "ws:open": (p) => app.open(p).info,
+    "ws:open": (p) => app.main.openFolder(p, app).info,
+    "projects:list": () => app.main.list(),
+    "projects:open": (root) => { app.main.openFolder(root, app); },
+    "projects:close": (root) => app.main.askToClose(root),
     "ws:current": () => app.project?.ws.info ?? null,
-    "ws:close": () => { app.closeProject(); app.window.setTitle("Umbra"); app.emit("ws:changed", null); },
+    "ws:close": () => app.main.close(app),
 
     "ws:home": () => {
       const home = path.join(process.env.UMBRA_HOME ?? os.homedir(), "Umbra");
       mkdirSync(home, { recursive: true });
-      return app.open(home).info;
+      return app.main.openFolder(home, app).info;
     },
 
     "fs:list": (dir) => project().ws.list(dir),
@@ -90,7 +94,8 @@ export function registerIpc(app: App, origin: string): void {
     "settings:set": (patch) => {
       if (patch.activeProvider && patch.activeProvider !== app.settings.get().activeProvider && app.project?.agent.busy) throw new UserError("The AI is still working. Stop it before switching to another one.");
       const next = app.settings.set(patch);
-      if (patch.quickKey !== undefined) app.updateQuickKey();
+      if (patch.quickKey !== undefined) app.main.updateQuickKey();
+      app.main.share(app);
       return next;
     },
     "keys:state": () => Object.fromEntries(app.settings.get().providers.map((p) => [p.id, app.keys.state(p)])),
@@ -148,7 +153,8 @@ export function registerIpc(app: App, origin: string): void {
       return true;
     },
     "chats:search": (query) => app.project?.chats.search(query) ?? [],
-    "app:quickKey": () => app.quick,
+    "app:quickKey": () => app.main.quick,
+    "ai:warm": async () => { const p = app.settings.provider(); if (isLocal(p) && p.model) await app.provider().warm?.(); },
     "group:get": () => app.groupView(),
     "group:ask": (question, ais) => { if (project().team.busy) throw new UserError("The AIs are still answering"); background(project().team.start(question, ais)); },
     "group:combine": (by) => background(project().team.combine(by)),
@@ -167,15 +173,23 @@ export function registerIpc(app: App, origin: string): void {
     "changes:reject": (ids) => project().changes.reject(ids),
     "changes:undo": (id) => project().changes.undo(id),
 
-    "app:dirty": (paths) => { app.dirty = paths; app.window.setDocumentEdited(paths.length > 0); },
-    "app:closeReady": () => app.finishClose(),
+    "app:dirty": (paths) => { app.dirty = paths; app.main.updateEdited(); },
+    "app:closeReady": () => app.main.saved(app),
     "app:runCommand": (p) => runCommandFor(project().ws.rel(p)),
   };
 
+}
+
+export function registerIpc(main: Main, origin: string): void {
+  const made = new WeakMap<App, Handlers>();
   for (const channel of CHANNELS) {
     ipcMain.handle(channel, async (event, ...args): Promise<Envelope> => {
       // Only the app's own top frame may call in; a page shown in the preview never can.
       if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame?.url.startsWith(origin + "/")) return { ok: false, error: "Not allowed" };
+      const app = main.byContents(event.sender);
+      if (!app) return { ok: false, error: "This project is closed" };
+      if (!made.has(app)) made.set(app, handlersFor(app));
+      const handlers = made.get(app)!;
       try { return { ok: true, value: await (handlers[channel] as (...a: unknown[]) => unknown)(...args) }; }
       catch (error) { return { ok: false, error: messageOf(error), code: error instanceof UserError ? error.code : undefined }; }
     });

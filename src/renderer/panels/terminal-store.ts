@@ -113,6 +113,21 @@ export async function runInTerminal(command: string, enter = true): Promise<void
   showTerminal();
   const current = sessions.value.find((s) => s.id === activeSession.value && !s.exited);
   const s = current ?? await newTerminal();
+  // A shell that is still starting would show the command before its prompt.
+  if (!current) for (let i = 0; i < 20 && !terminalText(1); i++) await new Promise((r) => setTimeout(r, 100));
   await call("term:write", s.id, command + (enter ? "\r" : ""));
   s.term.focus();
+}
+/** What the terminal in front shows, without the empty lines at its end. */
+export function terminalText(lines: number): string {
+  const buffer = sessions.value.find((s) => s.id === activeSession.value)?.term.buffer.active;
+  if (!buffer) return "";
+  const out: string[] = [];
+  for (let i = 0; i < buffer.length; i++) {
+    const line = buffer.getLine(i);
+    if (!line) continue;
+    if (line.isWrapped && out.length) out[out.length - 1] += line.translateToString(true); else out.push(line.translateToString(true));
+  }
+  while (out.length && !out.at(-1)!.trim()) out.pop();
+  return out.slice(-lines).join("\n");
 }

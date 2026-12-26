@@ -30,7 +30,7 @@ export class ClaudeCodeLink {
   private token = randomBytes(32).toString("hex");
   private config: string;
   constructor(dir: string, private tools: ToolDef[], private run: (name: string, input: Record<string, unknown>) => Promise<string>) {
-    this.config = path.join(dir, "claude-code-mcp.json");
+    this.config = path.join(dir, `mcp-${randomBytes(6).toString("hex")}.json`);
   }
 
   /** Program and arguments that start Claude Code with the app's tools. */

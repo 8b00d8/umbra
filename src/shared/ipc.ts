@@ -8,6 +8,11 @@ export interface Api {
   "ws:close"(): void;
   /** Opens Umbra's own folder, for chatting without a project. */
   "ws:home"(): T.Workspace;
+  "projects:list"(): T.ProjectTab[];
+  /** Shows a project, opening it first if needed. The others keep working. */
+  "projects:open"(root: string): void;
+  /** Asks the project itself, which may have unsaved work. */
+  "projects:close"(root: string): void;
 
   "fs:list"(dir: string): T.Entry[];
   "fs:read"(path: string): T.FileData;
@@ -59,6 +64,8 @@ export interface Api {
   "ai:cancel"(): void;
   "ai:approve"(id: string, decision: T.ApprovalDecision): void;
   "ai:models"(provider: string): T.ModelInfo[];
+  /** Loads the local model in use into memory, so that the first answer comes fast. */
+  "ai:warm"(): void;
   "ai:test"(provider: string): string;
   "ai:complete"(path: string, before: string, after: string): string;
   "chats:list"(): T.ChatMeta[];
@@ -97,14 +104,14 @@ export interface Api {
 export type Channel = keyof Api;
 
 export const CHANNELS: Channel[] = [
-  "ws:pick", "ws:open", "ws:current", "ws:close", "ws:home",
+  "ws:pick", "ws:open", "ws:current", "ws:close", "ws:home", "projects:list", "projects:open", "projects:close",
   "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:image", "fs:search", "fs:replace",
   "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
   "git:createBranch", "git:deleteBranch", "git:log", "git:sync", "git:suggestMessage",
   "term:create", "term:write", "term:resize", "term:kill",
   "preview:start", "preview:external",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
-  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:test", "ai:complete",
+  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "app:dirty", "app:closeReady", "app:runCommand",
@@ -122,6 +129,9 @@ export interface Events {
   "group:updated": T.GroupView;
   "settings:changed": T.Settings;
   "ui:action": { id: string; action: T.UiAction };
+  "projects:changed": T.ProjectTab[];
+  /** Another project finished or needs the user. */
+  "projects:news": { root: string; name: string; state: "waiting" | "done" };
   "ws:changed": T.Workspace | null;
   "menu": string;
   "app:saveAllAndClose": null;
@@ -129,7 +139,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "projects:changed", "projects:news", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

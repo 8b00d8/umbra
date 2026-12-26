@@ -1,18 +1,21 @@
 import { UserError } from "../errors";
 import { OpenAIProvider, callsInText, maybeCall } from "./openai";
+import { LOCAL_CONTEXT as WANTED_CONTEXT } from "./pace";
 import type { Message, ToolCall, Turn, TurnHandlers, TurnRequest } from "./provider";
 
-const WANTED_CONTEXT = 16384;
+
+/** How long the model stays in memory after an answer; loading it again takes long. */
+const KEEP = "30m";
 
 /**
  * Ollama through its own chat API. Its OpenAI-compatible API cannot set the context length, and the default is often
  * 4096 tokens: Ollama would then silently drop the start of the conversation, instructions included.
  */
 export class OllamaProvider extends OpenAIProvider {
-  private context: { model: string; size: number } | null = null;
+  private context: { model: string; size: number; thinks: boolean } | null = null;
 
-  private async contextSize(model: string, signal: AbortSignal): Promise<number> {
-    if (this.context?.model === model) return this.context.size;
+  private async facts(model: string, signal: AbortSignal): Promise<{ size: number; thinks: boolean }> {
+    if (this.context?.model === model) return this.context;
     const [show, ps] = await Promise.all([
       this.request("/api/show", { model }, signal).then((r) => r.json() as any),
       this.request("/api/ps", null, signal).then((r) => r.json() as any),
@@ -21,15 +24,23 @@ export class OllamaProvider extends OpenAIProvider {
     const running = (ps.models ?? []).find((m: any) => (m.model ?? m.name) === model)?.context_length;
     // Never below what the user has already set up, never above what the model supports.
     const size = Math.min(Math.max(WANTED_CONTEXT, Number(running) || 0), Number(max) || WANTED_CONTEXT);
-    this.context = { model, size };
-    return size;
+    this.context = { model, size, thinks: Array.isArray(show.capabilities) && show.capabilities.includes("thinking") };
+    return this.context;
+  }
+
+  /** An empty request loads the model. The size must match later requests, or it would be loaded again. */
+  override async warm(): Promise<void> {
+    const model = this.model(), signal = AbortSignal.timeout(180000), { size } = await this.facts(model, signal);
+    await (await this.request("/api/generate", { model, keep_alive: KEEP, options: { num_ctx: size } }, signal)).text();
   }
 
   async turn(request: TurnRequest, on: TurnHandlers): Promise<Turn> {
     const model = this.model();
-    const num_ctx = await this.contextSize(model, request.signal);
+    const { size: num_ctx, thinks } = await this.facts(model, request.signal);
     const res = await this.request("/api/chat", {
-      model, stream: true, options: { num_ctx },
+      model, stream: true, options: { num_ctx }, keep_alive: KEEP,
+      // Only models that can think accept the switch.
+      ...(thinks && { think: !!this.config.think && !request.fast }),
       messages: [{ role: "system", content: request.system }, ...request.messages.flatMap(toOllama)],
       ...(request.tools.length && { tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) }),
     }, request.signal);

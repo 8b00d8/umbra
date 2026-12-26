@@ -1,16 +1,17 @@
-import { app, BrowserWindow, dialog, globalShortcut, net, protocol, safeStorage, shell, session } from "electron";
-import { existsSync, statSync } from "node:fs";
+import { app, BaseWindow, dialog, globalShortcut, net, Notification, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
+import { existsSync, statSync, rmSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEvent } from "../shared/chat";
 import type { Events, EventName } from "../shared/ipc";
-import type { AgentEvent, ChatRequest, ChatView, GroupView } from "../shared/types";
+import type { AgentEvent, ChatRequest, ChatView, GroupView, ProjectTab, Settings } from "../shared/types";
 import { Agent } from "./ai/agent";
 import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
 import { ChatStore, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
+import { isSafe } from "./ai/safety";
 import { ASK_AI, validate } from "./ai/tools";
 import { ClaudeCodeLink, findClaude } from "./claude-code";
 import { messageOf, UserError } from "./errors";
@@ -32,11 +33,22 @@ if (process.env.UMBRA_USER_DATA) app.setPath("userData", process.env.UMBRA_USER_
 /** Everything that belongs to one open folder; replaced as a unit when another folder is opened. */
 export interface Project { ws: Workspace; git: Git; changes: ChangeStore; agent: Agent; preview: PreviewServer; chats: ChatStore; chat: Chat | null; team: Team; dispose(): void }
 
-export class App {
-  window!: BrowserWindow;
-  project: Project | null = null;
-  dirty: string[] = [];
+/** Settings as one project sees them: everything is shared, except which AI is in use. */
+class ProjectSettings {
+  constructor(private store: SettingsStore, private ai: () => string, private choose: (id: string) => void) {}
+  get(): Settings { return { ...this.store.get(), activeProvider: this.ai() }; }
+  set(patch: Partial<Settings>): Settings { if (patch.activeProvider) this.choose(patch.activeProvider); this.store.set(patch); return this.get(); }
+  provider(id = this.ai()) { return this.store.provider(id); }
+}
+
+/** Everything that all projects share: the window, the settings, the keys, and the list of open projects. */
+export class Main {
+  window: BaseWindow | null = null;
   closing = false;
+  /** Open projects in the order of their tabs. One that has not been shown since the start has no space yet. */
+  tabs: { root: string | null; space: App | null }[] = [];
+  active: App | null = null;
+  private saving = new Set<App>();
   readonly settings = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), {
     // On Linux without a keyring Electron falls back to a fixed password, which is not real protection.
@@ -44,14 +56,221 @@ export class App {
     encrypt: (text) => safeStorage.encryptString(text),
     decrypt: (data) => safeStorage.decryptString(data),
   });
+
+  // ---- projects ----
+  list(): ProjectTab[] {
+    return this.tabs.filter((t) => t.root).map((t) => ({ root: t.root!, name: path.basename(t.root!), active: !!t.space && t.space === this.active, state: t.space?.state ?? "idle" }));
+  }
+  private told = "";
+  /** Tells every project's view about the tabs, when something about them changed. */
+  refresh(): void {
+    for (const { space } of this.tabs) space?.updateState();
+    const list = this.list(), now = JSON.stringify(list);
+    if (now === this.told) return;
+    this.told = now;
+    for (const { space } of this.tabs) space?.emit("projects:changed", list);
+  }
+  remember(): void {
+    const old = this.settings.get().openProjects;
+    this.settings.set({ openProjects: this.tabs.filter((t) => t.root).map((t) => ({ root: t.root!, ai: t.space?.ai ?? old.find((o) => o.root === t.root)?.ai ?? this.settings.get().activeProvider })) });
+  }
+  /** Settings changed in one project; the others show them too. */
+  share(from: App): void { for (const { space } of this.tabs) if (space && space !== from) space.emit("settings:changed", space.settings.get()); }
+  news(space: App, state: "waiting" | "done"): void {
+    const root = space.project?.ws.root;
+    if (!root) return;
+    const name = path.basename(root);
+    if (space !== this.active) this.active?.emit("projects:news", { root, name, state });
+    if (this.window && !this.window.isFocused() && Notification.isSupported()) {
+      const n = new Notification({ title: name, body: state === "waiting" ? "The AI needs your answer" : "The AI is done", silent: state === "done" });
+      n.on("click", () => { this.show(space); this.window?.show(); });
+      n.show();
+    }
+  }
+
+  byContents(contents: WebContents): App | null { return this.tabs.find((t) => t.space?.contents === contents)?.space ?? null; }
+
+  /** Opens a folder, or goes to it when it is open already. */
+  openFolder(folder: string, from: App | null = this.active): Workspace {
+    const ws = new Workspace(folder), tab = this.tabs.find((t) => t.root === ws.root);
+    if (tab) { if (!tab.space) this.wake(tab); this.show(tab.space!); return tab.space!.project!.ws; }
+    if (from && !from.project) { // the first screen turns into the project
+      const mine = this.tabs.find((t) => t.space === from)!;
+      from.open(folder); mine.root = ws.root;
+      this.opened(ws.root); this.show(from);
+      return from.project!.ws;
+    }
+    const next = { root: ws.root, space: null as App | null };
+    this.tabs.push(next);
+    try { this.wake(next); } catch (error) { this.tabs = this.tabs.filter((t) => t !== next); throw error; }
+    this.opened(ws.root); this.show(next.space!);
+    return next.space!.project!.ws;
+  }
+  private opened(root: string): void {
+    this.settings.set({ recents: [root, ...this.settings.get().recents.filter((x) => x !== root)].slice(0, 20) });
+    this.remember();
+    for (const { space } of this.tabs) space?.emit("settings:changed", space.settings.get());
+  }
+  private wake(tab: { root: string | null; space: App | null }): void {
+    const known = this.settings.get(), ai = known.openProjects.find((o) => o.root === tab.root)?.ai;
+    const space = new App(this, ai && known.providers.some((p) => p.id === ai) ? ai : known.activeProvider);
+    if (tab.root) space.open(tab.root);
+    tab.space = space;
+    space.load();
+  }
+  show(space: App): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    const old = this.active;
+    this.active = space; space.seen();
+    this.place(space);
+    this.window.contentView.addChildView(space.pane);
+    if (old && old !== space && this.tabs.some((t) => t.space === old)) this.window.contentView.removeChildView(old.pane);
+    space.contents.focus();
+    this.window.setTitle(space.project ? `${space.project.ws.info.name} — Umbra` : "Umbra");
+    this.updateEdited(); this.refresh();
+  }
+  private place(space: App): void {
+    const { width, height } = this.window!.getContentBounds();
+    space.pane.setBounds({ x: 0, y: 0, width, height });
+  }
+  /** The project's own view asks about unsaved work, so it has to be in front. */
+  askToClose(root: string): void {
+    const tab = this.tabs.find((t) => t.root === root);
+    if (!tab) return;
+    if (!tab.space) { this.tabs = this.tabs.filter((t) => t !== tab); this.remember(); this.refresh(); return; }
+    if (!tab.space.dirty.length && !tab.space.project?.changes.pending().length && tab.space.state === "idle") return this.close(tab.space);
+    this.show(tab.space); tab.space.emit("menu", "folder.close");
+  }
+  close(space: App): void {
+    const at = this.tabs.findIndex((t) => t.space === space), rest = this.tabs.filter((_, i) => i !== at);
+    if (at < 0) return;
+    if (!rest.length) { // the last one turns into the first screen
+      space.closeProject(); this.tabs[at]!.root = null;
+      this.remember(); space.emit("ws:changed", null); this.show(space);
+      return;
+    }
+    const wasActive = this.active === space, next = rest[Math.min(at, rest.length - 1)]!;
+    this.tabs = rest;
+    if (wasActive) { if (!next.space) this.wake(next); this.show(next.space!); this.window?.contentView.removeChildView(space.pane); }
+    this.remember(); this.refresh();
+    setImmediate(() => space.destroy()); // after the reply to the call that asked for it
+  }
+  goTo(index: number): void {
+    const tab = this.tabs[index];
+    if (!tab) return;
+    if (!tab.space) { try { this.wake(tab); } catch (error) { this.active?.emit("app:error", messageOf(error)); return; } }
+    this.show(tab.space!);
+  }
+  step(by: number): void { const n = this.tabs.length; if (n > 1) this.goTo((this.tabs.findIndex((t) => t.space === this.active) + by + n) % n); }
+  updateEdited(): void { this.window?.setDocumentEdited(this.tabs.some((t) => t.space?.dirty.length)); }
+
+  // ---- window ----
+  /** Brings Umbra forward from any app, or puts it away again when it is already in front. */
+  readonly quick = { key: process.platform === "darwin" ? "Cmd+Shift+Space" : "Ctrl+Shift+Space", active: false };
+  updateQuickKey(): void {
+    globalShortcut.unregisterAll();
+    this.quick.active = this.settings.get().quickKey && globalShortcut.register("CommandOrControl+Shift+Space", () => this.toggle());
+  }
+  toggle(): void {
+    if (!this.window || this.window.isDestroyed()) { this.createWindow(); return; }
+    if (this.window.isFocused()) { if (process.platform === "darwin") app.hide(); else this.window.minimize(); return; }
+    if (this.window.isMinimized()) this.window.restore();
+    this.window.show(); this.window.focus();
+    this.active?.contents.focus();
+    this.active?.emit("menu", "ai.focus");
+  }
+
+  createWindow(folder: string | null = null): void {
+    this.closing = false; this.saving.clear();
+    const window = this.window = new BaseWindow({
+      width: 1440, height: 900, minWidth: 900, minHeight: 560, show: false,
+      backgroundColor: "#000000", title: "Umbra",
+      titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+      trafficLightPosition: { x: 16, y: 15 },
+    });
+    window.on("resize", () => { if (this.active) this.place(this.active); });
+    // The projects of last time come back as tabs. Only the one in front is loaded, the others when they are used.
+    const saved = this.settings.get().openProjects.filter((p) => { try { return statSync(p.root).isDirectory(); } catch { return false; } });
+    this.tabs = saved.map((p) => ({ root: p.root, space: null }));
+    let failed = "";
+    try {
+      if (folder) this.openFolder(folder, null);
+      else if (saved.length) this.openFolder(this.settings.get().recents.find((x) => saved.some((p) => p.root === x)) ?? saved[0]!.root, null);
+    } catch (error) { failed = messageOf(error); }
+    if (!this.active) { const tab = { root: null, space: null as App | null }; this.wake(tab); this.tabs.push(tab); this.show(tab.space!); }
+    const first = this.active!;
+    first.contents.once("did-finish-load", () => { if (!window.isDestroyed()) window.show(); if (failed) setTimeout(() => first.emit("app:error", failed), 500); });
+    window.on("close", (event) => {
+      if (this.closing) return;
+      const spaces = this.tabs.flatMap((t) => t.space ?? []), unreviewed = spaces.reduce((n, s) => n + (s.project?.changes.pending().length ?? 0), 0);
+      if (unreviewed && dialog.showMessageBoxSync(window, {
+        type: "warning", buttons: ["Close", "Cancel"], defaultId: 1, cancelId: 1,
+        message: `Close with ${unreviewed} unreviewed ${unreviewed === 1 ? "change" : "changes"}?`, detail: "The assistant's edits that you have not accepted will be lost.",
+      }) === 1) { event.preventDefault(); quitting = false; return; }
+      const edited = spaces.filter((s) => s.dirty.length), files = edited.flatMap((s) => s.dirty.map((f) => edited.length > 1 ? `${s.project!.ws.info.name}: ${f}` : f));
+      if (!files.length) return;
+      event.preventDefault();
+      const choice = dialog.showMessageBoxSync(window, {
+        type: "warning", buttons: ["Save All", "Cancel", "Don't Save"], defaultId: 0, cancelId: 1,
+        message: files.length === 1 ? `Save changes to ${files[0]}?` : `Save changes to ${files.length} files?`, detail: "Your changes will be lost if you don't save them.",
+      });
+      if (choice === 0) { this.saving = new Set(edited); for (const s of edited) s.emit("app:saveAllAndClose", null); }
+      if (choice === 1) quitting = false;
+      if (choice === 2) this.finishClose();
+    });
+    window.on("closed", () => { this.dispose(); this.window = null; });
+  }
+  /** A project has saved everything; the window closes after the last one. */
+  saved(space: App): void { this.saving.delete(space); if (!this.saving.size) this.finishClose(); }
+  dispose(): void { for (const { space } of this.tabs) space?.destroy(); this.tabs = []; this.active = null; }
+  finishClose(): void { this.closing = true; if (quitting) app.quit(); else this.window?.close(); }
+}
+
+/** One project's own space: its view of the window with its chat, files, terminal and AIs, which go on when it is hidden. */
+export class App {
+  project: Project | null = null;
+  dirty: string[] = [];
+  state: ProjectTab["state"] = "idle";
+  private asking = new Set<string>();
+  readonly settings: ProjectSettings;
+  readonly pane: WebContentsView;
+  readonly contents: WebContents;
+  constructor(readonly main: Main, public ai: string) {
+    this.settings = new ProjectSettings(main.settings, () => this.ai, (id) => { this.ai = id; main.remember(); });
+    this.pane = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
+    this.pane.setBackgroundColor("#000000");
+    const wc = this.contents = this.pane.webContents;
+    // The app itself never navigates; pages in the preview may, but only over http(s).
+    wc.on("will-navigate", (event) => { if (!event.url.startsWith(ORIGIN + "/")) event.preventDefault(); });
+    wc.on("will-frame-navigate", (event) => { if (!event.isMainFrame && !/^https?:|^about:/.test(event.url)) event.preventDefault(); });
+    wc.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: "deny" }; });
+    wc.on("render-process-gone", (_e, details) => {
+      if (details.reason === "clean-exit" || main.closing) return;
+      dialog.showErrorBox("Umbra's window stopped working", `Reason: ${details.reason}. The window will reload. Unsaved edits may be lost.`);
+      wc.reload();
+    });
+  }
+  load(): void { void this.contents.loadURL(`${ORIGIN}/index.html`).catch(() => {}); }
+  destroy(): void { this.closeProject(); this.claude.stop(); if (!this.contents.isDestroyed()) this.contents.close(); }
+  get window(): BaseWindow { return this.main.window!; }
+  get keys(): KeyStore { return this.main.keys; }
+
+  /** What the tab shows: working, waiting for the user, or finished while the user was elsewhere. */
+  updateState(): void {
+    const busy = !!this.project && (this.project.agent.busy || this.project.team.busy), was = this.state;
+    this.state = this.asking.size ? "waiting" : busy ? "working" : was === "working" || was === "waiting" || was === "done" ? this.main.active === this && this.window?.isFocused() ? "idle" : "done" : "idle";
+    if (this.state !== was && (this.state === "waiting" || this.state === "done")) this.main.news(this, this.state);
+  }
+  seen(): void { if (this.state === "done") this.state = "idle"; }
+
   readonly terminals = new Terminals((id, data) => this.emit("term:data", { id, data }), (id, code) => this.emit("term:exit", { id, code }));
 
   emit<E extends EventName>(event: E, payload: Events[E]): void {
-    if (this.window && !this.window.isDestroyed()) this.window.webContents.send(event, payload);
+    if (!this.contents.isDestroyed()) this.contents.send(event, payload);
   }
 
   readonly ui = new UiBridge((request) => this.emit("ui:action", request));
-  readonly claude = new ClaudeCodeLink(app.getPath("userData"), [...APP_TOOLS, ASK_AI], async (name, input) => {
+  readonly claude = new ClaudeCodeLink(path.join(app.getPath("userData"), "claude-code"), [...APP_TOOLS, ASK_AI], async (name, input) => {
     const project = this.project, tool = [...APP_TOOLS, ASK_AI].find((t) => t.name === name);
     if (!project) throw new UserError("No folder is open");
     if (!tool) throw new UserError(`There is no tool named "${name}"`);
@@ -61,7 +280,11 @@ export class App {
       const m = await project.team.find(String(input.ai), "claude-code", true);
       return `${m.name} answered:\n${await project.team.ask(m, String(input.question), AbortSignal.timeout(300000), () => {})}`;
     }
-    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action) });
+    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action),
+      approveCommand: async (command, _why, terminal) => { // Claude Code has no approval card in the chat, so the window asks
+        const { smartCommands, protectedPatterns } = this.settings.get();
+        return (smartCommands && await isSafe(command, project.ws, protectedPatterns, terminal)) || this.ui.request({ type: "confirm", command }).then(() => true, () => false);
+      } });
   });
 
   groupView(): GroupView { const t = this.project?.team; return { meta: t?.chat?.meta ?? null, rounds: t?.chat?.rounds ?? [], busy: t?.busy ?? false }; }
@@ -84,7 +307,9 @@ export class App {
     // The window only shows which lines were attached; their text belongs to the model's side.
     p.chat.items.push({ kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn });
     p.changes.turn = request.turn;
-    await p.agent.send(request);
+    const run = p.agent.send(request);
+    this.main.refresh();
+    await run;
   }
   /** Keeps the saved copy in step with what the window shows. */
   private record(p: Project, event: AgentEvent): void {
@@ -124,7 +349,7 @@ export class App {
         ws, git, changes, emit, readOnly: true, settings: () => this.settings.get(), provider: () => this.provider(id), local: () => isLocal(this.settings.provider(id)), dirtyFiles: () => [],
         identity: () => identity(id), remember: () => {}, ui: async () => { throw new UserError("Not available here"); },
       }),
-      update: () => { if (this.project?.team === team) this.emit("group:updated", this.groupView()); },
+      update: () => { if (this.project?.team === team) { this.emit("group:updated", this.groupView()); this.main.refresh(); } },
       saved: () => { if (this.project?.team === team) this.emit("chats:changed", chats.list()); },
     });
     const agent = new Agent({
@@ -133,13 +358,17 @@ export class App {
         if (this.project?.agent !== agent) return;
         this.record(this.project, event);
         this.emit("ai:event", event);
+        if (event.type === "approval") this.asking.add(event.approval.id);
+        if (event.type === "approval-closed") this.asking.delete(event.id);
+        if (event.type === "end") this.asking.clear();
+        if (["approval", "approval-closed", "end"].includes(event.type)) this.main.refresh();
       },
       identity,
       team: { names: () => [...this.settings.get().providers.map((p) => p.name.replace(" (local)", "")), "Claude"], find: (name) => team.find(name, this.settings.get().activeProvider), ask: (...a) => team.ask(...a) },
       remember: (note) => {
         const { activeProvider: id, profiles } = this.settings.get(), old = profiles[id] ?? { instructions: "", memory: "" };
         this.settings.set({ profiles: { ...profiles, [id]: { ...old, memory: `${old.memory.trim()}\n- ${note}`.trim() } } });
-        this.emit("settings:changed", this.settings.get());
+        this.emit("settings:changed", this.settings.get()); this.main.share(this);
       },
       ui: (action) => this.ui.request(action),
     });
@@ -149,9 +378,6 @@ export class App {
       onError: (message) => this.emit("app:error", message),
     });
     this.project = { ws, git, changes, agent, preview, chats, chat: null, team, dispose: () => { unwatch(); team.cancel(); agent.load(); preview.stop(); } };
-    const recents = [ws.root, ...this.settings.get().recents.filter((r) => r !== ws.root)].slice(0, 12);
-    this.settings.set({ recents });
-    this.window?.setTitle(`${ws.info.name} — Umbra`);
     this.emit("ws:changed", ws.info);
     return ws;
   }
@@ -159,78 +385,21 @@ export class App {
   closeProject(): void {
     this.project?.dispose();
     this.project = null;
-    this.dirty = [];
+    this.dirty = []; this.asking.clear(); this.state = "idle";
     this.terminals.killAll();
   }
 
-  /** Brings Umbra forward from any app, or puts it away again when it is already in front. */
-  readonly quick = { key: process.platform === "darwin" ? "Cmd+Shift+Space" : "Ctrl+Shift+Space", active: false };
-  updateQuickKey(): void {
-    globalShortcut.unregisterAll();
-    this.quick.active = this.settings.get().quickKey && globalShortcut.register("CommandOrControl+Shift+Space", () => this.toggle());
-  }
-  toggle(): void {
-    if (!this.window || this.window.isDestroyed()) { this.createWindow(); return; }
-    if (this.window.isFocused()) { if (process.platform === "darwin") app.hide(); else this.window.minimize(); return; }
-    if (this.window.isMinimized()) this.window.restore();
-    this.window.show(); this.window.focus();
-    this.emit("menu", "ai.focus");
-  }
-
-  createWindow(): void {
-    this.closing = false;
-    this.window = new BrowserWindow({
-      width: 1440, height: 900, minWidth: 900, minHeight: 560, show: false,
-      backgroundColor: "#000000", title: "Umbra",
-      titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-      trafficLightPosition: { x: 16, y: 15 },
-      webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
-    });
-    const wc = this.window.webContents;
-    this.window.once("ready-to-show", () => this.window.show());
-    // The app itself never navigates; pages in the preview may, but only over http(s).
-    wc.on("will-navigate", (event) => { if (!event.url.startsWith(ORIGIN + "/")) event.preventDefault(); });
-    wc.on("will-frame-navigate", (event) => { if (!event.isMainFrame && !/^https?:|^about:/.test(event.url)) event.preventDefault(); });
-    wc.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: "deny" }; });
-    wc.on("render-process-gone", (_e, details) => {
-      if (details.reason === "clean-exit") return;
-      dialog.showErrorBox("Umbra's window stopped working", `Reason: ${details.reason}. The window will reload. Unsaved edits may be lost.`);
-      wc.reload();
-    });
-    this.window.on("close", (event) => {
-      if (this.closing) return;
-      const unreviewed = this.project?.changes.pending().length ?? 0;
-      if (unreviewed && dialog.showMessageBoxSync(this.window, {
-        type: "warning", buttons: ["Close", "Cancel"], defaultId: 1, cancelId: 1,
-        message: `Close with ${unreviewed} unreviewed ${unreviewed === 1 ? "change" : "changes"}?`, detail: "The assistant's edits that you have not accepted will be lost.",
-      }) === 1) { event.preventDefault(); quitting = false; return; }
-      if (!this.dirty.length) return;
-      event.preventDefault();
-      const n = this.dirty.length;
-      const choice = dialog.showMessageBoxSync(this.window, {
-        type: "warning", buttons: ["Save All", "Cancel", "Don't Save"], defaultId: 0, cancelId: 1,
-        message: n === 1 ? `Save changes to ${this.dirty[0]}?` : `Save changes to ${n} files?`, detail: "Your changes will be lost if you don't save them.",
-      });
-      if (choice === 0) this.emit("app:saveAllAndClose", null);
-      if (choice === 1) quitting = false;
-      if (choice === 2) this.finishClose();
-    });
-    this.window.on("closed", () => this.closeProject());
-    void this.window.loadURL(`${ORIGIN}/index.html`);
-  }
-
-  finishClose(): void { this.closing = true; if (quitting) app.quit(); else this.window.close(); }
 }
 
 let quitting = false;
-let main: App;
+let main: Main;
 
 /** `umbra <folder>`, or a folder opened from Finder. */
 let initialFolder = process.argv.slice(1).find((a) => !a.startsWith("-") && path.resolve(a) !== app.getAppPath() && existsSync(a) && statSync(a).isDirectory()) ?? null;
 app.on("open-file", (event, target) => {
   event.preventDefault();
   if (!statSync(target).isDirectory()) return;
-  if (main?.window && !main.dirty.length) { try { main.open(target); } catch (error) { main.emit("app:error", messageOf(error)); } } else initialFolder = target;
+  if (main?.window) { try { main.openFolder(target); } catch (error) { main.active?.emit("app:error", messageOf(error)); } } else initialFolder = target;
 });
 
 if (!app.requestSingleInstanceLock() && !process.env.UMBRA_USER_DATA) app.quit();
@@ -238,7 +407,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { globalShortcut.unregisterAll(); main?.closeProject(); main?.claude.stop(); });
+  app.on("will-quit", () => { globalShortcut.unregisterAll(); main?.dispose(); });
   void app.whenReady().then(start);
 }
 
@@ -252,16 +421,14 @@ async function start(): Promise<void> {
   session.defaultSession.setSpellCheckerEnabled(false); // it would download dictionaries
   // Previewed pages get no access to camera, location, notifications and so on.
   session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
-    done(details.requestingUrl.startsWith(ORIGIN) && wc === main.window.webContents && permission === "clipboard-sanitized-write"));
-  main = new App();
+    done(details.requestingUrl.startsWith(ORIGIN) && !!wc && !!main.byContents(wc) && permission === "clipboard-sanitized-write"));
+  rmSync(path.join(app.getPath("userData"), "claude-code"), { recursive: true, force: true }); // access files left by a crash
+  main = new Main();
   registerIpc(main, ORIGIN);
   buildMenu(main);
   const pathReady = loadShellPath();
-  if (initialFolder) {
-    await pathReady;
-    try { main.open(path.resolve(initialFolder)); } catch (error) { dialog.showErrorBox("Could not open the folder", messageOf(error)); }
-  }
-  main.createWindow();
+  if (initialFolder || main.settings.get().openProjects.length) await pathReady;
+  main.createWindow(initialFolder && path.resolve(initialFolder));
   main.updateQuickKey();
-  app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) main.createWindow(); });
+  app.on("activate", () => { if (!main.window) main.createWindow(); });
 }

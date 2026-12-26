@@ -18,7 +18,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 function app(files: Record<string, string> = {}) {
   const ws = new Workspace(tempDir(files)), ui: UiAction[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => [], isDirty: () => false, trash: async () => {}, onUpdate: () => {} });
-  return { ws, changes, ui, run: (name: string, input: object) => runAppTool(name, input, { ws, changes, ui: async (a) => { ui.push(a); return "ok"; } }) };
+  return { ws, changes, ui, run: (name: string, input: object) => runAppTool(name, input, { ws, changes, ui: async (a) => { ui.push(a); return "ok"; }, approveCommand: async () => false }) };
 }
 
 test("app tools check what they are asked to show", async () => {
@@ -26,7 +26,7 @@ test("app tools check what they are asked to show", async () => {
   writeFileSync(path.join(t.ws.root, "pic.png"), PNG);
   await t.run("show_image", { path: "pic.png" }); await t.run("open_file", { path: "pic.png" }); await t.run("open_file", { path: "a.txt", line: 1 });
   await t.run("control_app", { action: "open_preview", target: "index.html" }); await t.run("control_app", { action: "open_preview", target: "http://localhost:3000/x" });
-  assert.deepEqual(t.ui.map((a) => a.type === "control" ? a.target : `${a.type} ${a.path}`), ["show-image pic.png", "show-image pic.png", "open-file a.txt", "index.html", "http://localhost:3000/x"]);
+  assert.deepEqual(t.ui.map((a) => a.type === "control" ? a.target : a.type === "confirm" ? a.command : `${a.type} ${a.path}`), ["show-image pic.png", "show-image pic.png", "open-file a.txt", "index.html", "http://localhost:3000/x"]);
   await assert.rejects(t.run("show_image", { path: "a.txt" }), /not an image/);
   await assert.rejects(t.run("show_image", { path: "nope.png" }), /File not found/);
   await assert.rejects(t.run("show_image", { path: "../../etc/x.png" }), /outside/);

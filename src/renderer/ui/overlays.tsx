@@ -13,6 +13,8 @@ export function toast(text: string, kind: Toast["kind"] = "info", action?: Toast
   toasts.value = [...toasts.value.filter((t) => t.kind === "error" || t.action).slice(-2), { id, kind, text, action }];
   setTimeout(() => dismiss(id), kind === "error" || action ? 9000 : 3500);
 }
+/** Takes back messages that are no longer true. */
+export const untoast = (test: (text: string) => boolean): void => { toasts.value = toasts.value.filter((t) => !test(t.text)); };
 const dismiss = (id: number) => { toasts.value = toasts.value.filter((t) => t.id !== id); };
 export const toastError = (error: unknown) => toast(error instanceof Error ? error.message : String(error), "error");
 /** Runs an action and reports a failure instead of swallowing it. Resolves to whether it worked. */

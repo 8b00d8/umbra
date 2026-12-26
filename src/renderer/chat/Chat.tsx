@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Globe, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
@@ -18,7 +18,7 @@ import { Markdown } from "./Markdown";
 import { CLAUDE, memberOf } from "./group";
 import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
 
-const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, ask_ai: MessagesSquare, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
+const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, ask_ai: MessagesSquare, web_search: Globe, read_page: Globe, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
 function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
@@ -196,11 +196,15 @@ function Composer() {
     });
     openMenu(e, [...options, ...(options.length ? ["-" as const] : []), { label: "Models and API keys…", run: () => run("settings.open") }]);
   };
-  const auto = settings.value?.editMode === "auto", talk = mode.value === "ask";
-  const power = talk ? "Read only" : auto ? "Edits automatically" : "Asks before editing";
+  const smart = settings.value?.editMode === "auto" && settings.value.smartCommands, talk = mode.value === "ask";
+  const power = talk ? "Read only" : smart ? "Smart" : settings.value?.editMode === "auto" ? "Edits automatically" : "Asks first";
+  const local = !!p && isLocal(p), thinks = !!p?.think;
+  // The model is loaded while the user types, so that the first answer does not wait for it.
+  const warmed = useRef("");
+  useEffect(() => { const key = `${p?.id}:${p?.model}`; if (local && draft.value && !busy.value && warmed.current !== key) { warmed.current = key; void call("ai:warm").catch(() => {}); } }, [draft.value !== "", p?.id, p?.model]);
   const pickPower = (e: MouseEvent) => {
-    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to }); } });
-    openMenu(e, [option("Asks before editing", "You accept every change", "review"), option("Edits automatically", "Commands still ask you", "auto"), option("Read only", "Changes nothing", "ask")]);
+    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to, smartCommands: to === "auto" }); } });
+    openMenu(e, [option("Smart", "Asks only when it matters", "auto"), option("Asks first", "You accept everything", "review"), option("Read only", "Changes nothing", "ask")]);
   };
   return (
     <div class="composer">
@@ -227,6 +231,7 @@ function Composer() {
         }} />
       <div class="composer-bar">
         <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
+        {local && <button class="model think" aria-pressed={thinks} title={thinks ? "Thinks before it answers: better on hard work, much slower" : "Answers right away"} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: !thinks } : x) })}><span>{thinks ? "Thinks first" : "Fast"}</span></button>}
         <button class="model edits" title="What this AI may do" onClick={pickPower}><span>{power}</span><ChevronDown size={11} /></button>
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
@@ -245,7 +250,8 @@ function Greeting() {
   const memory = settings.value?.profiles[p.id]?.memory.trim();
   return (
     <div class="chat-empty">
-      <div class="intro"><Avatar of={persona} size={34} /><div><h1>{persona.name}</h1><p>{persona.about}</p></div></div>
+      {local ? <div class="plate"><Avatar of={persona} size={34} /><div><h1>{persona.name}</h1><dl><dt>model</dt><dd>{p.model || "none chosen"}</dd><dt>folder</dt><dd title={workspace.value?.root}>{workspace.value?.root}</dd><dt>access</dt><dd>files, terminal, app{settings.value?.web ? ", internet" : ""}</dd></dl></div></div>
+        : <div class="intro"><Avatar of={persona} size={34} /><div><h1>{persona.name}</h1><p>{persona.about}</p></div></div>}
       {!status.ready && <div class="setup">
         <b>{status.text}</b>
         <p>{local ? `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
@@ -281,9 +287,22 @@ function Conversation({ list }: { list: Item[] }) {
   return <>{out}</>;
 }
 
+/** Seconds since the AI began, so that a long step does not look like a frozen app. */
+function Clock() {
+  const [start] = useState(Date.now), [now, setNow] = useState(start);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const s = Math.round((now - start) / 1000);
+  return s < 2 ? null : <small class="clock">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</small>;
+}
+
 export function Chat() {
-  const scroller = useRef<HTMLDivElement>(null), pinned = useRef(true);
-  useEffect(() => { if (pinned.current) scroller.current?.scrollTo(0, 1e9); }, [items.value, plan.value, approvals.value, pending.value.length]);
+  const scroller = useRef<HTMLDivElement>(null), pinned = useRef(true), scrolled = useRef(0);
+  useEffect(() => { // the chat gets smaller when a question or a panel appears; the newest line stays in view
+    const el = scroller.current!, watch = new ResizeObserver(() => { if (pinned.current) el.scrollTo(0, 1e9); });
+    watch.observe(el); return () => watch.disconnect();
+  }, []);
+  const mine = items.value.at(-1)?.kind === "user";
+  useEffect(() => { if (mine) pinned.current = true; if (pinned.current) scroller.current?.scrollTo(0, 1e9); }, [items.value, plan.value, approvals.value, pending.value.length]);
   const list = items.value, p = activeProvider.value;
   const persona = p && personaOf(p);
   void keyStates.value;
@@ -291,16 +310,16 @@ export function Chat() {
     ...(settings.value?.providers ?? []).map((x) => ({ label: `${x.id === p?.id ? "✓ " : ""}${personaOf(x).name}`, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) })),
     { label: "Claude Code", hint: "Your Claude account", run: () => run("claude.code") }]);
   return (
-    <section class={`panel chat ${list.length ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
+    <section class={`panel chat ${p && isLocal(p) ? "console" : ""} ${list.length ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
       <header class="panel-head">
         {persona && <button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={persona} live={busy.value} /><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
         {chat.value && <><span class="chat-title">{chat.value.title}</span><IconButton small label="Chat options" onClick={(e) => openMenu(e, chatMenu(chat.value!))}><Ellipsis size={15} /></IconButton></>}
         <span class="grow" />
         {!rosterOpen.value && <IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton>}</header>
-      <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+      <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; if (left < 60) pinned.current = true; else if (el.scrollTop < scrolled.current) pinned.current = false; scrolled.current = el.scrollTop; }}>
         {!list.length && <Greeting />}
         <Conversation list={list} />
-        {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{activity.value}</div>}
+        {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{activity.value}<Clock /></div>}
       </div>
       <div class="tray">
         <PlanView />

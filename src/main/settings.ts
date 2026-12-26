@@ -13,7 +13,10 @@ export const DEFAULTS: Settings = {
     { id: "lmstudio", name: "LM Studio (local)", kind: "openai", baseUrl: "http://localhost:1234/v1", model: "", effort: "medium" },
   ],
   activeProvider: "anthropic",
-  editMode: "review",
+  editMode: "auto",
+  smartCommands: true,
+  web: true,
+  openProjects: [],
   protectedPatterns: [".env*", "*.pem", "*.key", "package.json", "*lock*", "Package.swift", "*.xcodeproj/**", "Dockerfile", ".github/**", "tsconfig*.json", "pyproject.toml", "Cargo.toml"],
   inlineCompletions: false,
   fontSize: 13,
@@ -44,6 +47,8 @@ export class SettingsStore {
   constructor(private file: string) {
     const saved = readJson(file);
     this.data = { ...structuredClone(DEFAULTS), ...pick(saved) };
+    // Settings from before the app could judge commands: the old default asked about everything.
+    if (saved.smartCommands === undefined) this.data.editMode = "auto";
     // Presets added in later versions appear for existing users.
     for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id)) this.data.providers.push({ ...p });
   }
@@ -76,6 +81,8 @@ function pick(input: Record<string, any>): Partial<Settings> {
       out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind));
     } else if (key === "profiles") {
       out[key] = Object.fromEntries(Object.entries(value).filter(([, p]: [string, any]) => typeof p?.instructions === "string" && typeof p?.memory === "string").map(([id, p]: [string, any]) => [id, { instructions: p.instructions.slice(0, 8000), memory: p.memory.slice(-8000) }]));
+    } else if (key === "openProjects") {
+      out[key] = value.filter((p: any) => typeof p?.root === "string" && typeof p?.ai === "string").slice(0, 30).map((p: any) => ({ root: p.root, ai: p.ai }));
     } else if (key === "prompts") {
       out[key] = value.filter((p: any) => typeof p?.name === "string" && typeof p?.text === "string" && p.name.trim() && p.text.trim()).slice(0, 100).map((p: any) => ({ name: p.name.trim().slice(0, 40), text: p.text.slice(0, 8000) }));
     } else if (key === "layout") {

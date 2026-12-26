@@ -7,7 +7,8 @@ import { memberOf, TOGETHER } from "../chat/group";
 import { chats, openChat } from "../chat/store";
 import { COMMANDS, run } from "../commands";
 import { openFile } from "../editor/tabs";
-import { refreshGit } from "../state";
+import { projects } from "../projects";
+import { refreshGit, settings } from "../state";
 import { attempt, FileBadge, toastError } from "./overlays";
 import { palette } from "./palette-state";
 
@@ -57,6 +58,12 @@ export function Palette() {
   }, [mode, query]);
   const git = (work: () => Promise<unknown>) => void attempt(async () => { await work(); refreshGit(0); });
   const items = useMemo<Item[]>(() => {
+    if (mode === "projects") {
+      const open = projects.value.map((p) => ({ key: p.root, text: p.name, detail: p.root, hint: p.active ? "this one" : { idle: "open", working: "working", waiting: "needs you", done: "done" }[p.state], run: () => void attempt(() => call("projects:open", p.root)) }));
+      const past = (settings.value?.recents ?? []).filter((x) => !open.some((o) => o.key === x)).map((x) => ({ key: x, text: x.split("/").pop()!, detail: x, run: () => void attempt(() => call("projects:open", x)) }));
+      const list = [...open, ...past].map((item) => ({ item, score: fuzzy(query, item.text) })).filter((x) => x.score !== null);
+      return [...(query ? list.sort((a, b) => a.score! - b.score!) : list).map((x) => x.item), { key: "+open", text: "Open Folder…", icon: <Plus size={14} />, run: () => run("project.open") }];
+    }
     if (mode === "chats") return (hits ?? []).map(({ meta, snippet }) => ({ key: meta.id, text: meta.title, detail: snippet, hint: meta.provider === TOGETHER ? "Together" : memberOf(meta.provider).name, run: () => void attempt(() => openChat(meta.id)) }));
     const all: Item[] = mode === "files"
       ? (files ?? []).map((f) => ({ key: f, text: f, icon: <FileBadge path={f} />, run: () => void openFile(f) }))
@@ -75,7 +82,7 @@ export function Palette() {
   return (
     <div class="scrim top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div class="palette" role="dialog" aria-label="Command palette">
-        <input ref={input} value={query} spellcheck={false} placeholder={{ files: "Go to file", commands: "Run a command", branches: "Switch branch, or type a new name", chats: "Search everything said in your chats" }[mode]}
+        <input ref={input} value={query} spellcheck={false} placeholder={{ files: "Go to file", commands: "Run a command", branches: "Switch branch, or type a new name", chats: "Search everything said in your chats", projects: "Go to a project" }[mode]}
           onInput={(e) => { setQuery(e.currentTarget.value); setIndex(0); }}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();

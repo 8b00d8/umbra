@@ -6,7 +6,7 @@ import { useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { version } from "../../package.json";
 import { CLAUDE_CODE, personaOf, refreshKeys, statusOf } from "./ais";
-import { Bot, ChevronDown, ChevronLeft, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Settings2, SquareTerminal } from "lucide-preact";
+import { Bot, ChevronLeft, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Settings2, SquareTerminal, X } from "lucide-preact";
 import { call, isMac, keys, on } from "./api";
 import { openFolder, openHome, run } from "./commands";
 import "./ui-actions";
@@ -27,6 +27,7 @@ import { SearchPanel } from "./panels/SearchPanel";
 import { results } from "./panels/search-store";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { disposeTerminals } from "./panels/terminal-store";
+import { loadProjects, projects } from "./projects";
 import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 import { Avatar, TogetherMark } from "./ui/Avatar";
 import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
@@ -37,14 +38,28 @@ function LayoutSwitch() {
   return <div class="segmented" role="group" aria-label="Layout" title={`Switch layout (${keys("Mod+Shift+L")})`}>{([["ai", "Chat"], ["code", "Editor"]] as const).map(([id, label]) => { const on = aiLayout.value === (id === "ai"); return <button key={id} class={on ? "active" : ""} aria-pressed={on} onClick={() => void updateSettings({ layout: id })}>{label}</button>; })}</div>;
 }
 
+/** One tab for each open project. The dot says what the AI there is doing. */
+function ProjectTabs() {
+  const states = { idle: "", working: "The AI is working", waiting: "The AI needs your answer", done: "The AI is done" };
+  const open = (root: string) => void attempt(() => call("projects:open", root)), close = (root: string) => void attempt(() => call("projects:close", root));
+  const past = (settings.value?.recents ?? []).filter((x) => !projects.value.some((p) => p.root === x));
+  return (
+    <div class="projects" role="tablist" aria-label="Projects">
+      {projects.value.map((p, i) => <div key={p.root} class={`project ${p.active ? "active" : ""} ${p.state}`} onContextMenu={(e) => openMenu(e, [{ label: "Close Project", run: () => close(p.root) }, { label: "Close Others", run: () => { for (const x of projects.value) if (x.root !== p.root) close(x.root); } }])}>
+        <button role="tab" aria-selected={p.active} title={`${p.root}${i < 9 ? ` (${keys(`Mod+${i + 1}`)})` : ""}${states[p.state] && `\n${states[p.state]}`}`} onClick={() => open(p.root)} onAuxClick={(e) => { if (e.button === 1) close(p.root); }}><i class="dot" /><span>{p.name}</span></button>
+        <button class="shut" aria-label={`Close ${p.name}`} onClick={() => close(p.root)}><X size={11} /></button></div>)}
+      <IconButton small label="Open another project" onClick={(e) => openMenu(e, [...past.slice(0, 8).map((x) => ({ label: x.split("/").pop()!, hint: x.split("/").slice(-2, -1)[0], run: () => open(x) })), ...(past.length ? ["-" as const] : []),
+        { label: "Umbra folder", run: () => void openHome() }, { label: "Open Folder…", hint: keys("Mod+O"), run: () => void openFolder() }])}><Plus size={14} /></IconButton>
+    </div>
+  );
+}
+
 function TitleBar() {
   const ws = workspace.value;
   if (ws && aiLayout.value) return (
     <header class={`titlebar quiet ${isMac ? "mac" : ""}`}>
       <IconButton label={`Sidebar (${keys("Mod+B")})`} onClick={() => run("view.sidebar")}><PanelLeft size={16} /></IconButton>
-      <button class="place" title={ws.root} onClick={(e) => openMenu(e, [
-        ...(settings.value?.recents ?? []).filter((x) => x !== ws.root).slice(0, 6).map((x) => ({ label: x.split("/").pop()!, run: () => void openFolder(x) })),
-        { label: "Umbra folder", run: () => void openHome() }, "-", { label: "Open Folder…", hint: keys("Mod+O"), run: () => void openFolder() }])}>{ws.name}<ChevronDown size={12} /></button>
+      <ProjectTabs />
       <span class="grow" />
       <LayoutSwitch />
       <IconButton label="Open something" onClick={(e) => openMenu(e, [
@@ -54,7 +69,7 @@ function TitleBar() {
   );
   return (
     <header class={`titlebar ${isMac ? "mac" : ""}`}>
-      <div class="side"><Mark size={16} /><b>Umbra</b></div>
+      {ws ? <ProjectTabs /> : <div class="side"><Mark size={16} /><b>Umbra</b></div>}
       {ws && <button class="omnibar" onClick={() => run("palette.files")}><Search size={12} /><span>{ws.name}</span><kbd>{keys("Mod+P")}</kbd></button>}
       <div class="side right">{ws && <>
         <IconButton label={`Sidebar (${keys("Mod+B")})`} active={sidebar.open.value} onClick={() => run("view.sidebar")}><PanelLeft size={15} /></IconButton>
@@ -234,6 +249,7 @@ addEventListener("drop", (e) => e.preventDefault());
 registerInlineAi(toastError);
 (async () => {
   settings.value = await call("settings:get");
+  await loadProjects();
   render(<Shell />, document.getElementById("root")!);
   const current = await call("ws:current");
   if (current) await enterWorkspace(current);

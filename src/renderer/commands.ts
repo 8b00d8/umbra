@@ -22,13 +22,12 @@ async function leaveProject(): Promise<boolean> {
   return closeAll();
 }
 export async function openFolder(path?: string): Promise<void> {
-  if (!await leaveProject()) return;
   await attempt(() => path ? call("ws:open", path) : call("ws:pick"));
 }
 
 /** Umbra's own folder in the user's home, for chatting without choosing a project first. */
 export async function openHome(): Promise<void> {
-  if (await leaveProject()) await attempt(() => call("ws:home"));
+  await attempt(() => call("ws:home"));
 }
 
 export const COMMANDS: Command[] = [
@@ -38,6 +37,9 @@ export const COMMANDS: Command[] = [
   } },
   { id: "folder.open", label: "Open Folder…", key: "Mod+O", run: () => openFolder() },
   { id: "folder.close", label: "Close Folder", when: hasWs, run: async () => { if (await leaveProject()) await call("ws:close"); } },
+  { id: "project.open", label: "Open Another Project…", run: () => openFolder() },
+  { id: "project.close", label: "Close Project", when: hasWs, run: () => run("folder.close") },
+  { id: "palette.projects", label: "Switch Project…", key: "Mod+Shift+J", run: () => { palette.value = "projects"; } },
   { id: "file.new", label: "New File…", key: "Mod+N", when: hasWs, run: async () => {
     const path = await prompt("New file", { placeholder: "src/example.ts", label: "Create", detail: "Folders in the path are created automatically." });
     if (path) { await call("fs:create", path, "file"); await openFile(path); }

@@ -6,6 +6,7 @@ import path from "node:path";
 import type { AgentEvent, ApprovalDecision, ProviderConfig, Settings, UiAction } from "../src/shared/types";
 import { closeMatch } from "../src/main/ai/tools";
 import { Agent, announcesStep, asksLocation, obviousTool } from "../src/main/ai/agent";
+import { LOCAL_CONTEXT } from "../src/main/ai/pace";
 import { ChangeStore, countLines } from "../src/main/ai/changes";
 import { forDisk } from "../src/main/ai/chats";
 import { callsInText } from "../src/main/ai/openai";
@@ -17,13 +18,13 @@ import { anthropicTurn, fakeServer, openaiCall, openaiText, sse, tempDir } from 
 
 const config = (kind: "openai" | "anthropic", baseUrl: string): ProviderConfig => ({ id: "t", name: "Test", kind, baseUrl, model: "claude-opus-5-6", effort: "medium" });
 
-async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; decide?: ApprovalDecision; dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
+async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; smart?: boolean; decide?: ApprovalDecision; dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
   const ws = new Workspace(tempDir(o.files ?? { "a.txt": "hello\nworld\n" }));
   const server = await fakeServer(handlers), kind = o.kind ?? "openai";
   const events: AgentEvent[] = [], ui: UiAction[] = [], notes: string[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => DEFAULTS.protectedPatterns, isDirty: (p) => o.dirty?.includes(p) ?? false, trash: async (abs) => rmSync(abs), onUpdate: () => {} });
   const agent: Agent = new Agent({
-    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review" }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
+    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review", smartCommands: o.smart ?? false }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
     identity: () => ({ name: "Testy", instructions: "Be brief.", memory: "- Likes tea" }), remember: (n) => { notes.push(n); },
     ui: async (a) => { ui.push(a); if (a.type === "control" && a.target === "gone") throw new Error("No tab is open for gone"); return "Shown."; },
     provider: () => createProvider(config(kind, server.url), "key"),
@@ -219,9 +220,9 @@ test("a model the server does not have is explained", async () => {
 });
 test("a local model that repeats itself has to answer without tools", async () => {
   const t = await setup([LS("1", "list_files", {}), LS("2", "list_files", {}), openaiText("You are here."), openaiText("ok")], { local: true });
-  await t.ask("where?");
+  await t.ask("look at the files");
   assert.equal(t.end().reason, "done"); assert.deepEqual(t.server.requests.map((r) => !!r.body.tools), [true, true, false]);
-  await t.ask("next"); assert.ok(t.server.requests[3]!.body.tools); t.server.close();
+  await t.ask("look at the next file"); assert.ok(t.server.requests[3]!.body.tools); t.server.close();
 });
 test("Ollama: asks for enough context, runs tools and replays them in its own format", async () => {
   const bodies: any[] = [], nd = (...l: unknown[]) => l.map((x) => JSON.stringify(x)).join("\n") + "\n";
@@ -237,9 +238,9 @@ test("Ollama: asks for enough context, runs tools and replays them in its own fo
   }); }).listen(0, "127.0.0.1"); await new Promise((r) => s.once("listening", r));
   const provider = createProvider({ ...config("openai", `http://127.0.0.1:${(s.address() as any).port}/v1`), id: "ollama", name: "Ollama" }, null);
   const t = await setup([], { local: true }); (t.agent as any).deps.provider = () => provider;
-  await t.ask("where?");
+  await t.ask("look at the files");
   assert.equal(t.end().reason, "done"); assert.equal(t.events.filter((e) => e.type === "text").map((e: any) => e.delta).join(""), "Here.");
-  assert.equal(bodies[0].options.num_ctx, 16384); assert.ok(bodies[0].tools.length > 5);
+  assert.equal(bodies[0].options.num_ctx, LOCAL_CONTEXT); assert.equal(bodies[0].think, undefined); assert.ok(bodies[0].tools.length > 5);
   assert.deepEqual(bodies[1].messages.slice(2).map((m: any) => [m.role, m.tool_name, m.tool_calls?.[0].function]), [["assistant", undefined, { name: "list_files", arguments: {} }], ["tool", "list_files", undefined]]);
   await t.ask("again"); assert.equal(t.end().reason, "error"); assert.match(t.end().message!, /before the answer was complete/);
   s.closeAllConnections(); s.close(); t.server.close();

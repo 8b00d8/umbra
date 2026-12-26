@@ -28,7 +28,7 @@ export type Message =
   | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
   | { role: "tool"; results: ToolResult[] };
 
-export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal }
+export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal; /** Answer without thinking first, whatever the setting. */ fast?: boolean }
 export interface TurnHandlers {
   onText(delta: string): void;
   onThinking(delta: string): void;
@@ -49,6 +49,8 @@ export interface Provider {
   /** One short, tool-free answer. */
   complete(system: string, prompt: string, signal: AbortSignal): Promise<string>;
   models(): Promise<ModelInfo[]>;
+  /** Loads a local model into memory, so that the first answer does not wait for it. */
+  warm?(): Promise<void>;
 }
 
 export function createProvider(config: ProviderConfig, key: string | null): Provider {

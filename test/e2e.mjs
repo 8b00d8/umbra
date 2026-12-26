@@ -22,7 +22,7 @@ function project(files) {
 }
 async function launch(name, dir, settings = {}, onStart, env = {}) {
   const data = temp("data");
-  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", ...settings }));
+  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, ...settings }));
   const app = await _electron.launch({
     executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
     env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash", ...env },
@@ -156,7 +156,7 @@ const scenarios = {
     const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.method === "GET") { const v = { "/v1/models": '{"data":[{"id":"mock-1"},{"id":"mock-2"}]}', "/api/v0/models": JSON.stringify({ data: ["mock-1", "mock-2"].map((id) => ({ id, type: "llm", state: id === loaded ? "loaded" : "not-loaded" })) }) }[q.url]; return r.writeHead(v ? 200 : 404).end(v); } bodies.push({ auth: q.headers.authorization, ...JSON.parse(b) }); (script.shift() ?? ((s) => s.writeHead(500).end()))(r); }); }).listen(0, "127.0.0.1");
     await new Promise((r) => ai.once("listening", r));
     const provider = { id: "mock", name: "Mock", kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "", effort: "medium" };
-    const x = await launch("assistant", dir, { providers: [provider], activeProvider: "mock" }, started), { page, menu, until, shot, data } = x;
+    const x = await launch("assistant", dir, { editMode: "review", smartCommands: false, providers: [provider], activeProvider: "mock" }, started), { page, menu, until, shot, data } = x;
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     // no model yet: an honest failure
     await ask("hi"); await page.getByText("Choose a Mock model in Settings first.").waitFor();
@@ -164,8 +164,8 @@ const scenarios = {
     await page.getByPlaceholder("Paste your key").fill("sk-test-key"); await page.getByRole("button", { name: "Save key" }).click(); await page.getByText(/Key (saved, encrypted|kept until you quit)/).first().waitFor();
     for (const f of ["settings.json", "keys.json"]) if (existsSync(path.join(data, f))) assert.ok(!readFileSync(path.join(data, f), "utf8").includes("sk-test-key"));
     // the loaded model was found and chosen without being asked for
-    await page.locator(".model:not(.edits)", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
-    loaded = "mock-2"; await page.locator(".model:not(.edits)").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model:not(.edits)", { hasText: "mock-2" }).waitFor();
+    await page.locator(".model:not(.edits, .think)", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
+    loaded = "mock-2"; await page.locator(".model:not(.edits, .think)").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model:not(.edits, .think)", { hasText: "mock-2" }).waitFor();
     await menu("ai.new");
     // coordinated edit across files, reviewed before anything is written
     await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "app.ts" }).click(); await page.locator(".view-line", { hasText: "total" }).first().waitFor();
@@ -173,7 +173,7 @@ const scenarios = {
     await ask("Rename add to sum everywhere");
     await page.getByText("Run this command?").waitFor(); await page.getByText("3 changes to review").waitFor(); await page.getByText("1 of 3").waitFor();
     await page.getByText(/3 unapplied edits are not on disk/).waitFor(); assert.ok(read("src/app.ts").includes("add(1, 2)")); assert.ok(!existsSync(path.join(dir, "src/new.ts")));
-    assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", "Call list_files", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
+    assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
     await page.locator(".change-name", { hasText: "src/app.ts" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("review");
     await page.getByRole("button", { name: "Reject src/new.ts" }).click(); await page.getByText("2 changes to review").waitFor();
     await page.getByRole("button", { name: "Accept edits and run" }).click(); await page.getByText("2 written to disk").waitFor();
@@ -214,7 +214,7 @@ const fs = require("fs"), a = process.argv.slice(2), { url, headers } = JSON.par
 const use = async (name, args) => (await (await fetch(url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()).result.content[0].text;
 (async () => { console.log("fake claude in " + process.cwd()); console.log(await use("open_file", { path: "README.md" })); console.log(await use("control_app", { action: "look" })); process.stdin.on("data", () => process.exit(0)); })();
 `, { mode: 0o755 });
-    const x = await launch("ai", dir, { layout: "ai", providers: [provider("one", "First AI"), provider("two", "Second AI")], activeProvider: "one" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, menu, until, shot } = x;
+    const x = await launch("ai", dir, { layout: "ai", editMode: "review", providers: [provider("one", "First AI"), provider("two", "Second AI")], activeProvider: "one" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, menu, until, shot } = x;
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     const roster = (n) => page.locator(".ai-row", { hasText: n }), last = () => bodies.at(-1).messages.at(-1).content;
     // the chat is the app: nothing else is open until there is something to show
@@ -247,7 +247,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     await options("Colours", "Delete…"); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list .saved").count() === 1);
     // reviewing edits and a command, in a small window
     await page.setViewportSize({ width: 1080, height: 720 });
-    script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "ls", reason: "See what is here" }), say("Changed the heading."));
+    script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "cat index.html > /dev/null", reason: "See if it can be read" }), say("Changed the heading."));
     await ask("Change the heading"); await page.getByText("Run this command?").waitFor(); await page.locator(".change-name", { hasText: "index.html" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("ai-review");
     for (const el of [page.getByRole("button", { name: "Accept edits and run" }).or(page.getByRole("button", { name: "Accept edit and run" })), page.getByLabel("Message", { exact: true })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
     assert.ok((await page.locator(".chat").boundingBox()).width >= 360, "the chat keeps its width");
@@ -369,11 +369,105 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     await page.getByRole("button", { name: /Open Folder/ }).click(); await page.locator(".tree-row", { hasText: "opened.txt" }).click(); await page.locator(".view-line", { hasText: "yes" }).waitFor();
     // unsaved work blocks closing until the user decides
     await type(page, "more"); await page.locator(".tab.dirty").waitFor();
-    await app.evaluate(({ dialog, BrowserWindow }) => { dialog.showMessageBoxSync = () => { globalThis.asked = true; return 0; }; BrowserWindow.getAllWindows()[0].close(); });
+    await app.evaluate(({ dialog, BaseWindow }) => { dialog.showMessageBoxSync = () => { globalThis.asked = true; return 0; }; BaseWindow.getAllWindows()[0].close(); });
     for (let i = 0; i < 50 && !readFileSync(path.join(target, "opened.txt"), "utf8").includes("more"); i++) await new Promise((r) => setTimeout(r, 100));
     assert.ok(readFileSync(path.join(target, "opened.txt"), "utf8").includes("more"));
     return x;
   },
+};
+
+const mock = async (answer) => {
+  const bodies = [], server = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", async () => {
+    if (q.method === "GET") return r.writeHead(200).end('{"data":[{"id":"mock"}]}');
+    const body = JSON.parse(b), last = body.messages.at(-1); bodies.push(body);
+    const out = await answer(last.role === "tool" ? null : String(last.content), last, body), call = typeof out !== "string";
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ choices: [{ delta: call ? { tool_calls: out.map(([name, args], index) => ({ index, id: `c${bodies.length}_${index}`, function: { name, arguments: JSON.stringify(args) } })) } : { content: out }, finish_reason: call ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`); }); }).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  return { bodies, provider: { id: "qwen", name: "Qwen", kind: "openai", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, model: "mock", effort: "medium" }, close: () => { server.closeAllConnections(); server.close(); } };
+};
+
+// Several projects open at once: each goes on while another is shown.
+scenarios.projects = async (started) => {
+  const one = project({ "one.txt": "first" }), two = project({ "two.txt": "second" }), three = project({ "three.txt": "third" }), name = (p) => path.basename(p);
+  let release; const gate = new Promise((r) => { release = r; });
+  const ai = await mock(async (text) => { if (text?.includes("slow")) { await gate; return "Finished in the background."; } if (text?.includes("remove")) return [["run_command", { command: "rm two.txt", reason: "Clean up" }]]; return "Hello."; });
+  const x = await launch("projects", one, { layout: "ai", recents: [two, three], providers: [ai.provider, { ...ai.provider, id: "other", name: "Other" }], activeProvider: "qwen" }, started), { app, page, until, shot } = x;
+  const views = async () => Object.fromEntries(await Promise.all(app.windows().map(async (w) => [await w.evaluate(async () => (await window.umbra.invoke("ws:current", [])).value?.root).catch(() => "closed"), w])));
+  const active = () => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].getTitle()), shown = (p) => until(`${name(p)} in front`, async () => (await active()).startsWith(name(p)));
+  const ask = async (w, t) => { await w.getByLabel("Message", { exact: true }).fill(t); await w.keyboard.press("Enter"); };
+  await page.locator(".project.active", { hasText: name(one) }).waitFor();
+  await ask(page, "slow"); await page.locator(".activity").waitFor();
+  // a recent folder opens next to it
+  await page.getByRole("button", { name: "Open another project" }).click(); await page.getByRole("menuitem", { name: new RegExp(name(two)) }).click(); await shown(two);
+  let second; await until("second view", async () => !!(second = (await views())[two])); second.setDefaultTimeout(12000);
+  await second.locator(".project.active", { hasText: name(two) }).waitFor(); await second.locator(`.project.working`, { hasText: name(one) }).waitFor(); if (shots) await second.screenshot({ path: path.join(shots, "projects-working.png") });
+  // each project has its own files and AI; choosing one here does not change the other
+  await second.evaluate(() => window.umbra.invoke("chats:enter", ["other"]));
+  assert.deepEqual(await Promise.all([page, second].map((w) => w.evaluate(async () => (await window.umbra.invoke("settings:get", [])).value.activeProvider))), ["qwen", "other"]);
+  assert.equal((await second.evaluate(() => window.umbra.invoke("fs:read", ["one.txt"]))).ok, false);
+  await second.evaluate(() => window.umbra.invoke("chats:enter", ["qwen"]));
+  // the first finishes behind the scenes and says so
+  release(); await second.locator(".project.done", { hasText: name(one) }).waitFor(); await second.getByText(`${name(one)} is done`).waitFor(); if (shots) await second.screenshot({ path: path.join(shots, "projects-done.png") });
+  await second.getByRole("button", { name: "Go there" }).click(); await shown(one); await page.getByText("Finished in the background.").waitFor(); await until("seen", async () => await page.locator(".project.done").count() === 0);
+  // one that needs an answer says so in the other's window
+  await ask(second, "remove the file two.txt"); await page.locator(".project.waiting", { hasText: name(two) }).waitFor(); await page.getByText(`${name(two)} needs your answer`).waitFor();
+  await page.getByRole("tab", { name: name(two) }).click(); await shown(two); await second.getByRole("button", { name: /Don't (run|allow)|Decline|Deny/ }).first().click(); assert.ok(existsSync(path.join(two, "two.txt")));
+  await second.locator(".reply", { hasText: "Hello." }).waitFor();
+  await until("old notice gone", async () => await page.getByText(`${name(two)} needs your answer`).count() === 0);
+  // keys, menu and the searchable list
+  await x.menu("project.1"); await shown(one); await x.menu("project.next"); await shown(two); await x.menu("project.previous"); await shown(one);
+  await x.menu("palette.projects"); await page.getByPlaceholder("Go to a project").fill(name(three).slice(-6)); await page.keyboard.press("Enter"); await shown(three);
+  // opening an open folder only goes to it
+  await page.evaluate((p) => window.umbra.invoke("ws:open", [p]), one); await shown(one); assert.equal(await page.locator(".project").count(), 3); await shot("projects");
+  await page.locator(".project", { hasText: name(three) }).hover(); await page.getByRole("button", { name: `Close ${name(three)}` }).click(); await until("closed", async () => await page.locator(".project").count() === 2);
+  // unsaved work in a project behind is not lost silently
+  await x.menu("project.2"); await shown(two); await x.menu("view.layout"); await second.locator(".tree-row", { hasText: "two.txt" }).click(); await second.locator(".view-line", { hasText: "second" }).waitFor(); await type(second, "more"); await second.locator(".tab.dirty").waitFor();
+  await x.menu("project.1"); await shown(one); await page.locator(".project", { hasText: name(two) }).hover(); await page.getByRole("button", { name: `Close ${name(two)}` }).click(); await shown(two);
+  await second.locator(".dialog").waitFor(); if (shots) await second.screenshot({ path: path.join(shots, "projects-close.png") }); await second.locator(".dialog").getByRole("button", { name: "Cancel" }).click(); assert.equal(await second.locator(".project").count(), 2);
+  await x.menu("file.save"); await second.locator(".tab.dirty").waitFor({ state: "detached" });
+  // closing the one in front shows its neighbour, and that one is really drawn
+  await second.locator(".project", { hasText: name(two) }).hover(); await second.getByRole("button", { name: `Close ${name(two)}` }).click(); await shown(one); await until("gone", async () => app.windows().length === 1); assert.ok((await page.screenshot()).length > 20000);
+  await page.evaluate((p) => window.umbra.invoke("ws:open", [p]), two); await shown(two);
+  // both come back at the next start
+  const saved = JSON.parse(readFileSync(path.join(x.data, "settings.json"), "utf8")); assert.deepEqual(saved.openProjects.map((p) => p.root), [one, two]);
+  ai.close(); return x;
+};
+scenarios.restore = async (started) => {
+  const one = project({ "one.txt": "first" }), two = project({ "two.txt": "second" });
+  const x = await launch("restore", null, { layout: "ai", recents: [two, one], openProjects: [{ root: one, ai: "ollama" }, { root: "/gone", ai: "ollama" }, { root: two, ai: "lmstudio" }] }, started), { page, app } = x;
+  await page.locator(".project.active", { hasText: path.basename(two) }).waitFor(); assert.equal(await page.locator(".project").count(), 2); assert.equal(app.windows().length, 1); // the other is loaded when it is used
+  await page.getByRole("tab", { name: path.basename(one) }).click(); await x.until("loaded", async () => app.windows().length === 2);
+  // the last project that is closed leaves the first screen
+  const first = app.windows().find((w) => w !== page); await first.locator(".project.active", { hasText: path.basename(one) }).waitFor(); await first.evaluate((p) => window.umbra.invoke("projects:close", [p]), two); await x.until("one left", async () => await first.locator(".project").count() === 1);
+  await first.evaluate((p) => window.umbra.invoke("projects:close", [p]), one); await first.getByRole("button", { name: /Open Folder/ }).waitFor(); x.page = first; return x;
+};
+// A local AI: looks like a console, uses the terminal and the app by itself, and asks only when it matters.
+scenarios.local = async (started) => {
+  const dir = project(FILES); let seen = "", web = "";
+  const ai = await mock((text, last) => {
+    if (last.role === "tool") { if (/Typed into/.test(last.content)) seen = last.content; else web = last.content; return "All done."; }
+    if (text.includes("go into src")) return [["control_app", { action: "run_in_terminal", target: "cd src" }]];
+    if (text.includes("what is open")) return [["control_app", { action: "look" }]];
+    if (text.includes("bigger")) return [["control_app", { action: "set", target: "fontSize=17" }]];
+    if (text.includes("folder named")) return [["run_command", { command: "mkdir -p assets/icons && ls", reason: "Make it" }]];
+    if (text.includes("delete")) return [["run_command", { command: "rm README.md", reason: "Asked" }]];
+    return "Hello! What shall we do?";
+  });
+  const x = await launch("local", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started), { page, until, shot } = x;
+  const ask = async (t, n) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); if (n) await until(`${n} replies`, async () => await page.locator(".reply .actions").count() === n); };
+  await page.locator(".console .plate", { hasText: dir }).waitFor(); await page.getByRole("button", { name: "Smart" }).waitFor(); await shot("console-start");
+  await ask("hello", 1); assert.equal(ai.bodies[0].tools, undefined);
+  await ask("go into src in the terminal", 2); assert.match(seen, /Typed into the terminal and run[\s\S]*cd src/); assert.equal(await page.locator(".approval").count(), 0);
+  await until("the shell moved", async () => /src/.test(await page.locator(".xterm-rows").first().innerText()));
+  await ask("make a folder named assets", 3); assert.ok(existsSync(path.join(dir, "assets/icons"))); assert.equal(await page.locator(".approval").count(), 0);
+  await ask("what is open?", 4); assert.match(web, /Git: branch main/); assert.match(web, /End of the terminal:[\s\S]*cd src/);
+  await ask("make the text bigger", 5); await until("font", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.fontSize === 17);
+  await shot("console");
+  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().click(); await until("6", async () => await page.locator(".reply .actions").count() === 6); assert.ok(existsSync(path.join(dir, "README.md")));
+  // thinking is off until the user wants it
+  await page.getByRole("button", { name: "Fast" }).click(); await page.getByRole("button", { name: "Thinks first" }).waitFor();
+  await page.setViewportSize({ width: 900, height: 560 }).catch(() => {}); await page.waitForTimeout(300); await shot("console-small");
+  ai.close(); return x;
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(scenarios);
