@@ -1,7 +1,18 @@
 import type { Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
 
 /** Contracts between the Mac app and its page on a phone. */
-export interface RemoteDevice { id: string; name: string; added: number; seen: number; online: boolean }
+export interface RemoteDevice { id: string; name: string; added: number; seen: number; online: boolean; notify: boolean }
+/** The address on the internet, through the user's Cloudflare account. */
+export interface CloudState {
+  step: "off" | "downloading" | "signin" | "creating" | "connecting" | "on" | "error";
+  /** The name that works now, or is about to. */
+  host: string | null;
+  /** The lasting address that was set up before. */
+  name: string | null;
+  temporary: boolean; percent: number; error?: string;
+  /** Connected, but the address does not lead here yet. */
+  slow: boolean;
+}
 export interface RemoteStatus {
   on: boolean; port: number;
   /** Keep the Mac from falling asleep by itself while this is on. */
@@ -13,6 +24,7 @@ export interface RemoteStatus {
   away: string | null;
   /** Lets one new phone in. */
   code: string; expires: number;
+  cloud: CloudState;
   devices: RemoteDevice[];
 }
 export interface TermInfo { id: string; kind: "shell" | "claude"; title: string }

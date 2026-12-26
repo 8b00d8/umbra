@@ -1,6 +1,7 @@
 import { batch, computed, signal } from "@preact/signals";
 import { applyEvent } from "../shared/chat";
 import type { PhoneState, Started } from "../shared/phone";
+import { listen, type Stream } from "./stream";
 import type { AgentEvent, Attachment, ProjectTab } from "../shared/types";
 
 export type Link = "starting" | "unpaired" | "online" | "offline";
@@ -20,7 +21,7 @@ function remembered(key: string, fallback: string): string { try { return localS
 function remember(key: string, value: string): void { try { localStorage.setItem(key, value); } catch { /* private browsing */ } }
 export const setScreen = (s: typeof screen.value) => { screen.value = s; tab.value = "chat"; remember("screen", s); };
 
-let project = remembered("project", ""), source: EventSource | null = null, timer = 0;
+let project = remembered("project", ""), source: Stream | null = null, timer = 0;
 export const currentProject = () => project;
 
 let hide = 0;
@@ -32,7 +33,7 @@ export async function call(channel: string, ...args: unknown[]): Promise<any> {
   try { res = await fetch("/api/call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, channel, args }) }); }
   catch { throw new Error("Your Mac cannot be reached right now"); }
   if (res.status === 401) { link.value = "unpaired"; throw new Error("This phone is not connected to Umbra"); }
-  const reply = await res.json();
+  const reply = await res.json().catch(() => { throw new Error("Your Mac cannot be reached right now"); });
   if (!reply.ok) throw new Error(reply.error);
   return reply.value;
 }
@@ -88,25 +89,29 @@ function apply(event: string, payload: any): void {
 
 export function connect(): void {
   source?.close(); clearTimeout(timer); queue = [];
-  const mine = source = new EventSource(`/api/events?project=${encodeURIComponent(project)}`);
-  mine.onmessage = (m) => { if (mine === source) receive(JSON.parse(m.data)); };
-  mine.onerror = () => {
+  if (document.hidden) return; // it connects when it is looked at
+  const mine: Stream = source = listen(`/api/events?project=${encodeURIComponent(project)}`, (m) => { if (mine === source) receive(m); }, () => {
     if (mine !== source) return;
-    mine.close(); if (link.value === "online" || link.value === "starting") link.value = "offline";
+    if (link.value === "online" || link.value === "starting") link.value = "offline";
     // The browser does not say why it failed: ask once whether this phone is still allowed in.
     void fetch("/api/hello").then((r) => { if (mine === source && r.status === 401) link.value = "unpaired"; else retry(); }, retry);
-  };
+  });
 }
 const retry = () => { clearTimeout(timer); if (link.value !== "unpaired") timer = window.setTimeout(connect, 1500); };
-// iPhones cut connections of apps in the background. Coming back starts again from the current state.
-document.addEventListener("visibilitychange", () => { if (!document.hidden && link.value !== "unpaired") connect(); });
+// Out of sight it hangs up, so that the Mac knows to send notifications. Coming back starts again from the current state.
+document.addEventListener("visibilitychange", () => {
+  if (link.value === "unpaired") return;
+  if (document.hidden) { source?.close(); source = null; clearTimeout(timer); } else connect();
+});
 addEventListener("online", () => { if (link.value !== "unpaired") connect(); });
 
-export async function pair(code: string): Promise<void> {
+/** Lets this phone in, with the code from the Mac or the pass that the Home Screen app was installed with. */
+export async function pair(by: { code: string } | { pass: string }): Promise<void> {
   const name = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "Browser";
-  const res = await fetch("/api/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name }) }).catch(() => { throw new Error("Your Mac cannot be reached right now"); });
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "This did not work");
-  link.value = "starting"; connect();
+  const res = await fetch("/api/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...by, name }) }).catch(() => { throw new Error("Your Mac cannot be reached right now"); });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Your Mac cannot be reached right now");
+  // The page starts again, so that adding it to the Home Screen brings the sign-in along.
+  location.replace("/");
 }
 export function goTo(root: string): void { if (root === project && state.value?.root === root) return; project = root; attachments.value = []; draft.value = ""; state.value = null; activity.value = ""; remember("project", root); connect(); }
 

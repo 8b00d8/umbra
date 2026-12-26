@@ -144,5 +144,5 @@ test("a finished answer is not pushed on, and an open plan only once", async () 
   const t = await local([openaiCall("1", "write_file", { path: "b.txt", content: "x" }), openaiText("The file is ready.")]);
   await t.ask("make b.txt"); assert.equal(t.bodies().length, 2); t.server.close();
   const o = await local([openaiCall("1", "update_plan", { steps: [{ title: "One", status: "in_progress" }] }), openaiText("I could not do it."), openaiText("It is not possible.")]);
-  await o.ask("build the first step"); assert.equal(o.bodies().length, 3); assert.equal(paceOf("why?", o.agent.messages), "work"); // what Umbra adds does not hide the work o.server.close();
+  await o.ask("build the first step"); assert.equal(o.bodies().length, 3); assert.equal(paceOf("why?", o.agent.messages), "work"); o.server.close(); // what Umbra adds does not hide the work
 });

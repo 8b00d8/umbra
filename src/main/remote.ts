@@ -7,13 +7,15 @@ import { isIP, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { powerSaveBlocker } from "electron";
+import { net, powerSaveBlocker, shell } from "electron";
 import type { Channel, EventName, Events } from "../shared/ipc";
 import type { PhoneState, RemoteStatus } from "../shared/phone";
 import { findClaude } from "./claude-code";
+import { Cloudflare } from "./cloudflare";
 import { UserError, messageOf } from "./errors";
 import type { App, Main } from "./main";
-import { isLocal } from "./settings";
+import { newKeys, push, subscription, type PushKeys, type Subscription } from "./push";
+import { isLocal, type Cipher } from "./settings";
 
 /** What a paired phone may use. Keys, the full settings, dialogs on the Mac and everything not listed stay out of reach. */
 const ALLOWED = new Set<Channel>([
@@ -27,9 +29,45 @@ const ALLOWED = new Set<Channel>([
 /** Events a phone gets as they are. For the rest that matters it gets its whole state again. */
 const FORWARD = new Set<EventName>(["ai:event", "chat:started", "changes:updated", "chats:changed", "group:updated"]);
 
-interface Device { id: string; name: string; hash: string; added: number; seen: number }
-interface Saved { on: boolean; awake: boolean; port: number; devices: Device[] }
-interface Stream { res: http.ServerResponse; device: string; app: App | null }
+interface Device { id: string; name: string; hash: string; added: number; seen: number; push?: Subscription }
+interface Saved { on: boolean; awake: boolean; port: number; devices: Device[]; push?: PushKeys }
+/** Where events for one phone go: a connection that stays open, or a box that the phone empties again and again. */
+interface Sink { send(event: string, payload: unknown): void; beat(): void; end(): void; onClose(run: () => void): void }
+interface Stream { res: Sink; device: string; app: App | null }
+
+const TOO_SLOW = 8_000_000; // the phone connects again and starts from the current state
+function live(res: http.ServerResponse): Sink {
+  // no-transform: nothing on the way may hold events back to compress them
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" });
+  return {
+    send: (event, payload) => { if (res.writableLength > TOO_SLOW) res.destroy(); else res.write(`data: ${JSON.stringify([event, payload])}\n\n`); },
+    beat: () => { res.write(": here\n\n"); }, end: () => { res.end(); }, onClose: (run) => { res.on("close", run); },
+  };
+}
+/** For ways that do not pass on an open stream, such as Cloudflare's temporary links. */
+class Box implements Sink {
+  private items: string[] = []; private size = 0; private waiting: http.ServerResponse | null = null; private closers: (() => void)[] = []; private closed = false; private timer: NodeJS.Timeout | undefined;
+  constructor(readonly device: string) { this.rest(); }
+  private rest(ms = 15000): void { clearTimeout(this.timer); this.timer = setTimeout(() => this.end(), ms); this.timer.unref(); }
+  send(event: string, payload: unknown): void {
+    if (this.closed) return;
+    const text = JSON.stringify([event, payload]); this.items.push(text); this.size += text.length;
+    if (this.size > TOO_SLOW) return this.end();
+    if (this.waiting) setImmediate(() => this.give()); // what belongs together goes out together
+  }
+  private give(): void {
+    const res = this.waiting; if (!res) return;
+    this.waiting = null; res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store, no-transform" }).end(`[${this.items.join(",")}]`); this.items = []; this.size = 0; this.rest();
+  }
+  take(res: http.ServerResponse): void {
+    this.give(); clearTimeout(this.timer); this.waiting = res;
+    res.on("close", () => { if (this.waiting === res) { this.waiting = null; this.rest(2000); } }); // hung up
+    if (this.items.length) this.give(); else setTimeout(() => { if (this.waiting === res) this.give(); }, 25000).unref();
+  }
+  beat(): void { /* the phone asks by itself */ }
+  end(): void { if (this.closed) return; this.closed = true; this.give(); clearTimeout(this.timer); for (const run of this.closers) run(); }
+  onClose(run: () => void): void { this.closers.push(run); }
+}
 
 const COOKIE = "umbra_phone", LETTERS = "ABCDEFGHJKMNPQRSTVWXYZ23456789", CODE_LIFE = 10 * 60000;
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
@@ -60,18 +98,23 @@ export class Remote {
   private error: string | undefined;
   private code = ""; private expires = 0; private wrong = 0;
   private streams = new Set<Stream>();
-  private terms = new Map<http.ServerResponse, { app: App; id: string; device: string }>();
+  private boxes = new Map<string, Box>();
+  private invites = new Map<string, number>();
+  readonly cloud: Cloudflare;
+  private terms = new Map<Sink, { app: App; id: string; device: string }>();
   private blocker: number | null = null;
   private localName: string | null = null;
   private beat: NodeJS.Timeout | undefined;
   private stale = new Set<App>();
-  constructor(data: string, private ui: string, private main: Main) {
+  constructor(data: string, private ui: string, private main: Main, cipher: Cipher) {
+    this.cloud = new Cloudflare(data, { cipher, port: () => this.saved.port, open: (url) => void shell.openExternal(url), changed: () => void this.changed(), fetch: ((url: string, init?: RequestInit) => net.fetch(url, init)) as typeof fetch });
     this.file = path.join(data, "phones.json");
     let old: Partial<Saved> = {};
     try { old = JSON.parse(readFileSync(this.file, "utf8")); } catch { /* first use */ }
     this.saved = {
       on: old.on === true, awake: old.awake !== false, port: Number.isInteger(old.port) && old.port! > 1023 && old.port! < 65536 ? old.port! : 7315,
       devices: Array.isArray(old.devices) ? old.devices.filter((d) => d && typeof d.id === "string" && typeof d.name === "string" && /^[\da-f]{64}$/.test(d.hash)) : [],
+      ...(typeof old.push?.publicKey === "string" && typeof old.push.privateKey === "string" && { push: old.push }),
     };
   }
   private save(): void {
@@ -86,8 +129,8 @@ export class Remote {
     return {
       on: this.saved.on, awake: this.saved.awake, port: this.saved.port, error: this.error, away: away && at(away),
       home: home.length ? [...(this.localName ? [at(`${this.localName}.local`)] : []), ...home.map(at)] : [],
-      code: this.code, expires: this.expires,
-      devices: this.saved.devices.map((d) => ({ id: d.id, name: d.name, added: d.added, seen: d.seen, online: [...this.streams].some((s) => s.device === d.id) })),
+      code: this.code, expires: this.expires, cloud: this.cloud.state(),
+      devices: this.saved.devices.map((d) => ({ id: d.id, name: d.name, added: d.added, seen: d.seen, notify: !!d.push, online: [...this.streams].some((s) => s.device === d.id) })),
     };
   }
   private changed(): RemoteStatus { const s = this.status(); for (const { space } of this.main.tabs) space?.tell("remote:changed", s); return s; }
@@ -97,6 +140,14 @@ export class Remote {
     this.save();
     if (this.saved.on && !this.server) await this.start(); else if (!this.saved.on) this.stop();
     this.stayAwake();
+    return this.changed();
+  }
+  /** The address on the internet, through Cloudflare. The steps are told as they happen. */
+  async setCloud(what: string): Promise<RemoteStatus> {
+    if (!this.server) throw new UserError("Turn on \"Allow my iPhone\" first");
+    if (what === "off") this.cloud.off();
+    else if (what === "link") void this.cloud.link();
+    else await Promise.race([this.cloud.domain(what === "fresh"), new Promise((r) => setTimeout(r, 300))]);
     return this.changed();
   }
   newCode(): RemoteStatus { this.freshCode(); return this.changed(); }
@@ -127,18 +178,24 @@ export class Remote {
     });
     if (this.error) return;
     this.saved.port = (server.address() as AddressInfo).port;
-    this.server = server; this.freshCode(); this.stayAwake();
+    this.server = server; this.freshCode(); this.stayAwake(); this.cloud.resume();
     // Without this, a phone that lost the network would look connected for a long time.
     clearInterval(this.beat);
-    this.beat = setInterval(() => { for (const r of [...[...this.streams].map((s) => s.res), ...this.terms.keys()]) r.write(": here\n\n"); }, 15000);
+    this.beat = setInterval(() => { for (const r of [...[...this.streams].map((s) => s.res), ...this.terms.keys()]) r.beat(); }, 15000);
     this.beat.unref();
   }
-  stop(): void { clearInterval(this.beat); this.server?.close(); this.server?.closeAllConnections(); this.server = null; this.error = undefined; this.code = ""; this.stayAwake(); }
+  stop(): void { this.cloud.pause(); for (const b of this.boxes.values()) b.end(); clearInterval(this.beat); this.server?.close(); this.server?.closeAllConnections(); this.server = null; this.error = undefined; this.code = ""; this.stayAwake(); }
 
   // ---- from the app to phones ----
-  private push(res: http.ServerResponse, event: string, payload: unknown): void {
-    if (res.writableLength > 8_000_000) { res.destroy(); return; } // too slow; it connects again and starts from the current state
-    res.write(`data: ${JSON.stringify([event, payload])}\n\n`);
+  private push(res: Sink, event: string, payload: unknown): void { res.send(event, payload); }
+  /** Tells phones that do not show the app right now. */
+  notify(root: string, name: string, state: "waiting" | "done"): void {
+    for (const d of this.saved.devices) if (d.push && ![...this.streams].some((s) => s.device === d.id)) void this.alert(d, { root, title: name, body: state === "waiting" ? "The AI needs your answer" : "The AI is done" }).catch((e) => console.error(messageOf(e)));
+  }
+  private async alert(d: Device, message: { root: string; title: string; body: string }): Promise<void> {
+    if (!this.server || !d.push || !this.saved.push) return;
+    const wanted = await push(d.push, message, this.saved.push, hash(message.root).slice(0, 32), ((url: string, init: RequestInit) => net.fetch(url, init)) as typeof fetch);
+    if (!wanted) { d.push = undefined; this.save(); this.changed(); }
   }
   announce(event: "projects:changed" | "projects:news", payload: unknown): void { for (const s of this.streams) this.push(s.res, event, payload); }
   publish<E extends EventName>(app: App, event: E, payload: Events[E]): void {
@@ -189,9 +246,11 @@ export class Remote {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers }).end(JSON.stringify(value));
   }
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (!ownHost(req.headers.host)) { res.writeHead(403).end(); return; }
+    const name = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase(), outside = !!name && name === this.cloud.host;
+    if (!outside && !ownHost(req.headers.host)) { res.writeHead(403).end(); return; }
     res.setHeader("x-content-type-options", "nosniff"); res.setHeader("referrer-policy", "no-referrer"); res.setHeader("x-frame-options", "DENY");
     const url = new URL(req.url ?? "/", "http://phone");
+    if (url.pathname === "/app.webmanifest" && req.method === "GET") return this.manifest(this.device(req), res);
     if (!url.pathname.startsWith("/api/")) return this.asset(url.pathname, req, res);
     if (req.method === "POST") {
       // Only this page itself may send anything; another site in the same browser cannot.
@@ -199,21 +258,22 @@ export class Remote {
       if (from !== req.headers.host || !/^application\/json/.test(req.headers["content-type"] ?? "")) { res.writeHead(403).end(); return; }
     } else if (req.method !== "GET") { res.writeHead(405).end(); return; }
 
-    if (url.pathname === "/api/pair" && req.method === "POST") return this.pair(await this.body(req), res);
+    if (url.pathname === "/api/pair" && req.method === "POST") return this.pair(await this.body(req), res, outside);
     const device = this.device(req);
     if (!device) return this.json(res, 401, { error: "This phone is not connected to Umbra" });
     if (Date.now() - device.seen > 60000) { device.seen = Date.now(); this.save(); }
     if (url.pathname === "/api/events") return this.events(url, device, req, res);
+    if (url.pathname === "/api/poll") { const box = this.boxes.get(url.searchParams.get("box") ?? ""); if (box?.device === device.id) return box.take(res); return this.json(res, 404, { error: "Start again" }); }
     if (url.pathname === "/api/term") return this.term(url, device, req, res);
     if (url.pathname === "/api/call" && req.method === "POST") {
-      try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req)) ?? null }); }
+      try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req), device) ?? null }); }
       catch (error) { return this.json(res, 200, { ok: false, error: messageOf(error) }); }
     }
     res.writeHead(404).end();
   }
   private async body(req: http.IncomingMessage): Promise<any> {
     const chunks: Buffer[] = []; let size = 0;
-    for await (const c of req) { chunks.push(c as Buffer); size += (c as Buffer).length; if (size > 2_000_000) throw new UserError("This is too large to send"); }
+    for await (const c of req) { chunks.push(c as Buffer); size += (c as Buffer).length; if (size > 6_000_000) throw new UserError("This is too large to send"); }
     try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) ?? {}; } catch { throw new UserError("The message could not be read"); }
   }
   private async asset(name: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -223,21 +283,45 @@ export class Remote {
     if (!data) { res.writeHead(404).end(); return; }
     res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }).end(data);
   }
-  private async pair(input: any, res: http.ServerResponse): Promise<void> {
+  /** On the Home Screen the app does not share Safari's sign-in. A connected phone therefore installs it with a pass of its own, good once and for half an hour. */
+  private manifest(device: Device | null, res: http.ServerResponse): void {
+    let start = "/";
+    if (device) {
+      for (const [k, t] of this.invites) if (t < Date.now()) this.invites.delete(k);
+      if (this.invites.size > 50) this.invites.delete(this.invites.keys().next().value!);
+      const pass = randomBytes(24).toString("base64url"); this.invites.set(hash(pass), Date.now() + 30 * 60000); start = `/?pass=${pass}`;
+    }
+    const icon = (size: string) => ({ src: "/icon.png", sizes: size, type: "image/png" });
+    res.writeHead(200, { "content-type": TYPES[".webmanifest"]!, "cache-control": "no-store" }).end(JSON.stringify({ id: "/", name: "Umbra", short_name: "Umbra", start_url: start, scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [icon("180x180")] }));
+  }
+  private async pair(input: any, res: http.ServerResponse, secure: boolean): Promise<void> {
     await new Promise((r) => setTimeout(r, 400));
+    if (typeof input.pass === "string") {
+      const until = this.invites.get(hash(input.pass)); this.invites.delete(hash(input.pass));
+      if (!until || until < Date.now()) return this.json(res, 403, { error: "" });
+      return this.admit(input, res, secure);
+    }
     const given = String(input.code ?? "").toUpperCase().replace(/[^A-Z\d]/g, "");
     if (Date.now() > this.expires) { this.freshCode(); this.changed(); return this.json(res, 403, { error: "This code is too old. Use the new one on your Mac." }); }
     if (given.length !== this.code.length || !timingSafeEqual(Buffer.from(given), Buffer.from(this.code))) {
       if (++this.wrong >= 8) { this.freshCode(); this.changed(); return this.json(res, 403, { error: "Too many wrong codes. Your Mac shows a new one." }); }
       return this.json(res, 403, { error: "This code is not right. Look at Settings → iPhone on your Mac." });
     }
+    this.freshCode(); // each code lets in one phone
+    this.admit(input, res, secure);
+  }
+  private admit(input: any, res: http.ServerResponse, secure: boolean): void {
     const token = randomBytes(32).toString("base64url");
     this.saved.devices.push({ id: randomUUID(), name: String(input.name ?? "Phone").replace(/[^\p{L}\p{N} .'-]/gu, "").slice(0, 40) || "Phone", hash: hash(token), added: Date.now(), seen: Date.now() });
-    this.save(); this.freshCode(); this.changed(); // each code lets in one phone
-    this.json(res, 200, { ok: true }, { "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+    this.save(); this.changed();
+    this.json(res, 200, { ok: true }, { "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure ? "; Secure" : ""}` });
   }
 
-  private open(res: http.ServerResponse): void { res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" }); }
+  private open(url: URL, device: Device, res: http.ServerResponse): Sink {
+    const id = url.searchParams.get("box") ?? "";
+    if (!/^[\w-]{16,40}$/.test(id) || this.boxes.has(id)) return live(res);
+    const box = new Box(device.id); this.boxes.set(id, box); box.onClose(() => this.boxes.delete(id)); box.take(res); return box;
+  }
   /** A project the user has opened before. A phone cannot open any other folder of the Mac. */
   private space(root: unknown): App | null {
     if (typeof root !== "string" || !root) return this.main.spaceOf(null);
@@ -249,33 +333,41 @@ export class Remote {
     let app: App | null = null;
     try { app = this.space(url.searchParams.get("project")); await app?.ready; } catch { app = this.main.spaceOf(null); }
     if (req.destroyed) return;
-    this.open(res);
-    const stream: Stream = { res, device: device.id, app };
+    const sink = this.open(url, device, res), stream: Stream = { res: sink, device: device.id, app };
     this.streams.add(stream);
-    res.on("close", () => { this.streams.delete(stream); this.changed(); });
+    sink.onClose(() => { this.streams.delete(stream); this.changed(); });
     // In the same step as joining, so nothing falls between the state and the events after it.
-    this.push(res, "sync", this.state(app)); this.changed();
+    this.push(sink, "sync", this.state(app)); this.changed();
   }
   private term(url: URL, device: Device, _req: http.IncomingMessage, res: http.ServerResponse): void {
     const app = this.space(url.searchParams.get("project")), id = url.searchParams.get("id") ?? "", log = app?.terminals.log(id);
     if (!app || log === null || log === undefined) return this.json(res, 404, { error: "This terminal is closed" });
-    this.open(res);
+    const sink = this.open(url, device, res);
     const size = (n: string, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(url.searchParams.get(n)) || lo)), cols = size("cols", 20, 300), rows = size("rows", 5, 200);
-    this.terms.set(res, { app, id, device: device.id });
+    this.terms.set(sink, { app, id, device: device.id });
     app.terminals.held.set(id, (app.terminals.held.get(id) ?? 0) + 1);
-    this.push(res, "term:data", { id, data: log });
+    this.push(sink, "term:data", { id, data: log });
     app.terminals.resize(id, cols, rows); app.tell("term:held", { id, cols, rows });
-    res.on("close", () => {
-      this.terms.delete(res);
+    sink.onClose(() => {
+      this.terms.delete(sink);
       const left = (app.terminals.held.get(id) ?? 1) - 1;
       if (left > 0) { app.terminals.held.set(id, left); return; }
       app.terminals.held.delete(id); app.tell("term:held", { id, cols: null });
     });
   }
 
-  private async call({ project, channel, args = [] }: { project?: unknown; channel?: string; args?: any[] }): Promise<unknown> {
+  private async call({ project, channel, args = [] }: { project?: unknown; channel?: string; args?: any[] }, device: Device): Promise<unknown> {
     if (!Array.isArray(args)) throw new UserError("Not allowed");
     if (channel === "phone:home") { this.main.home(false); return this.main.list().find((p) => path.basename(p.root) === "Umbra")?.root; }
+    if (channel === "phone:key") { if (!this.saved.push) { this.saved.push = newKeys(); this.save(); } return this.saved.push.publicKey; }
+    if (channel === "phone:notify") {
+      const to = args[0] ? subscription(args[0]) : null;
+      if (args[0] && !to) throw new UserError("This browser's notifications are not supported");
+      device.push = to ?? undefined; this.save(); this.changed();
+      if (to) await this.alert(device, { root: "", title: "Umbra", body: "Notifications are on" });
+      return !!device.push;
+    }
+    if (channel === "phone:leave") { this.remove(device.id); return null; }
     const app = this.space(project);
     if (!app?.project) throw new UserError("Open a project first");
     await app.ready;
@@ -285,6 +377,12 @@ export class Remote {
       case "phone:model": case "phone:think": {
         if (typeof args[1] !== (channel === "phone:model" ? "string" : "boolean")) throw new UserError("Not allowed");
         app.settings.set({ providers: settings.providers.map((p) => p.id !== args[0] ? p : channel === "phone:model" ? { ...p, model: args[1] } : { ...p, think: args[1] }) }); break;
+      }
+      case "phone:photo": {
+        const data = Buffer.from(String(args[0] ?? ""), "base64");
+        if (data.length < 100 || data[0] !== 0xff || data[1] !== 0xd8) throw new UserError("This picture could not be read");
+        const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
+        return app.project.ws.addPhoto(`photos/${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}-${randomBytes(2).toString("hex")}.jpg`, data);
       }
       default: {
         if (!ALLOWED.has(channel as Channel)) throw new UserError("This cannot be done from a phone");

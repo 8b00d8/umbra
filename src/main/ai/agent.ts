@@ -419,6 +419,9 @@ export class Agent {
       if (a.text !== undefined) {
         parts.push(`<selection path="${path}" lines="${a.startLine}-${a.endLine}">\n${a.text}\n</selection>`);
         if (isSecret(path)) hidden.set(parts.at(-1)!, `<selection path="${path}">(contents not stored because this file may contain secrets)</selection>`);
+      } else if (/\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path)) {
+        if (!await this.deps.ws.exists(path)) throw new UserError(`Attached file not found: ${path}`);
+        parts.push(`<picture path="${path}">\nThe user attached this picture. You get its path, not what it shows: use it in pages, move or convert it, or show it. If the request depends on what is in it, ask.\n</picture>`);
       } else {
         const text = await this.deps.changes.read(path); // attaching a file is the user's own permission to read it
         if (text === null) throw new UserError(`Attached file not found: ${path}`);

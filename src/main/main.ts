@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { app, BaseWindow, dialog, globalShortcut, net, Notification, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
+import { app, BaseWindow, dialog, globalShortcut, net, Notification, powerMonitor, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +23,7 @@ import { Remote } from "./remote";
 import { handlersFor, registerIpc, type Handlers } from "./ipc";
 import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
-import { KeyStore, SettingsStore, isLocal } from "./settings";
+import { KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
 import { Terminals } from "./terminal";
 import { UiBridge } from "./ui-bridge";
 import { watchFolder } from "./watcher";
@@ -52,14 +52,15 @@ export class Main {
   tabs: { root: string | null; space: App | null }[] = [];
   active: App | null = null;
   private saving = new Set<App>();
-  readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this);
   readonly settings = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
-  readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), {
+  private readonly cipher: Cipher = {
     // On Linux without a keyring Electron falls back to a fixed password, which is not real protection.
     available: () => safeStorage.isEncryptionAvailable() && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text"),
     encrypt: (text) => safeStorage.encryptString(text),
     decrypt: (data) => safeStorage.decryptString(data),
-  });
+  };
+  readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), this.cipher);
+  readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this, this.cipher);
 
   // ---- projects ----
   list(): ProjectTab[] {
@@ -293,6 +294,9 @@ export class App {
     const busy = !!this.project && (this.project.agent.busy || this.project.team.busy), was = this.state;
     this.state = this.asking.size ? "waiting" : busy ? "working" : was === "working" || was === "waiting" || was === "done" ? this.main.active === this && this.window?.isFocused() ? "idle" : "done" : "idle";
     if (this.state !== was && (this.state === "waiting" || this.state === "done")) this.main.news(this, this.state);
+    // Somebody who left the Mac with this chat in front still wants to hear about it.
+    const root = this.project?.ws.root, now = this.state === "waiting" ? "waiting" : (was === "working" || was === "waiting") && this.state !== "working" ? "done" : null;
+    if (root && now && now !== was && (!this.window?.isFocused() || powerMonitor.getSystemIdleTime() > 45)) this.main.remote.notify(root, path.basename(root), now);
   }
   seen(): void { if (this.state === "done") this.state = "idle"; }
 

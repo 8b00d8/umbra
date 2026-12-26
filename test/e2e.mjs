@@ -1,8 +1,9 @@
 // Drives the built app the way a person would. Needs Playwright: `node test/e2e.mjs [scenario...]`
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -20,12 +21,12 @@ function project(files) {
   git("init", "-q", "-b", "main"); git("config", "user.name", "T"); git("config", "user.email", "t@example.com"); git("add", "-A"); git("commit", "-qm", "Initial commit");
   return dir;
 }
-async function launch(name, dir, settings = {}, onStart, env = {}, files = {}) {
+async function launch(name, dir, settings = {}, onStart, env = {}, files = {}, args = []) {
   const data = temp("data");
-  for (const [f, text] of Object.entries(files)) writeFileSync(path.join(data, f), text);
+  for (const [f, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(data, f)), { recursive: true }); writeFileSync(path.join(data, f), text, { mode: 0o755 }); }
   writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, ...settings }));
   const app = await _electron.launch({
-    executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : []), ...args],
     env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash", ...env },
   });
   const page = await app.firstWindow();
@@ -508,7 +509,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   // turned on in Settings, which shows the code
   await menu("phone.open"); await page.getByText("Allow my iPhone").waitFor(); assert.equal(await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false), false);
   await page.getByRole("switch", { name: "Allow my iPhone" }).click(); await page.locator(".pairing svg path").waitFor(); const code = (await page.locator(".pairing .code").innerText()).trim(); await shot("phone-settings");
-  await page.getByRole("tab", { name: "Anywhere" }).click(); await page.getByText("Connect the two with Tailscale").waitFor(); await shot("phone-away"); await page.getByRole("tab", { name: "At home" }).click();
+  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByText("Your own address, with Cloudflare").waitFor(); await shot("phone-away"); await page.getByRole("tab", { name: "Anywhere: Tailscale" }).click(); await page.getByText("Connect the two with Tailscale").waitFor(); await page.getByRole("tab", { name: "At home" }).click();
   const browser = await chromium.launch(); x.browser = browser;
   const context = await browser.newContext({ ...devices["iPhone 15"] }), p = await context.newPage(), url = `http://127.0.0.1:${port}/`; p.setDefaultTimeout(12000); x.phone = p;
   p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
@@ -550,6 +551,58 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   // removed: out at once
   const { devices: [d] } = (await page.evaluate(() => window.umbra.invoke("remote:status", []))).value; await page.evaluate((id) => window.umbra.invoke("remote:remove", [id]), d.id); await p.getByText("Connect to your Mac").waitFor();
   await context.close(); await browser.close(); ai.close(); return x;
+};
+
+// The address on the internet. Stands in for Cloudflare: its connector, its encrypted front, and the phone maker's notification service.
+scenarios.cloud = async (started) => {
+  const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 30000), certs = temp("cert"), pushed = [];
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", path.join(certs, "k"), "-out", path.join(certs, "c")], { stdio: "ignore" });
+  const front = https.createServer({ key: readFileSync(path.join(certs, "k")), cert: readFileSync(path.join(certs, "c")) }, (req, res) => {
+    if (req.headers.host === "fcm.googleapis.com") { const body = []; req.on("data", (d) => body.push(d)).on("end", () => { pushed.push({ headers: req.headers, size: Buffer.concat(body).length }); res.writeHead(201).end(); }); return; }
+    const on = http.request({ port, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    on.on("error", () => { res.headersSent ? res.end() : res.writeHead(530, { "content-type": "text/html" }).end("Tunnel error"); }); res.on("close", () => on.destroy()); req.pipe(on);
+  });
+  await new Promise((r) => front.listen(0, "127.0.0.1", r));
+  const net = [`--host-resolver-rules=MAP *.trycloudflare.com 127.0.0.1:${front.address().port}, MAP fcm.googleapis.com 127.0.0.1:${front.address().port}`, "--ignore-certificate-errors", "--no-proxy-server"], seen = [];
+  let release; const gate = new Promise((r) => { release = r; });
+  const ai = await mock(async (text) => { seen.push(text); if (text.includes("slowly")) await gate; return "Hello from your Mac."; });
+  const x = await launch("cloud", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started, { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" }, {
+    "phones.json": JSON.stringify({ port }), "cloudflare/cloudflared-2026.12.2": `#!${process.execPath}\nconsole.error("INF |  https://quiet-violet-moon.trycloudflare.com  |"); setTimeout(() => console.error("INF Registered tunnel connection"), 600); setInterval(() => {}, 1000);`,
+  }, net), { page, menu, until, shot } = x;
+  await page.locator(".chat-empty, .console").first().waitFor(); await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click();
+  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByRole("button", { name: "No domain? Temporary link" }).click(); await page.getByRole("button", { name: "Make a link" }).click();
+  await page.getByText("Connecting…").waitFor(); await page.locator(".pairing .address", { hasText: "https://quiet-violet-moon.trycloudflare.com" }).waitFor(); await shot("phone-cloud");
+  const code = (await page.locator(".pairing .code").innerText()).replace("-", "").trim(), url = "https://quiet-violet-moon.trycloudflare.com/";
+  const local = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), browser = await chromium.launch({ args: net, env: local }); x.browser = browser;
+  const context = await browser.newContext({ ...devices["iPhone 15"], ignoreHTTPSErrors: true, permissions: ["notifications"] }), p = await context.newPage(); p.setDefaultTimeout(12000); x.phone = p;
+  p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
+  const snap = async (n) => { if (shots) { await p.waitForTimeout(300); await p.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
+  // The browser's own subscription would need the real service; everything after it is real.
+  await context.addInitScript(() => {
+    try { Object.defineProperty(navigator, "standalone", { value: true }); } catch { /* there already */ }
+    if (!window.PushManager) return;
+    const at = "https://fcm.googleapis.com/fcm/send/x", make = () => ({ toJSON: () => ({ endpoint: at, keys: { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" } }), unsubscribe: async () => { localStorage.removeItem("sub"); return true; } });
+    PushManager.prototype.getSubscription = async () => localStorage.getItem("sub") ? make() : null; PushManager.prototype.subscribe = async () => { localStorage.setItem("sub", "1"); return make(); };
+    Notification.requestPermission = async () => "granted"; Object.defineProperty(Notification, "permission", { get: () => "granted" });
+  });
+  await p.goto(`${url}#${code}`); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.equal(new URL(p.url()).hash, "");
+  const [cookie] = await context.cookies(url); assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict");
+  await p.getByText("Know when it is done").waitFor(); await snap("tip"); await p.locator(".tip").getByRole("button", { name: "Turn on" }).click(); await p.locator(".tip").waitFor({ state: "detached" });
+  await until("a first notification", () => pushed.length === 1); assert.match(pushed[0].headers.authorization, /^vapid t=.+, k=/); assert.equal(pushed[0].headers["content-encoding"], "aes128gcm");
+  await p.getByRole("button", { name: "Projects" }).click(); await p.locator(".switch.on").waitFor(); await snap("this-phone"); await p.getByRole("button", { name: "Close" }).click();
+  // a picture goes into the project and to the AI
+  await p.getByLabel("Photo", { exact: true }).setInputFiles(path.join(root, "src/phone/icon.png")); await p.locator(".chips", { hasText: ".jpg" }).waitFor(); await snap("photo");
+  await p.getByLabel("Message", { exact: true }).fill("put this photo on my page"); await p.getByRole("button", { name: "Send" }).click(); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor();
+  assert.equal(readdirSync(path.join(dir, "photos")).length, 1); assert.ok(seen.some((t) => /<picture path="photos\/.+\.jpg">/.test(t)));
+  assert.equal(pushed.length, 1); // it was looking
+  // away: a notification says when the AI is done
+  await p.getByLabel("Message", { exact: true }).fill("build it slowly"); await p.getByRole("button", { name: "Send" }).click(); await until("asked", () => seen.some((t) => t.includes("slowly")));
+  await p.goto("about:blank"); await page.locator(".device:not(.online)", { hasText: "iPhone" }).waitFor(); await x.app.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleTime = () => 100; }); release(); await until("a notification", () => pushed.length === 2);
+  await p.goto(`${url}?go=${encodeURIComponent(dir)}`); await p.locator(".where", { hasText: name }).waitFor(); assert.equal(new URL(p.url()).search, "");
+  // the Mac is gone: the app still opens and says so
+  await page.getByRole("button", { name: "Turn off", exact: true }).click(); await page.getByText("Your own address, with Cloudflare").waitFor(); await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: false }]));
+  await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await snap("away");
+  await context.close(); await browser.close(); front.closeAllConnections(); front.close(); ai.close(); return x;
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(scenarios);

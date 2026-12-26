@@ -4,12 +4,14 @@ import "./styles.css";
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, MessageSquare, Paperclip, Plus, SquareTerminal, Square, Trash2, X } from "lucide-preact";
+import { ArrowUp, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
 import { callOf, changeOf, sizeOf } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { Approval, ApprovalDecision, Change, ChatItem, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
+import { apple, installed, notify, start, turnOff, turnOn } from "./device";
+import { PhotoButton } from "./PhotoButton";
 import { Term } from "./Term";
 import { activity, attachments, attempt, call, connect, draft, goTo, link, note, pair, pending, say, screen, send, setScreen, state, tab, useAi, type Tab } from "./store";
 
@@ -52,7 +54,24 @@ function Projects() {
     {other.map((r) => <Line key={r} icon={<Folder size={16} />} title={r.split("/").pop()!} detail={r} run={() => go(r)} />)}
     <h3>Without a project</h3>
     <Line icon={<Folder size={16} />} title="Umbra folder" detail="For chatting about anything" run={() => void attempt(async () => { const root = await call("phone:home"); if (root) go(root); })} />
+    <h3>This phone</h3>
+    <Notifications />
+    <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); close(); link.value = "unpaired"; }); }} />
   </>;
+}
+const WHY = { "needs-https": "They need the Anywhere address. On your Mac: Settings, iPhone, Anywhere.", "needs-install": "Add Umbra to the Home Screen first: tap Share, then Add to Home Screen.", blocked: "Blocked. Allow them in the iPhone's Settings, Notifications, Umbra.", unsupported: "This browser cannot show them." };
+function Notifications() {
+  const n = notify.value, on = n === "on", can = on || n === "off";
+  return <Line icon={on ? <Bell size={16} /> : <BellOff size={16} />} title="Notifications" detail={can ? "When an AI is done or needs your answer" : WHY[n]} end={can ? <i class={`switch ${on ? "on" : ""}`} aria-label={on ? "On" : "Off"} /> : <span />} run={() => { if (can) void attempt(on ? turnOff : turnOn); }} />;
+}
+let hidden = false; try { hidden = !!localStorage.getItem("tip"); } catch { /* private browsing */ }
+const noTip = signal(hidden);
+/** One suggestion at a time, on the empty first screen, until it is followed or put away. */
+function Tip() {
+  const install = apple && !installed, ask = !install && notify.value === "off";
+  if (noTip.value || !(install || ask)) return null;
+  return <div class="tip">{install ? <Share size={17} /> : <Bell size={17} />}<p>{install ? <><b>Make it an app</b>Tap Share, then Add to Home Screen.</> : <><b>Know when it is done</b>Get a notification when an AI finishes or needs you.</>}</p>
+    {ask && <button class="btn primary" onClick={() => void attempt(turnOn)}>Turn on</button>}<button class="icon" aria-label="Not now" onClick={() => { noTip.value = true; try { localStorage.setItem("tip", "1"); } catch { /* private browsing */ } }}><X size={16} /></button></div>;
 }
 function Ais() {
   const s = state.value;
@@ -139,14 +158,14 @@ function Question({ a }: { a: Approval }) {
 }
 const Questions = () => <>{state.value?.approvals.map((a) => <Question key={a.id} a={a} />)}</>;
 
-function Composer({ hint, busy, onSend, onStop, children }: { hint: string; busy: boolean; onSend(text: string): void; onStop(): void; children?: ComponentChildren }) {
+function Composer({ hint, busy, photos, onSend, onStop, children }: { hint: string; busy: boolean; photos?: boolean; onSend(text: string): void; onStop(): void; children?: ComponentChildren }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(150, el.scrollHeight)}px`; }, [draft.value]);
   const warm = useRef(""), key = `${state.value?.root}${state.value?.ai}`;
   const go = () => { const t = draft.value.trim(); if (t && !busy) onSend(t); };
   return <div class="composer">
     {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a) => <button key={a.path} onClick={() => { attachments.value = attachments.value.filter((x) => x !== a); }}><Paperclip size={12} />{a.path.split("/").pop()}<X size={12} /></button>)}</div>}
-    <div class="box"><span>›</span><textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy) { warm.current = key; void call("ai:warm").catch(() => {}); } }} />
+    <div class="box">{photos ? <PhotoButton onPhoto={(path) => { attachments.value = [...attachments.value, { path }]; }} /> : <span>›</span>}<textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy) { warm.current = key; void call("ai:warm").catch(() => {}); } }} />
       {busy ? <button class="send stop" aria-label="Stop" onClick={onStop}><Square size={13} fill="currentColor" /></button> : <button class="send" aria-label="Send" disabled={!draft.value.trim()} onClick={go}><ArrowUp size={19} /></button>}</div>
     {children && <div class="options">{children}</div>}
   </div>;
@@ -163,7 +182,7 @@ function Chat() {
   const [steps, setSteps] = useState(false);
   return <div class="chat" style={{ "--ai": who.color }}>
     <Scroll deps={[list, s.approvals, s.plan]}>
-      {!list.length && <div class="hello"><Avatar of={who} size={44} /><h1>{who.name}</h1><p>{a?.model || "No model chosen"}<br />{s.name}</p>{a?.ready && who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} onClick={() => void send(t)}>{t}<ChevronRight size={15} /></button>)}</div>}
+      {!list.length && <div class="hello"><Avatar of={who} size={44} /><h1>{who.name}</h1><p>{a?.model || "No model chosen"}<br />{s.name}</p>{a?.ready && who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} onClick={() => void send(t)}>{t}<ChevronRight size={15} /></button>)}<Tip /></div>}
       {list.map((i, n) => <Item key={n} item={i} last={n === list.length - 1} />)}
       {s.busy && !s.approvals.length && <p class="activity"><i /><span>{plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")}… <Clock /></span></p>}
     </Scroll>
@@ -171,7 +190,7 @@ function Chat() {
       {plan.length > 0 && done < plan.length && <button class="plan" onClick={() => setSteps(!steps)}><span>{plan.find((p) => p.status === "in_progress")?.title ?? "Plan"}<small>{done} of {plan.length}</small></span>{steps && plan.map((p) => <span key={p.title} class={p.status}>{p.status === "completed" ? <Check size={13} /> : p.status === "in_progress" ? <CircleDot size={13} /> : <Circle size={13} />}{p.title}</span>)}</button>}
       {pending.value.length > 0 && <button class="review" onClick={() => { tab.value = "changes"; }}><GitCompare size={15} />{pending.value.length} {pending.value.length === 1 ? "edit waits" : "edits wait"} for you<ChevronRight size={15} /></button>}
       <Questions />
-      {!s.approvals.length && <Composer hint={`Message ${who.name}`} busy={s.busy} onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))}>
+      {!s.approvals.length && <Composer hint={`Message ${who.name}`} busy={s.busy} photos onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))}>
         <button class={`mode ${s.power}`} onClick={() => { sheet.value = { title: "How much it may do alone", body: () => <Power /> }; }}><i />{s.power === "smart" ? "Smart" : s.power === "auto" ? "Edits alone" : "Asks first"}</button>
         <span />
         {a?.local && <button onClick={() => void attempt(() => call("phone:think", a.id, !a.think))}>{a.think ? "Thinks first" : "Fast"}</button>}
@@ -200,7 +219,7 @@ function Claude() {
   const s = state.value!, running = s.terminals.find((t) => t.kind === "claude"), [starting, setStarting] = useState(false);
   const start = async (resume: boolean) => { setStarting(true); await attempt(() => call("claude:start", 48, 30, resume)); setStarting(false); };
   return <div class="chat" style={{ "--ai": CLAUDE_CODE.color }}>
-    {running ? <Term key={running.id} id={running.id} hint="Message Claude Code" /> : <div class="messages"><div class="hello"><Avatar of={CLAUDE_CODE} size={44} /><h1>Claude Code</h1><p>Runs on your Mac with your Claude account.<br />{s.name}</p><button disabled={starting} onClick={() => void start(false)}>Start<ChevronRight size={15} /></button><button disabled={starting} onClick={() => void start(true)}>Continue last session<ChevronRight size={15} /></button></div></div>}
+    {running ? <Term key={running.id} id={running.id} hint="Message Claude Code" claude /> : <div class="messages"><div class="hello"><Avatar of={CLAUDE_CODE} size={44} /><h1>Claude Code</h1><p>Runs on your Mac with your Claude account.<br />{s.name}</p><button disabled={starting} onClick={() => void start(false)}>Start<ChevronRight size={15} /></button><button disabled={starting} onClick={() => void start(true)}>Continue last session<ChevronRight size={15} /></button></div></div>}
     <div class="tray"><Questions /></div>
   </div>;
 }
@@ -238,8 +257,9 @@ function Terminals() {
 // ---- frame ------------------------------------------------------------------
 function Pair() {
   const [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const go = async (c: string) => { setBusy(true); setError(""); try { await pair(c); } catch (e) { setError((e as Error).message); setBusy(false); } };
-  useEffect(() => { const c = location.hash.slice(1); if (/^[A-Z\d]{8}$/.test(c)) { history.replaceState(null, "", "/"); void go(c); } }, []);
+  const go = async (c: string) => { setBusy(true); setError(""); try { await pair({ code: c }); } catch (e) { setError((e as Error).message); setBusy(false); } };
+  useEffect(() => { const c = location.hash.slice(1); if (/^[A-Z\d]{8}$/.test(c)) { history.replaceState(null, "", "/"); void go(c); }
+    const pass = new URLSearchParams(location.search).get("pass"); if (pass) { history.replaceState(null, "", "/"); setBusy(true); pair({ pass }).catch(() => setBusy(false)); } }, []);
   return <form class="pair" onSubmit={(e) => { e.preventDefault(); void go(code); }}><img src="icon.png" width={76} height={76} alt="" /><h1>Connect to your Mac</h1><p>On the Mac, open Umbra, then Settings and iPhone. Enter the code you see there.</p>
     <input aria-label="Code" placeholder="ABCD-EFGH" value={code} maxLength={9} autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck={false} onInput={(e) => setCode(e.currentTarget.value.toUpperCase())} />
     {error && <p class="bad">{error}</p>}<button class="btn primary wide" disabled={busy || code.replace(/\W/g, "").length !== 8}>{busy ? "Connecting…" : "Connect"}</button></form>;
@@ -248,7 +268,7 @@ const TABS: [Tab, string, typeof File][] = [["chat", "Chat", MessageSquare], ["f
 function Phone() {
   if (link.value === "unpaired") return <Pair />;
   const s = state.value;
-  if (!s) return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{link.value === "offline" ? "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p></div>;
+  if (!s) return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{link.value === "offline" ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p></div>;
   const a = s.ais.find((x) => x.id === s.ai), who = screen.value === "claude" ? CLAUDE_CODE : screen.value === "together" || !a ? TOGETHER : personaOf(a), here = s.projects.find((p) => p.root === s.root), elsewhere = s.projects.some((p) => p.root !== s.root && (p.state === "waiting" || p.state === "done"));
   const projects = () => { sheet.value = { title: "Projects", body: () => <Projects /> }; };
   return <>
@@ -271,5 +291,11 @@ addEventListener("mousedown", (e) => { if ((e.target as Element).closest("button
 const view = window.visualViewport, root = document.documentElement;
 const size = () => { root.style.setProperty("--h", `${view?.height ?? innerHeight}px`); root.classList.toggle("typing", !!view && innerHeight - view.height > 120 || /TEXTAREA|INPUT/.test(document.activeElement?.tagName ?? "") && matchMedia("(pointer: coarse)").matches); scrollTo(0, 0); };
 view?.addEventListener("resize", size); view?.addEventListener("scroll", size); addEventListener("focusin", size); addEventListener("focusout", () => setTimeout(size, 150)); size();
-if (location.hash.length > 1) link.value = "unpaired"; else connect();
+const query = new URLSearchParams(location.search), to = query.get("go");
+if (to) goTo(to); else if (location.hash.length > 1) link.value = "unpaired"; else connect();
+if (to !== null || query.has("pass") && link.value !== "unpaired" && !installed) history.replaceState(null, "", "/");
+const seen = () => { if (!document.hidden) void (navigator as { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {}); };
+document.addEventListener("visibilitychange", seen); seen();
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) goTo(e.data.go); });
+void start();
 render(<><Phone /><Note /></>, document.getElementById("root")!);

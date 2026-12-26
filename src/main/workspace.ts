@@ -128,6 +128,10 @@ export class Workspace {
     return (await fs.stat(target)).mtimeMs;
   }
 
+  /** Saves a new picture and gives back its path in the project. */
+  async addPhoto(p: string, data: Buffer): Promise<string> {
+    const abs = await this.resolve(p); await fs.mkdir(path.dirname(abs), { recursive: true }); await fs.writeFile(abs, data, { flag: "wx" }); return this.rel(p);
+  }
   async create(p: string, kind: "file" | "dir"): Promise<void> {
     this.notRoot(this.rel(p));
     const abs = await this.resolve(p);
