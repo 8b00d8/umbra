@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createPublicKey, verify } from "node:crypto";
 import http from "node:http";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { goesOn } from "../src/main/ai/agent";
 import { addresses, ownHost, Remote } from "../src/main/remote";
 import { DEFAULTS } from "../src/main/settings";
 import { diff } from "../src/shared/diff";
-import { Cloudflare, quickName, routedName, signInPage, tokenOf } from "../src/main/cloudflare";
+import { Site, siteAddress } from "../src/main/site";
 import { authorization, encrypt, newKeys, push, subscription } from "../src/main/push";
 import { tempDir } from "./helpers";
 
@@ -136,34 +136,17 @@ test("the Home Screen app brings a pass of its own, good once", async () => {
   const res = await t.post("/api/pair", { pass, name: "iPhone" }); assert.equal(res.status, 200); assert.match(res.headers.get("set-cookie")!, /^umbra_phone=/);
   assert.equal((await t.post("/api/pair", { pass })).status, 403); assert.equal((await t.post("/api/pair", { pass: "made up" })).status, 403); t.remote.stop();
 });
-test("what Cloudflare's connector says is understood", () => {
-  assert.equal(signInPage("Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fabc%3D\n\nLeave"), "https://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fabc%3D");
-  assert.equal(signInPage("https://evil.example/argotunnel?x=https://dash.cloudflare.com/"), null);
-  assert.equal(routedName("2026-12-26T10:00:00Z INF Added CNAME umbra.example.com which will route to this tunnel tunnelID=1"), "umbra.example.com");
-  assert.equal(routedName("2026-12-26T10:00:00Z INF umbra.my-site.co.uk is already configured to route to your tunnel tunnelID=1"), "umbra.my-site.co.uk"); assert.equal(routedName("Added CNAME umbra which will route"), null);
-  assert.equal(quickName('Post "https://api.trycloudflare.com/tunnel": no'), null); assert.equal(quickName("|  https://two-words-here.trycloudflare.com  |"), "two-words-here.trycloudflare.com");
-  assert.deepEqual(JSON.parse(Buffer.from(tokenOf('{"AccountTag":"a","TunnelSecret":"cw==","TunnelID":"t","Endpoint":""}'), "base64").toString()), { a: "a", s: "cw==", t: "t" });
+test("the website's address is understood, and only an encrypted one is used", () => {
+  for (const t of ["umbra.name.workers.dev", " https://umbra.name.workers.dev/ ", "HTTPS://Umbra.Name.workers.dev/#x"]) assert.equal(siteAddress(t), "https://umbra.name.workers.dev");
+  for (const t of ["", "umbra", "http://umbra.name.workers.dev", "ftp://a.b", "https://user@a.b", "a b"]) assert.throws(() => siteAddress(t), /Enter the address/, t);
 });
-/** Stands in for Cloudflare's connector. */
-const CONNECTOR = `#!${process.execPath}
-const fs = require("fs"), a = process.argv.slice(2), home = process.env.HOME, log = home + "/log"; fs.appendFileSync(log, JSON.stringify([a.filter((x) => !x.startsWith("/")), process.env.TUNNEL_TOKEN ? "token" : "", process.env.PATH]) + "\\n");
-if (a.includes("login")) { console.error("Please open https://dash.cloudflare.com/argotunnel?callback=1"); fs.mkdirSync(home + "/.cloudflared", { recursive: true }); fs.writeFileSync(home + "/.cloudflared/cert.pem", "ACCOUNT KEY"); }
-else if (a.includes("create")) fs.writeFileSync(a[a.indexOf("--credentials-file") + 1], JSON.stringify({ AccountTag: "acc", TunnelSecret: "SECRET", TunnelID: "id-1" }));
-else if (a.includes("route")) { if (a.at(-1) === "umbra") { console.error("2026-01-01T00:00:00Z ERR Failed: record already exists"); process.exit(1); } console.error("INF Added CNAME " + a.at(-1) + ".example.com which will route to this tunnel"); }
-else if (a.includes("run")) { console.error("INF Registered tunnel connection"); setInterval(() => {}, 1000); }
-`;
-test("a lasting address: signed in once, the account's key is gone afterwards", async () => {
-  const data = tempDir(), dir = path.join(data, "cloudflare"), opened: string[] = []; mkdirSync(dir); writeFileSync(path.join(dir, "cloudflared-2026.12.2"), CONNECTOR, { mode: 0o755 });
-  const make = () => { const c: Cloudflare = new Cloudflare(data, { cipher: CIPHER, port: () => 7315, open: (u) => opened.push(u), changed: () => {}, fetch: (async () => new Response('{"error":"not connected to Umbra"}', { status: 401 })) as unknown as typeof fetch }); return c; };
-  const until = async (c: Cloudflare, step: string) => { for (let i = 0; i < 80 && c.state().step !== step; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(c.state().step, step, c.state().error); };
-  const c = make(); await c.domain(); await until(c, "on");
-  assert.match(c.host!, /^umbra-[\da-f]{6}\.example\.com$/); assert.deepEqual(opened, ["https://dash.cloudflare.com/argotunnel?callback=1"]);
-  assert.ok(!existsSync(path.join(dir, ".cloudflared/cert.pem")) && !readdirSync(dir).includes("tunnel.json"));
-  const file = path.join(data, "cloudflare.json"); assert.ok(!/SECRET|acc"/.test(readFileSync(file, "utf8"))); assert.equal(statSync(file).mode & 0o777, 0o600);
-  const runs = readFileSync(path.join(dir, "log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); assert.equal(runs.at(-1)[1], "token"); assert.ok(!JSON.stringify(runs).includes("SECRET")); assert.ok(runs.every((r) => r[2] === ""));
-  c.pause(); assert.equal(c.host, null); const again = make(); again.resume(); await until(again, "on"); assert.equal(opened.length, 1); again.off(); const off = make(); off.resume(); assert.equal(off.state().step, "off"); assert.ok(off.state().name);
-});
-test("a download that is not the original is not used", async () => {
-  const data = tempDir(), c = new Cloudflare(data, { cipher: CIPHER, port: () => 1, open: () => {}, changed: () => {}, fetch: (async () => new Response("something else")) as unknown as typeof fetch });
-  await c.link(); assert.equal(c.state().step, "error"); assert.match(c.state().error!, /not the expected file/); assert.deepEqual(readdirSync(path.join(data, "cloudflare")), ["config.yml"]);
+test("a website that is not Umbra's or belongs to another Mac is refused", async () => {
+  const data = tempDir({ "cloudflare/old": "x", "cloudflare.json": "{}" }), keys: string[] = []; let answer: unknown = { hello: 1 };
+  const site = new Site(data, { cipher: CIPHER, port: () => 1, changed: () => {}, fetch: (async (_u: string, o: any) => { keys.push(o.headers["x-umbra-key"]); return new Response(JSON.stringify(answer)); }) as unknown as typeof fetch });
+  assert.ok(!existsSync(path.join(data, "cloudflare")) && !existsSync(path.join(data, "cloudflare.json")));
+  await site.connect("a.example.com"); assert.match(site.state().error!, /not Umbra's website/); assert.equal(site.host, null);
+  answer = { umbra: 1, claimed: true, mine: false }; await site.connect("b.example.com"); assert.equal(site.state().step, "error"); assert.match(site.state().error!, /another Mac/);
+  assert.notEqual(keys[0], keys[1]); // each website has a key of its own
+  const file = path.join(data, "site.json"); assert.ok(!readFileSync(file, "utf8").includes(keys[1]!)); assert.equal(statSync(file).mode & 0o777, 0o600);
+  site.off(); assert.equal(site.state().step, "off");
 });

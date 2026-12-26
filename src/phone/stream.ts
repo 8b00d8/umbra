@@ -1,6 +1,6 @@
 /** Messages from the Mac. Normally over a connection that stays open; where that does not pass, by asking again and again. */
 export interface Stream { close(): void }
-let asks = location.hostname.endsWith(".trycloudflare.com"); // Cloudflare's temporary links hold open streams back
+let asks = false;
 
 export function listen(url: string, onMessage: (m: any) => void, onError: () => void): Stream {
   let closed = false, stop = () => {};
@@ -17,12 +17,14 @@ export function listen(url: string, onMessage: (m: any) => void, onError: () => 
   };
   if (asks) void ask();
   else {
-    const source = new EventSource(url);
+    // Its number lets the page say goodbye: on the way, nobody else may notice at once that it hung up.
+    const id = crypto.getRandomValues(new Uint32Array(4)).join("-"), source = new EventSource(`${url}&id=${id}`);
     // Connected without a first message: something on the way keeps it back.
     const timer = window.setTimeout(() => { source.close(); if (!closed) { asks = true; void ask(); } }, 9000);
-    stop = () => { clearTimeout(timer); source.close(); };
+    stop = () => { clearTimeout(timer); source.close(); navigator.sendBeacon?.("/api/bye", new Blob([JSON.stringify({ id })], { type: "application/json" })); };
     source.onmessage = (m) => { clearTimeout(timer); if (!closed) onMessage(JSON.parse(m.data)); };
     source.onerror = fail;
+    addEventListener("pagehide", () => stop(), { once: true });
   }
   return { close: () => { closed = true; stop(); } };
 }

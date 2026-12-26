@@ -1,0 +1,8 @@
+{
+  "name": "umbra-site",
+  "private": true,
+  "type": "module",
+  "description": "Umbra's website: open it on your phone to use the AIs, files and terminal of your Mac.",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "^4.177.0" }
+}

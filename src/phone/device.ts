@@ -4,7 +4,7 @@ import { call, say } from "./store";
 /** What this phone can do: notifications, and being on the Home Screen. */
 export const installed = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 export const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-export const secure = isSecureContext && location.protocol === "https:";
+export const secure = isSecureContext;
 export type Notify = "on" | "off" | "needs-https" | "needs-install" | "blocked" | "unsupported";
 export const notify = signal<Notify>("off");
 

@@ -102,7 +102,7 @@ export interface Api {
   "remote:set"(patch: { on?: boolean; awake?: boolean }): RemoteStatus;
   "remote:code"(): RemoteStatus;
   "remote:remove"(id: string): RemoteStatus;
-  "remote:cloud"(what: "domain" | "fresh" | "link" | "off"): RemoteStatus;
+  "remote:site"(what: { address?: string; on?: boolean }): RemoteStatus;
 
   "app:dirty"(paths: string[]): void;
   "app:closeReady"(): void;
@@ -121,7 +121,7 @@ export const CHANNELS: Channel[] = [
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
-  "remote:status", "remote:set", "remote:code", "remote:remove", "remote:cloud",
+  "remote:status", "remote:set", "remote:code", "remote:remove", "remote:site",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];
 

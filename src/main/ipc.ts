@@ -175,7 +175,7 @@ export function handlersFor(app: App): Handlers {
     "remote:set": (patch) => app.main.remote.set(patch),
     "remote:code": () => app.main.remote.newCode(),
     "remote:remove": (id) => app.main.remote.remove(id),
-    "remote:cloud": (what) => app.main.remote.setCloud(what),
+    "remote:site": (what) => app.main.remote.setSite(what),
 
     "app:dirty": (paths) => { app.dirty = paths; app.main.updateEdited(); },
     "app:closeReady": () => app.main.saved(app),

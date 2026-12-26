@@ -59,7 +59,7 @@ function Projects() {
     <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); close(); link.value = "unpaired"; }); }} />
   </>;
 }
-const WHY = { "needs-https": "They need the Anywhere address. On your Mac: Settings, iPhone, Anywhere.", "needs-install": "Add Umbra to the Home Screen first: tap Share, then Add to Home Screen.", blocked: "Blocked. Allow them in the iPhone's Settings, Notifications, Umbra.", unsupported: "This browser cannot show them." };
+const WHY = { "needs-https": "They need your Cloudflare website. On your Mac: Settings, iPhone, Anywhere: Cloudflare.", "needs-install": "Add Umbra to the Home Screen first: tap Share, then Add to Home Screen.", blocked: "Blocked. Allow them in the iPhone's Settings, Notifications, Umbra.", unsupported: "This browser cannot show them." };
 function Notifications() {
   const n = notify.value, on = n === "on", can = on || n === "off";
   return <Line icon={on ? <Bell size={16} /> : <BellOff size={16} />} title="Notifications" detail={can ? "When an AI is done or needs your answer" : WHY[n]} end={can ? <i class={`switch ${on ? "on" : ""}`} aria-label={on ? "On" : "Off"} /> : <span />} run={() => { if (can) void attempt(on ? turnOff : turnOn); }} />;

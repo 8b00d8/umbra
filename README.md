@@ -71,13 +71,13 @@ Claude Code has its own screen. It is your own installed `claude` program, signe
 Settings, **iPhone** turns it on and shows a code to scan. The iPhone then has every project, all AIs, Claude Code, files, edits and the terminal, and both screens show the same chat. The work is done by the Mac, which must be on with Umbra open.
 
 - **At home**: both in the same Wi-Fi. It works without internet, because the page comes from the Mac.
-- **Anywhere, with Cloudflare**: press **Connect Cloudflare**, sign in and choose a domain of your account. Umbra gets Cloudflare's connector (`cloudflared`, one fixed version, checked against its known checksum), adds a tunnel and the name `umbra.` in front of your domain, and shows the code. The Mac only connects outwards; no port is opened. The account key from the sign-in is deleted right after setup. What stays is the key of this one tunnel, encrypted with the Keychain. To remove the address for good, delete the tunnel and its DNS record in Cloudflare's dashboard. Without a domain, a temporary link works too, but its address changes each time.
+- **Anywhere, with Cloudflare**: Umbra as a website in your own Cloudflare account, without a domain. [Put it on Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/8b00d8/umbra/tree/main/web), then enter its address in Settings, iPhone, Anywhere: Cloudflare. The website (the folder [`web`](web)) is small and stores nothing but a fingerprint of the Mac it belongs to, which is the first one that connects. The Mac calls it and keeps the call open; no port is opened on your side. The key for that call is encrypted with the Keychain.
 - **Anywhere, with Tailscale**: install [Tailscale](https://tailscale.com/download) on both and sign in with the same account. Umbra finds its address and shows a code. Nothing is on the public internet.
 - In Safari, Share, **Add to Home Screen** makes it an app, already signed in. If it asks for a code, use a new one from the Mac.
-- **Notifications** say when an AI is done or needs your answer. They need the Cloudflare address, iOS 16.4 or later and the app on the Home Screen. They are encrypted for the phone and pass through Apple's service.
+- **Notifications** say when an AI is done or needs your answer. They need the Cloudflare website, iOS 16.4 or later and the app on the Home Screen. They are encrypted for the phone and pass through Apple's service.
 - The picture button puts a photo into the project's `photos` folder and gives it to the AI. Claude Code can look at it; the other AIs get the file to work with, but do not see what it shows.
 
-It is off by default. A code lets in one phone, for ten minutes at most, and a few wrong tries replace it. The phone then holds a secret of which the Mac keeps only a fingerprint; remove a phone in Settings and it is out at once. API keys and the full settings never reach the phone. In the home network the connection is not encrypted, so use it in networks you trust. The Cloudflare address is encrypted on the way and public: anyone can see the page that asks for a code, nobody gets further without one. Cloudflare could technically read what passes through it.
+It is off by default. A code lets in one phone, for ten minutes at most, and a few wrong tries replace it. The phone then holds a secret of which the Mac keeps only a fingerprint; remove a phone in Settings and it is out at once. API keys and the full settings never reach the phone. In the home network the connection is not encrypted, so use it in networks you trust. The Cloudflare website is encrypted on the way and public: anyone can see the page that asks for a code, nobody gets further without one. Cloudflare could technically read what passes through it.
 
 ## Connect the other AIs
 
@@ -118,7 +118,7 @@ npm test
 npm run test:e2e
 ```
 
-`test:e2e` drives the real app and needs Playwright available to Node. On Linux, prefix it with `xvfb-run -a`.
+`test:e2e` drives the real app and needs Playwright available to Node. On Linux, prefix it with `xvfb-run -a`. The `site` scenario runs the website in Cloudflare's local runtime and needs `npm install` in `web` first.
 
 ```
 src/shared/    Types and the typed IPC contract

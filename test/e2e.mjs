@@ -1,6 +1,6 @@
 // Drives the built app the way a person would. Needs Playwright: `node test/e2e.mjs [scenario...]`
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -509,7 +509,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   // turned on in Settings, which shows the code
   await menu("phone.open"); await page.getByText("Allow my iPhone").waitFor(); assert.equal(await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false), false);
   await page.getByRole("switch", { name: "Allow my iPhone" }).click(); await page.locator(".pairing svg path").waitFor(); const code = (await page.locator(".pairing .code").innerText()).trim(); await shot("phone-settings");
-  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByText("Your own address, with Cloudflare").waitFor(); await shot("phone-away"); await page.getByRole("tab", { name: "Anywhere: Tailscale" }).click(); await page.getByText("Connect the two with Tailscale").waitFor(); await page.getByRole("tab", { name: "At home" }).click();
+  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByText("Your own website, on Cloudflare").waitFor(); await shot("phone-away"); await page.getByRole("tab", { name: "Anywhere: Tailscale" }).click(); await page.getByText("Connect the two with Tailscale").waitFor(); await page.getByRole("tab", { name: "At home" }).click();
   const browser = await chromium.launch(); x.browser = browser;
   const context = await browser.newContext({ ...devices["iPhone 15"] }), p = await context.newPage(), url = `http://127.0.0.1:${port}/`; p.setDefaultTimeout(12000); x.phone = p;
   p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
@@ -553,28 +553,37 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   await context.close(); await browser.close(); ai.close(); return x;
 };
 
-// The address on the internet. Stands in for Cloudflare: its connector, its encrypted front, and the phone maker's notification service.
-scenarios.cloud = async (started) => {
-  const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 30000), certs = temp("cert"), pushed = [];
+// Umbra's website (the folder web), run by Cloudflare's own local runtime. Needs `npm install` in web first.
+scenarios.site = async (started) => {
+  const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 30000), store = temp("site"), pushed = [], certs = temp("cert"), seen = [];
+  const url = `http://localhost:${port + 1}/`, run = async () => {
+    const child = spawn(path.join(root, "web/node_modules/.bin/wrangler"), ["dev", "--port", String(port + 1), "--ip", "127.0.0.1", "--persist-to", store, "--show-interactive-dev-session=false"], { cwd: path.join(root, "web"), detached: true, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
+    for (let i = 0; i < 150; i++) { if (await fetch(`${url}__umbra/status`).then((r) => r.ok, () => false)) return () => new Promise((r) => { child.once("exit", r); process.kill(-child.pid); }); await new Promise((r) => setTimeout(r, 200)); }
+    process.kill(-child.pid); throw new Error("The website did not start");
+  };
+  let stop = await run();
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", path.join(certs, "k"), "-out", path.join(certs, "c")], { stdio: "ignore" });
-  const front = https.createServer({ key: readFileSync(path.join(certs, "k")), cert: readFileSync(path.join(certs, "c")) }, (req, res) => {
-    if (req.headers.host === "fcm.googleapis.com") { const body = []; req.on("data", (d) => body.push(d)).on("end", () => { pushed.push({ headers: req.headers, size: Buffer.concat(body).length }); res.writeHead(201).end(); }); return; }
-    const on = http.request({ port, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
-    on.on("error", () => { res.headersSent ? res.end() : res.writeHead(530, { "content-type": "text/html" }).end("Tunnel error"); }); res.on("close", () => on.destroy()); req.pipe(on);
-  });
+  // the phone maker's notification service
+  const front = https.createServer({ key: readFileSync(path.join(certs, "k")), cert: readFileSync(path.join(certs, "c")) }, (req, res) => { const body = []; req.on("data", (d) => body.push(d)).on("end", () => { pushed.push({ headers: req.headers, size: Buffer.concat(body).length }); res.writeHead(201).end(); }); });
   await new Promise((r) => front.listen(0, "127.0.0.1", r));
-  const net = [`--host-resolver-rules=MAP *.trycloudflare.com 127.0.0.1:${front.address().port}, MAP fcm.googleapis.com 127.0.0.1:${front.address().port}`, "--ignore-certificate-errors", "--no-proxy-server"], seen = [];
+  const net = [`--host-resolver-rules=MAP fcm.googleapis.com 127.0.0.1:${front.address().port}`, "--ignore-certificate-errors", "--no-proxy-server"];
   let release; const gate = new Promise((r) => { release = r; });
   const ai = await mock(async (text) => { seen.push(text); if (text.includes("slowly")) await gate; return "Hello from your Mac."; });
-  const x = await launch("cloud", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started, { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" }, {
-    "phones.json": JSON.stringify({ port }), "cloudflare/cloudflared-2026.12.2": `#!${process.execPath}\nconsole.error("INF |  https://quiet-violet-moon.trycloudflare.com  |"); setTimeout(() => console.error("INF Registered tunnel connection"), 600); setInterval(() => {}, 1000);`,
+  const x = await launch("site", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started, { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" }, {
+    "phones.json": JSON.stringify({ port }),
   }, net), { page, menu, until, shot } = x;
   await page.locator(".chat-empty, .console").first().waitFor(); await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click();
-  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByRole("button", { name: "No domain? Temporary link" }).click(); await page.getByRole("button", { name: "Make a link" }).click();
-  await page.getByText("Connecting…").waitFor(); await page.locator(".pairing .address", { hasText: "https://quiet-violet-moon.trycloudflare.com" }).waitFor(); await shot("phone-cloud");
-  const code = (await page.locator(".pairing .code").innerText()).replace("-", "").trim(), url = "https://quiet-violet-moon.trycloudflare.com/";
+  // before the Mac is connected the website says what to do
+  const first = await fetch(url); assert.equal(first.status, 503); assert.match(await first.text(), /Now connect your Mac/); assert.equal((await fetch(`${url}api/hello`)).status, 503);
+  await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByLabel("Website address").fill(url); await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.locator(".pairing .address", { hasText: `localhost:${port + 1}` }).waitFor(); await shot("phone-cloud");
+  // it now belongs to this Mac
+  assert.deepEqual(await (await fetch(`${url}__umbra/status`)).json(), { umbra: 1, claimed: true, mine: false });
+  assert.equal((await fetch(`${url}__umbra/mac`, { headers: { "sec-websocket-protocol": `umbra, ${"x".repeat(43)}` } })).status, 400);
+  await new Promise((ok, no) => { const w = new WebSocket(`${url.replace("http", "ws")}__umbra/mac`, ["umbra", "x".repeat(43)]); w.onopen = () => no(new Error("another Mac got in")); w.onerror = () => ok(); });
+  const code = (await page.locator(".pairing .code").innerText()).replace("-", "").trim();
   const local = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), browser = await chromium.launch({ args: net, env: local }); x.browser = browser;
-  const context = await browser.newContext({ ...devices["iPhone 15"], ignoreHTTPSErrors: true, permissions: ["notifications"] }), p = await context.newPage(); p.setDefaultTimeout(12000); x.phone = p;
+  const context = await browser.newContext({ ...devices["iPhone 15"], permissions: ["notifications"] }), p = await context.newPage(); p.setDefaultTimeout(12000); x.phone = p;
   p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
   const snap = async (n) => { if (shots) { await p.waitForTimeout(300); await p.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
   // The browser's own subscription would need the real service; everything after it is real.
@@ -597,12 +606,18 @@ scenarios.cloud = async (started) => {
   assert.equal(pushed.length, 1); // it was looking
   // away: a notification says when the AI is done
   await p.getByLabel("Message", { exact: true }).fill("build it slowly"); await p.getByRole("button", { name: "Send" }).click(); await until("asked", () => seen.some((t) => t.includes("slowly")));
-  await p.goto("about:blank"); await page.locator(".device:not(.online)", { hasText: "iPhone" }).waitFor(); await x.app.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleTime = () => 100; }); release(); await until("a notification", () => pushed.length === 2);
+  await until("streaming", async () => (await p.locator(".activity").count()) === 1); await p.goto("about:blank"); await page.locator(".device:not(.online)", { hasText: "iPhone" }).waitFor(); await x.app.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleTime = () => 100; }); release(); await until("a notification", () => pushed.length === 2);
   await p.goto(`${url}?go=${encodeURIComponent(dir)}`); await p.locator(".where", { hasText: name }).waitFor(); assert.equal(new URL(p.url()).search, "");
+  // a real terminal through the website, and more than fits into one message
+  await p.getByRole("button", { name: "Terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("seq 1 90000 | tail -n 60000; echo far$((40+2))"); await p.keyboard.press("Enter");
+  await until("output", async () => /far42/.test(await p.locator(".xterm-rows").innerText()));
+  // the website restarts: both sides come back by themselves
+  await stop(); await p.getByText("Reconnecting to your Mac").waitFor(); stop = await run(); await p.getByText("Reconnecting to your Mac").waitFor({ state: "detached", timeout: 40000 });
   // the Mac is gone: the app still opens and says so
-  await page.getByRole("button", { name: "Turn off", exact: true }).click(); await page.getByText("Your own address, with Cloudflare").waitFor(); await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: false }]));
-  await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await snap("away");
-  await context.close(); await browser.close(); front.closeAllConnections(); front.close(); ai.close(); return x;
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click(); await page.getByText("Your own website, on Cloudflare").waitFor();
+  await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await snap("away"); const away = await (await fetch(url)).text(); assert.match(away, /Your Mac does not answer/);
+  await page.getByRole("button", { name: "Connect", exact: true }).click(); await p.locator(".where", { hasText: name }).waitFor();
+  await context.close(); await browser.close(); await stop(); front.closeAllConnections(); front.close(); ai.close(); return x;
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(scenarios);

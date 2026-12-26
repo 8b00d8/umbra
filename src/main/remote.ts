@@ -7,15 +7,15 @@ import { isIP, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { net, powerSaveBlocker, shell } from "electron";
+import { net, powerSaveBlocker } from "electron";
 import type { Channel, EventName, Events } from "../shared/ipc";
 import type { PhoneState, RemoteStatus } from "../shared/phone";
 import { findClaude } from "./claude-code";
-import { Cloudflare } from "./cloudflare";
 import { UserError, messageOf } from "./errors";
 import type { App, Main } from "./main";
 import { newKeys, push, subscription, type PushKeys, type Subscription } from "./push";
 import { isLocal, type Cipher } from "./settings";
+import { Site } from "./site";
 
 /** What a paired phone may use. Keys, the full settings, dialogs on the Mac and everything not listed stay out of reach. */
 const ALLOWED = new Set<Channel>([
@@ -33,7 +33,7 @@ interface Device { id: string; name: string; hash: string; added: number; seen: 
 interface Saved { on: boolean; awake: boolean; port: number; devices: Device[]; push?: PushKeys }
 /** Where events for one phone go: a connection that stays open, or a box that the phone empties again and again. */
 interface Sink { send(event: string, payload: unknown): void; beat(): void; end(): void; onClose(run: () => void): void }
-interface Stream { res: Sink; device: string; app: App | null }
+interface Stream { res: Sink; device: string; app: App | null; id: string | null }
 
 const TOO_SLOW = 8_000_000; // the phone connects again and starts from the current state
 function live(res: http.ServerResponse): Sink {
@@ -44,7 +44,7 @@ function live(res: http.ServerResponse): Sink {
     beat: () => { res.write(": here\n\n"); }, end: () => { res.end(); }, onClose: (run) => { res.on("close", run); },
   };
 }
-/** For ways that do not pass on an open stream, such as Cloudflare's temporary links. */
+/** For ways that do not pass on an open stream. */
 class Box implements Sink {
   private items: string[] = []; private size = 0; private waiting: http.ServerResponse | null = null; private closers: (() => void)[] = []; private closed = false; private timer: NodeJS.Timeout | undefined;
   constructor(readonly device: string) { this.rest(); }
@@ -100,14 +100,14 @@ export class Remote {
   private streams = new Set<Stream>();
   private boxes = new Map<string, Box>();
   private invites = new Map<string, number>();
-  readonly cloud: Cloudflare;
+  readonly site: Site;
   private terms = new Map<Sink, { app: App; id: string; device: string }>();
   private blocker: number | null = null;
   private localName: string | null = null;
   private beat: NodeJS.Timeout | undefined;
   private stale = new Set<App>();
   constructor(data: string, private ui: string, private main: Main, cipher: Cipher) {
-    this.cloud = new Cloudflare(data, { cipher, port: () => this.saved.port, open: (url) => void shell.openExternal(url), changed: () => void this.changed(), fetch: ((url: string, init?: RequestInit) => net.fetch(url, init)) as typeof fetch });
+    this.site = new Site(data, { cipher, port: () => this.saved.port, changed: () => void this.changed(), fetch: ((url: string, init?: RequestInit) => net.fetch(url, init)) as typeof fetch });
     this.file = path.join(data, "phones.json");
     let old: Partial<Saved> = {};
     try { old = JSON.parse(readFileSync(this.file, "utf8")); } catch { /* first use */ }
@@ -129,7 +129,7 @@ export class Remote {
     return {
       on: this.saved.on, awake: this.saved.awake, port: this.saved.port, error: this.error, away: away && at(away),
       home: home.length ? [...(this.localName ? [at(`${this.localName}.local`)] : []), ...home.map(at)] : [],
-      code: this.code, expires: this.expires, cloud: this.cloud.state(),
+      code: this.code, expires: this.expires, site: this.site.state(),
       devices: this.saved.devices.map((d) => ({ id: d.id, name: d.name, added: d.added, seen: d.seen, notify: !!d.push, online: [...this.streams].some((s) => s.device === d.id) })),
     };
   }
@@ -142,12 +142,10 @@ export class Remote {
     this.stayAwake();
     return this.changed();
   }
-  /** The address on the internet, through Cloudflare. The steps are told as they happen. */
-  async setCloud(what: string): Promise<RemoteStatus> {
+  /** Umbra's website in the user's Cloudflare account. */
+  async setSite(what: { address?: string; on?: boolean }): Promise<RemoteStatus> {
     if (!this.server) throw new UserError("Turn on \"Allow my iPhone\" first");
-    if (what === "off") this.cloud.off();
-    else if (what === "link") void this.cloud.link();
-    else await Promise.race([this.cloud.domain(what === "fresh"), new Promise((r) => setTimeout(r, 300))]);
+    if (what.on === false) this.site.off(); else await this.site.connect(what.address);
     return this.changed();
   }
   newCode(): RemoteStatus { this.freshCode(); return this.changed(); }
@@ -178,13 +176,13 @@ export class Remote {
     });
     if (this.error) return;
     this.saved.port = (server.address() as AddressInfo).port;
-    this.server = server; this.freshCode(); this.stayAwake(); this.cloud.resume();
+    this.server = server; this.freshCode(); this.stayAwake(); this.site.resume();
     // Without this, a phone that lost the network would look connected for a long time.
     clearInterval(this.beat);
     this.beat = setInterval(() => { for (const r of [...[...this.streams].map((s) => s.res), ...this.terms.keys()]) r.beat(); }, 15000);
     this.beat.unref();
   }
-  stop(): void { this.cloud.pause(); for (const b of this.boxes.values()) b.end(); clearInterval(this.beat); this.server?.close(); this.server?.closeAllConnections(); this.server = null; this.error = undefined; this.code = ""; this.stayAwake(); }
+  stop(): void { this.site.pause(); for (const b of this.boxes.values()) b.end(); clearInterval(this.beat); this.server?.close(); this.server?.closeAllConnections(); this.server = null; this.error = undefined; this.code = ""; this.stayAwake(); }
 
   // ---- from the app to phones ----
   private push(res: Sink, event: string, payload: unknown): void { res.send(event, payload); }
@@ -246,7 +244,7 @@ export class Remote {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers }).end(JSON.stringify(value));
   }
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const name = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase(), outside = !!name && name === this.cloud.host;
+    const name = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase(), outside = !!name && name === this.site.host;
     if (!outside && !ownHost(req.headers.host)) { res.writeHead(403).end(); return; }
     res.setHeader("x-content-type-options", "nosniff"); res.setHeader("referrer-policy", "no-referrer"); res.setHeader("x-frame-options", "DENY");
     const url = new URL(req.url ?? "/", "http://phone");
@@ -264,6 +262,11 @@ export class Remote {
     if (Date.now() - device.seen > 60000) { device.seen = Date.now(); this.save(); }
     if (url.pathname === "/api/events") return this.events(url, device, req, res);
     if (url.pathname === "/api/poll") { const box = this.boxes.get(url.searchParams.get("box") ?? ""); if (box?.device === device.id) return box.take(res); return this.json(res, 404, { error: "Start again" }); }
+    if (url.pathname === "/api/bye" && req.method === "POST") {
+      const { id } = await this.body(req);
+      for (const s of this.streams) if (id && s.id === id && s.device === device.id) { s.res.end(); this.streams.delete(s); this.changed(); }
+      res.writeHead(204).end(); return;
+    }
     if (url.pathname === "/api/term") return this.term(url, device, req, res);
     if (url.pathname === "/api/call" && req.method === "POST") {
       try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req), device) ?? null }); }
@@ -333,7 +336,7 @@ export class Remote {
     let app: App | null = null;
     try { app = this.space(url.searchParams.get("project")); await app?.ready; } catch { app = this.main.spaceOf(null); }
     if (req.destroyed) return;
-    const sink = this.open(url, device, res), stream: Stream = { res: sink, device: device.id, app };
+    const sink = this.open(url, device, res), stream: Stream = { res: sink, device: device.id, app, id: url.searchParams.get("id") };
     this.streams.add(stream);
     sink.onClose(() => { this.streams.delete(stream); this.changed(); });
     // In the same step as joining, so nothing falls between the state and the events after it.
