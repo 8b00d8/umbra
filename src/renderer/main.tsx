@@ -30,6 +30,7 @@ import { disposeTerminals } from "./panels/terminal-store";
 import { loadProjects, projects } from "./projects";
 import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 import { Avatar, TogetherMark } from "./ui/Avatar";
+import { loadUpdate, UpdateCard } from "./ui/Update";
 import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
 import { Palette } from "./ui/Palette";
 import { palette } from "./ui/palette-state";
@@ -191,7 +192,7 @@ function Shell() {
       </div>}
       {ws && !ai && <StatusBar />}
       {palette.value && <Palette key={palette.value} />}
-      <Overlays />
+      <Overlays /><UpdateCard />
     </div>
   );
 }
@@ -249,7 +250,7 @@ addEventListener("drop", (e) => e.preventDefault());
 registerInlineAi(toastError);
 (async () => {
   settings.value = await call("settings:get");
-  await loadProjects();
+  await loadProjects(); loadUpdate();
   render(<Shell />, document.getElementById("root")!);
   const current = await call("ws:current");
   if (current) await enterWorkspace(current);

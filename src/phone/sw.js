@@ -6,13 +6,14 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname === "/app.webmanifest") return;
   const key = e.request.mode === "navigate" ? "/" : url.pathname;
+  // What is kept is shown when the answer takes too long, as in a Wi-Fi without internet. The new version still arrives behind it.
+  const fresh = (async () => { const res = await fetch(e.request); if (res.ok) await (await caches.open(SHELL)).put(key, res.clone()); return res; })();
+  e.waitUntil(fresh.catch(() => {}));
   e.respondWith((async () => {
-    const cache = await caches.open(SHELL);
-    try {
-      const res = await fetch(e.request, { signal: AbortSignal.timeout(8000) });
-      if (res.ok) { await cache.put(key, res.clone()); return res; }
-      return await cache.match(key) ?? res;
-    } catch (error) { const old = await cache.match(key); if (old) return old; throw error; }
+    const old = await (await caches.open(SHELL)).match(key);
+    if (!old) return fresh;
+    const res = await Promise.race([fresh.catch(() => null), new Promise((r) => setTimeout(r, 3500, null))]);
+    return res?.ok ? res : old;
   })());
 });
 self.addEventListener("push", (e) => {

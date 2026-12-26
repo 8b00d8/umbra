@@ -186,3 +186,18 @@ export type UiAction =
 export interface ClaudeCodeStatus { path: string | null }
 
 export interface PreviewMessage { level: "error" | "warn" | "log"; text: string }
+
+/** A newer Umbra that was found in the Downloads folder. */
+export interface UpdateState {
+  /** Only the packaged app on a Mac can replace itself. */
+  able: boolean;
+  version: string | null; file: string | null;
+  /** False after "Later". */
+  show: boolean;
+  step: "idle" | "preparing" | "restarting";
+  error?: string;
+  /** Set after the start that followed an update. */
+  updated?: string;
+  /** macOS does not let Umbra look into the folder. */
+  blocked: boolean;
+}

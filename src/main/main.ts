@@ -27,6 +27,7 @@ import { KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
 import { Terminals } from "./terminal";
 import { UiBridge } from "./ui-bridge";
 import { watchFolder } from "./watcher";
+import { Updater, run as runTool } from "./update";
 import { Workspace } from "./workspace";
 
 const ORIGIN = "app://umbra";
@@ -61,6 +62,15 @@ export class Main {
   };
   readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), this.cipher);
   readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this, this.cipher);
+
+  readonly updates = new Updater({
+    version: app.getVersion(), downloads: app.getPath("downloads"), data: app.getPath("userData"), run: runTool,
+    bundle: process.platform === "darwin" && app.isPackaged ? path.resolve(process.execPath, "../../..") : null,
+    changed: (state) => { for (const { space } of this.tabs) space?.tell("update:changed", state); },
+    quit: () => setImmediate(() => app.quit()), // after the reply to the button
+  });
+  /** The user wants to stay after all. */
+  private stay(): void { quitting = false; this.updates.cancel(); }
 
   // ---- projects ----
   list(): ProjectTab[] {
@@ -213,6 +223,7 @@ export class Main {
       titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
       trafficLightPosition: { x: 16, y: 15 },
     });
+    window.on("focus", () => void this.updates.look());
     window.on("resize", () => { if (this.active) this.place(this.active); });
     // The projects of last time come back as tabs. Only the one in front is loaded, the others when they are used.
     const saved = this.settings.get().openProjects.filter((p) => { try { return statSync(p.root).isDirectory(); } catch { return false; } });
@@ -233,7 +244,7 @@ export class Main {
       if (unreviewed && dialog.showMessageBoxSync(window, {
         type: "warning", buttons: ["Close", "Cancel"], defaultId: 1, cancelId: 1,
         message: `Close with ${unreviewed} unreviewed ${unreviewed === 1 ? "change" : "changes"}?`, detail: "The assistant's edits that you have not accepted will be lost.",
-      }) === 1) { event.preventDefault(); quitting = false; return; }
+      }) === 1) { event.preventDefault(); this.stay(); return; }
       const edited = spaces.filter((s) => s.dirty.length), files = edited.flatMap((s) => s.dirty.map((f) => edited.length > 1 ? `${s.project!.ws.info.name}: ${f}` : f));
       if (!files.length) return;
       event.preventDefault();
@@ -242,7 +253,7 @@ export class Main {
         message: files.length === 1 ? `Save changes to ${files[0]}?` : `Save changes to ${files.length} files?`, detail: "Your changes will be lost if you don't save them.",
       });
       if (choice === 0) { this.saving = new Set(edited); for (const s of edited) s.emit("app:saveAllAndClose", null); }
-      if (choice === 1) quitting = false;
+      if (choice === 1) this.stay();
       if (choice === 2) this.finishClose();
     });
     window.on("closed", () => { this.dispose(); this.window = null; });
@@ -472,7 +483,8 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { main?.remote.stop(); globalShortcut.unregisterAll(); main?.dispose(); });
+  app.on("will-quit", () => { main?.remote.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
+    const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: [] }); });
   void app.whenReady().then(start);
 }
 
@@ -496,5 +508,6 @@ async function start(): Promise<void> {
   main.createWindow(initialFolder && path.resolve(initialFolder));
   main.updateQuickKey();
   void main.remote.start();
+  void main.updates.start();
   app.on("activate", () => { if (!main.window) main.createWindow(); else if (!main.window.isVisible()) main.window.show(); });
 }

@@ -515,6 +515,9 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
   const snap = async (n, q = p) => { if (shots) { await q.waitForTimeout(260); await q.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
   const say = async (t) => { await p.getByLabel("Message", { exact: true }).fill(t); await p.getByRole("button", { name: "Send" }).click(); };
+  // a newer version is offered; only the packaged app on a Mac can really take it
+  const offer = (v) => x.app.evaluate(({ webContents }, s) => { for (const w of webContents.getAllWebContents()) w.send("update:changed", s); }, { able: true, version: "9.9.9", file: "Umbra-9.9.9-mac-arm64.zip", show: true, step: "idle", blocked: false, ...v });
+  await offer({}); await page.locator(".update-card", { hasText: "Umbra 9.9.9 is ready" }).waitFor(); await shot("update"); await page.locator(".update-card").getByRole("button", { name: "Update and restart" }).click(); await page.getByText("There is no newer Umbra to install").waitFor(); await offer({ show: false }); await page.locator(".update-card").waitFor({ state: "detached" });
   await p.goto(url); await p.getByText("Connect to your Mac").waitFor(); await snap("pair");
   await p.getByLabel("Code").fill("ABCDEFGH"); await p.getByRole("button", { name: "Connect" }).click(); await p.getByText("This code is not right").waitFor();
   await p.getByLabel("Code").fill(code); await p.getByRole("button", { name: "Connect" }).click(); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); await snap("home");
@@ -619,8 +622,13 @@ scenarios.site = async (started) => {
   await stop(); await p.getByText("Reconnecting to your Mac").waitFor(); stop = await run(); await p.getByText("Reconnecting to your Mac").waitFor({ state: "detached", timeout: 40000 });
   // the Mac is gone: the app still opens and says so
   await page.getByRole("button", { name: "Disconnect", exact: true }).click(); await page.getByText("Your own website, on Cloudflare").waitFor();
-  await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await snap("away"); const away = await (await fetch(url)).text(); assert.match(away, /Your Mac does not answer/);
+  await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await p.getByRole("link", { name: "Open over Wi-Fi" }).waitFor(); await snap("away"); const away = await (await fetch(url)).text(); assert.match(away, /Your Mac does not answer/);
   await page.getByRole("button", { name: "Connect", exact: true }).click(); await p.locator(".where", { hasText: name }).waitFor();
+  // no internet at all: the same app opens from what it kept, and goes on over the home network, signed in
+  await stop(); stop = async () => {}; await p.reload(); await p.getByRole("link", { name: "Open over Wi-Fi" }).click(); await p.locator(".where", { hasText: name }).waitFor();
+  const at = new URL(p.url()); assert.equal(at.protocol, "http:"); assert.equal(at.port, String(port)); assert.equal(at.hash, ""); await snap("over-wifi");
+  await p.getByLabel("Message", { exact: true }).fill("hello at home"); await p.getByRole("button", { name: "Send" }).click(); await until("answer at home", () => seen.some((t) => t.includes("hello at home")));
+  assert.equal((await page.evaluate(() => window.umbra.invoke("remote:status", []))).value.devices.length, 1); // still one phone
   await context.close(); await browser.close(); await stop(); front.closeAllConnections(); front.close(); ai.close(); return x;
 };
 

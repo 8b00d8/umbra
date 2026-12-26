@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createPublicKey, verify } from "node:crypto";
+import { createHmac, createPublicKey, randomUUID, verify } from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import { goesOn } from "../src/main/ai/agent";
@@ -135,6 +135,21 @@ test("the Home Screen app brings a pass of its own, good once", async () => {
   assert.equal(await manifest(), "/"); const pass = new URL(await manifest(await t.pair()), t.base).searchParams.get("pass");
   const res = await t.post("/api/pair", { pass, name: "iPhone" }); assert.equal(res.status, 200); assert.match(res.headers.get("set-cookie")!, /^umbra_phone=/);
   assert.equal((await t.post("/api/pair", { pass })).status, 403); assert.equal((await t.post("/api/pair", { pass: "made up" })).status, 403); t.remote.stop();
+});
+test("the website's app gets in at home with a proof, once, and only there", async () => {
+  const t = await start(), cookie = await t.pair(), host = new URL(t.base).host;
+  assert.equal((await t.call(cookie, "phone:near")).ok, false); // never over a connection that others can read
+  Object.defineProperty(t.remote.site, "host", { get: () => "umbra.example.com" });
+  const site = (url: string, body: unknown, c: string) => new Promise<{ status: number; text: string }>((done, no) => { const r = http.request(t.base + url, { method: "POST", headers: { host: "umbra.example.com", origin: "https://umbra.example.com", "content-type": "application/json", cookie: c } }, (res) => { let text = ""; res.on("data", (d) => { text += d; }).on("end", () => done({ status: res.statusCode!, text })); }); r.on("error", no); r.end(JSON.stringify(body)); });
+  const { value: near } = JSON.parse((await site("/api/call", { project: "/known", channel: "phone:near" }, cookie)).text); assert.match(near.key, /^[\w-]{43}$/); assert.ok(near.at.every((a: string) => /^http:\/\//.test(a)));
+  const proof = (o: { key?: string; host?: string; at?: number; once?: string } = {}) => { const what = `${near.id}.${o.at ?? Date.now()}.${o.once ?? randomUUID()}`; return `${what}.${createHmac("sha256", o.key ?? near.key).update(`${o.host ?? host} ${what}`).digest("base64url")}`; };
+  for (const bad of [proof({ key: "wrong" }), proof({ host: "192.168.0.9:7315" }), proof({ at: Date.now() - 11 * 60000 }), proof({ at: NaN }), "", "a.b", `${proof()}.x`]) assert.equal((await t.post("/api/pair", { near: bad })).status, 403, bad);
+  const good = proof(), res = await t.post("/api/pair", { near: good }); assert.equal(res.status, 200); assert.equal((await t.post("/api/pair", { near: good })).status, 403);
+  const home = res.headers.get("set-cookie")!; assert.match(home, /Max-Age=86400/); const mine = home.split(";")[0]!;
+  assert.equal((await t.call(mine, "fs:list")).ok, true); assert.equal((await site("/api/call", { project: "/known", channel: "fs:list" }, mine)).status, 401); // useless on the website
+  assert.equal(t.remote.status().devices.length, 1); assert.ok(!JSON.stringify(t.remote.status()).includes(near.key));
+  t.remote.remove(near.id); assert.equal((await t.post("/api/pair", { near: proof() })).status, 403); assert.equal((await t.post("/api/call", { project: "/known", channel: "fs:list", args: [] }, { cookie: mine })).status, 401);
+  t.remote.stop();
 });
 test("the website's address is understood, and only an encrypted one is used", () => {
   for (const t of ["umbra.name.workers.dev", " https://umbra.name.workers.dev/ ", "HTTPS://Umbra.Name.workers.dev/#x"]) assert.equal(siteAddress(t), "https://umbra.name.workers.dev");

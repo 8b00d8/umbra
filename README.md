@@ -72,12 +72,17 @@ Settings, **iPhone** turns it on and shows a code to scan. The iPhone then has e
 
 - **At home**: both in the same Wi-Fi. It works without internet, because the page comes from the Mac.
 - **Anywhere, with Cloudflare**: Umbra as a website in your own Cloudflare account, without a domain. [Put it on Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/8b00d8/umbra/tree/main/web), then enter its address in Settings, iPhone, Anywhere: Cloudflare. The website (the folder [`web`](web)) is small and stores nothing but a fingerprint of the Mac it belongs to, which is the first one that connects. The Mac calls it and keeps the call open; no port is opened on your side. The key for that call is encrypted with the Keychain.
+  This one app also works at home without internet: it opens from what the iPhone kept, and **Open over Wi-Fi** goes to the Mac directly, already signed in. It has to have been online with the Mac once before.
 - **Anywhere, with Tailscale**: install [Tailscale](https://tailscale.com/download) on both and sign in with the same account. Umbra finds its address and shows a code. Nothing is on the public internet.
 - In Safari, Share, **Add to Home Screen** makes it an app, already signed in. If it asks for a code, use a new one from the Mac.
 - **Notifications** say when an AI is done or needs your answer. They need the Cloudflare website, iOS 16.4 or later and the app on the Home Screen. They are encrypted for the phone and pass through Apple's service.
 - The picture button puts a photo into the project's `photos` folder and gives it to the AI. Claude Code can look at it; the other AIs get the file to work with, but do not see what it shows.
 
 It is off by default. A code lets in one phone, for ten minutes at most, and a few wrong tries replace it. The phone then holds a secret of which the Mac keeps only a fingerprint; remove a phone in Settings and it is out at once. API keys and the full settings never reach the phone. In the home network the connection is not encrypted, so use it in networks you trust. The Cloudflare website is encrypted on the way and public: anyone can see the page that asks for a code, nobody gets further without one. Cloudflare could technically read what passes through it.
+
+### Updates
+
+Save a new `Umbra-…-mac-arm64.zip` in Downloads, or send it there with AirDrop. Umbra finds it and offers **Update and restart**: it unpacks the new version, checks that it is Umbra, newer and undamaged, and takes its own place. The builds are not signed by a known developer, so the check cannot tell who made a file; only update from a file you got yourself.
 
 ## Connect the other AIs
 

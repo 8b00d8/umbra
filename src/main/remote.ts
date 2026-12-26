@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -9,7 +9,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { net, powerSaveBlocker } from "electron";
 import type { Channel, EventName, Events } from "../shared/ipc";
-import type { PhoneState, RemoteStatus } from "../shared/phone";
+import type { Near, PhoneState, RemoteStatus } from "../shared/phone";
 import { findClaude } from "./claude-code";
 import { UserError, messageOf } from "./errors";
 import type { App, Main } from "./main";
@@ -29,7 +29,7 @@ const ALLOWED = new Set<Channel>([
 /** Events a phone gets as they are. For the rest that matters it gets its whole state again. */
 const FORWARD = new Set<EventName>(["ai:event", "chat:started", "changes:updated", "chats:changed", "group:updated"]);
 
-interface Device { id: string; name: string; hash: string; added: number; seen: number; push?: Subscription }
+interface Device { id: string; name: string; hash: string; added: number; seen: number; push?: Subscription; near?: { key: string; sessions: { hash: string; until: number }[] } }
 interface Saved { on: boolean; awake: boolean; port: number; devices: Device[]; push?: PushKeys }
 /** Where events for one phone go: a connection that stays open, or a box that the phone empties again and again. */
 interface Sink { send(event: string, payload: unknown): void; beat(): void; end(): void; onClose(run: () => void): void }
@@ -69,7 +69,7 @@ class Box implements Sink {
   onClose(run: () => void): void { this.closers.push(run); }
 }
 
-const COOKIE = "umbra_phone", LETTERS = "ABCDEFGHJKMNPQRSTVWXYZ23456789", CODE_LIFE = 10 * 60000;
+const COOKIE = "umbra_phone", LETTERS = "ABCDEFGHJKMNPQRSTVWXYZ23456789", CODE_LIFE = 10 * 60000, PROOF_LIFE = 10 * 60000, HOME_LIFE = 24 * 3600000;
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -100,6 +100,7 @@ export class Remote {
   private streams = new Set<Stream>();
   private boxes = new Map<string, Box>();
   private invites = new Map<string, number>();
+  private used = new Map<string, number>();
   readonly site: Site;
   private terms = new Map<Sink, { app: App; id: string; device: string }>();
   private blocker: number | null = null;
@@ -238,13 +239,16 @@ export class Remote {
     const token = new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]{40,60})(?:;|$)`).exec(req.headers.cookie ?? "")?.[1];
     if (!token) return null;
     const mine = Buffer.from(hash(token));
-    return this.saved.devices.find((d) => timingSafeEqual(Buffer.from(d.hash), mine)) ?? null;
+    const same = (h: string) => timingSafeEqual(Buffer.from(h), mine);
+    // A sign-in made inside the home network, where others could listen, is worth nothing on the website.
+    return this.saved.devices.find((d) => same(d.hash) || !this.outside(req) && d.near?.sessions.some((s) => s.until > Date.now() && same(s.hash))) ?? null;
   }
+  private outside(req: http.IncomingMessage): boolean { const name = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase(); return !!name && name === this.site.host; }
   private json(res: http.ServerResponse, status: number, value: unknown, headers: http.OutgoingHttpHeaders = {}): void {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers }).end(JSON.stringify(value));
   }
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const name = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase(), outside = !!name && name === this.site.host;
+    const outside = this.outside(req);
     if (!outside && !ownHost(req.headers.host)) { res.writeHead(403).end(); return; }
     res.setHeader("x-content-type-options", "nosniff"); res.setHeader("referrer-policy", "no-referrer"); res.setHeader("x-frame-options", "DENY");
     const url = new URL(req.url ?? "/", "http://phone");
@@ -256,7 +260,7 @@ export class Remote {
       if (from !== req.headers.host || !/^application\/json/.test(req.headers["content-type"] ?? "")) { res.writeHead(403).end(); return; }
     } else if (req.method !== "GET") { res.writeHead(405).end(); return; }
 
-    if (url.pathname === "/api/pair" && req.method === "POST") return this.pair(await this.body(req), res, outside);
+    if (url.pathname === "/api/pair" && req.method === "POST") return this.pair(await this.body(req), res, outside, req.headers.host ?? "");
     const device = this.device(req);
     if (!device) return this.json(res, 401, { error: "This phone is not connected to Umbra" });
     if (Date.now() - device.seen > 60000) { device.seen = Date.now(); this.save(); }
@@ -269,7 +273,7 @@ export class Remote {
     }
     if (url.pathname === "/api/term") return this.term(url, device, req, res);
     if (url.pathname === "/api/call" && req.method === "POST") {
-      try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req), device) ?? null }); }
+      try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req), device, outside) ?? null }); }
       catch (error) { return this.json(res, 200, { ok: false, error: messageOf(error) }); }
     }
     res.writeHead(404).end();
@@ -297,7 +301,8 @@ export class Remote {
     const icon = (size: string) => ({ src: "/icon.png", sizes: size, type: "image/png" });
     res.writeHead(200, { "content-type": TYPES[".webmanifest"]!, "cache-control": "no-store" }).end(JSON.stringify({ id: "/", name: "Umbra", short_name: "Umbra", start_url: start, scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [icon("180x180")] }));
   }
-  private async pair(input: any, res: http.ServerResponse, secure: boolean): Promise<void> {
+  private async pair(input: any, res: http.ServerResponse, secure: boolean, host: string): Promise<void> {
+    if (typeof input.near === "string") return this.comeHome(input.near, res, secure, host);
     await new Promise((r) => setTimeout(r, 400));
     if (typeof input.pass === "string") {
       const until = this.invites.get(hash(input.pass)); this.invites.delete(hash(input.pass));
@@ -312,6 +317,17 @@ export class Remote {
     }
     this.freshCode(); // each code lets in one phone
     this.admit(input, res, secure);
+  }
+  /** The website's app opens this Mac's page in the home network. It proves that it knows its key, for this address, once. */
+  private comeHome(proof: string, res: http.ServerResponse, secure: boolean, host: string): void {
+    const now = Date.now(), [id, at, once, sign, ...rest] = proof.split("."), device = this.saved.devices.find((d) => d.id === id && d.near);
+    for (const [k, t] of this.used) if (t < now) this.used.delete(k);
+    const right = createHmac("sha256", device?.near?.key ?? randomBytes(32)).update(`${host} ${id}.${at}.${once}`).digest(), given = Buffer.from(sign ?? "", "base64url");
+    if (!device?.near || secure || rest.length || !once || given.length !== right.length || !timingSafeEqual(given, right) || !(Math.abs(now - Number(at)) < PROOF_LIFE) || this.used.has(`${id}.${once}`)) return this.json(res, 403, { error: "Open Umbra from your Home Screen again" });
+    this.used.set(`${id}.${once}`, now + 2 * PROOF_LIFE);
+    const token = randomBytes(32).toString("base64url");
+    device.near.sessions = [...device.near.sessions.filter((s) => s.until > now), { hash: hash(token), until: now + HOME_LIFE }].slice(-5); device.seen = now; this.save();
+    this.json(res, 200, { ok: true }, { "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${HOME_LIFE / 1000}` });
   }
   private admit(input: any, res: http.ServerResponse, secure: boolean): void {
     const token = randomBytes(32).toString("base64url");
@@ -359,7 +375,7 @@ export class Remote {
     });
   }
 
-  private async call({ project, channel, args = [] }: { project?: unknown; channel?: string; args?: any[] }, device: Device): Promise<unknown> {
+  private async call({ project, channel, args = [] }: { project?: unknown; channel?: string; args?: any[] }, device: Device, outside: boolean): Promise<unknown> {
     if (!Array.isArray(args)) throw new UserError("Not allowed");
     if (channel === "phone:home") { this.main.home(false); return this.main.list().find((p) => path.basename(p.root) === "Umbra")?.root; }
     if (channel === "phone:key") { if (!this.saved.push) { this.saved.push = newKeys(); this.save(); } return this.saved.push.publicKey; }
@@ -369,6 +385,11 @@ export class Remote {
       device.push = to ?? undefined; this.save(); this.changed();
       if (to) await this.alert(device, { root: "", title: "Umbra", body: "Notifications are on" });
       return !!device.push;
+    }
+    if (channel === "phone:near") {
+      if (!outside) throw new UserError("Not allowed"); // the key is only given over an encrypted connection
+      if (!device.near) { device.near = { key: randomBytes(32).toString("base64url"), sessions: [] }; this.save(); }
+      return { id: device.id, key: device.near.key, at: this.status().home.filter((a) => !a.includes("//169.254.")).slice(0, 4) } satisfies Near;
     }
     if (channel === "phone:leave") { this.remove(device.id); return null; }
     const app = this.space(project);

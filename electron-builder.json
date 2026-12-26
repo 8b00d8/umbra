@@ -17,7 +17,7 @@
     "minimumSystemVersion": "13.0",
     "darkModeSupport": true,
     "files": ["dist/**", "package.json", "!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
-    "extendInfo": { "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
+    "extendInfo": { "NSDownloadsFolderUsageDescription": "Umbra looks here for new versions of itself.", "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
   },
   "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"] }
 }

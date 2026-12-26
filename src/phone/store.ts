@@ -1,6 +1,7 @@
 import { batch, computed, signal } from "@preact/signals";
 import { applyEvent } from "../shared/chat";
 import type { PhoneState, Started } from "../shared/phone";
+import { keep, near, setAtHome } from "./near";
 import { listen, type Stream } from "./stream";
 import type { AgentEvent, Attachment, ProjectTab } from "../shared/types";
 
@@ -49,6 +50,7 @@ function flush(): void {
 function apply(event: string, payload: any): void {
   if (event === "sync") {
     const s = payload as PhoneState;
+    if (link.value !== "online") learn();
     state.value = s; link.value = "online";
     if (s.root) { project = s.root; remember("project", project); }
     activity.value = s.busy ? activity.value || "Working" : "";
@@ -87,6 +89,11 @@ function apply(event: string, payload: any): void {
   }
 }
 
+/** Through the website: keep up to date how to find the Mac at home, for when there is no internet. */
+function learn(): void {
+  if (!isSecureContext || location.hostname.endsWith(".ts.net")) return;
+  void call("phone:near").then((n) => { if (n.at.length || !near.value) keep(n); }, () => { /* not through the website, or an older Umbra */ });
+}
 export function connect(): void {
   source?.close(); clearTimeout(timer); queue = [];
   if (document.hidden) return; // it connects when it is looked at
@@ -106,10 +113,11 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", () => { if (link.value !== "unpaired") connect(); });
 
 /** Lets this phone in, with the code from the Mac or the pass that the Home Screen app was installed with. */
-export async function pair(by: { code: string } | { pass: string }): Promise<void> {
+export async function pair(by: { code: string } | { pass: string } | { near: string }): Promise<void> {
   const name = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "Browser";
   const res = await fetch("/api/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...by, name }) }).catch(() => { throw new Error("Your Mac cannot be reached right now"); });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Your Mac cannot be reached right now");
+  if ("near" in by) setAtHome();
   // The page starts again, so that adding it to the Home Screen brings the sign-in along.
   location.replace("/");
 }

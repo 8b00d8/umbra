@@ -1,4 +1,4 @@
-import { dialog, ipcMain, shell } from "electron";
+import { app as electron, dialog, ipcMain, shell } from "electron";
 import { CHANNELS, type Api, type Envelope } from "../shared/ipc";
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -176,6 +176,15 @@ export function handlersFor(app: App): Handlers {
     "remote:code": () => app.main.remote.newCode(),
     "remote:remove": (id) => app.main.remote.remove(id),
     "remote:site": (what) => app.main.remote.setSite(what),
+
+    "update:state": () => app.main.updates.state(),
+    "update:look": () => app.main.updates.look(),
+    "update:choose": async () => {
+      const { filePaths: [file] } = await dialog.showOpenDialog(app.window, { title: "Choose the new Umbra", buttonLabel: "Choose", defaultPath: electron.getPath("downloads"), properties: ["openFile"], filters: [{ name: "Umbra", extensions: ["zip", "app"] }] });
+      return file ? app.main.updates.choose(file) : app.main.updates.state();
+    },
+    "update:later": () => app.main.updates.postpone(),
+    "update:install": () => app.main.updates.install(),
 
     "app:dirty": (paths) => { app.dirty = paths; app.main.updateEdited(); },
     "app:closeReady": () => app.main.saved(app),

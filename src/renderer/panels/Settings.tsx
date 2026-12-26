@@ -12,6 +12,7 @@ import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
 import { PhonePage } from "./PhonePage";
 import { Avatar } from "../ui/Avatar";
+import { install, update } from "../ui/Update";
 import { attempt, confirm, IconButton, toast, toastError } from "../ui/overlays";
 
 const KEY_TEXT: Record<KeyState, string> = { none: "No key saved", stored: "Key saved, encrypted", session: "Key kept until you quit", environment: "Using the key from your environment" };
@@ -73,6 +74,13 @@ function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: Provi
   );
 }
 
+function Updates() {
+  const u = update.value;
+  if (!u?.able) return <Setting title="Updates" detail="Only the packaged app on a Mac can update itself."><span /></Setting>;
+  return <Setting title="Updates" detail={u.version ? `Umbra ${u.version} was found: ${u.file}` : u.blocked ? "macOS does not let Umbra look into Downloads. Choose the file, or allow it in System Settings, Privacy & Security, Files and Folders." : "Save a new version in Downloads and Umbra finds it by itself."}>
+    {u.version ? <button class="btn primary" disabled={u.step !== "idle"} onClick={install}>{u.step === "idle" ? "Update and restart" : "Updating…"}</button> : <><button class="btn" onClick={() => void attempt(async () => { if (!(await call("update:look")).version) toast("No newer Umbra in Downloads"); })}>Look now</button> <button class="btn" onClick={() => void attempt(() => call("update:choose"))}>Choose file…</button></>}</Setting>;
+}
+
 const PAGES = ["AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
 export const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
 
@@ -117,6 +125,7 @@ export function SettingsView() {
       {page === "iPhone" && <PhonePage />}
       {page === "About" && <>
         <Setting title="Quick key" detail={`${quick?.key ?? "A key"} brings Umbra forward from any app, and puts it away again.${s.quickKey && quick && !quick.active ? " It does not work right now, probably because another app uses the same key." : ""}`}><Toggle label="Quick key" on={s.quickKey} onChange={(v) => set({ quickKey: v })} /></Setting>
+        <Updates />
         <Setting title="Umbra" detail={`Version ${version}`}><button class="btn" onClick={() => void attempt(() => call("preview:external", "https://github.com/8b00d8/umbra"))}>View source</button></Setting>
         <Setting title="Your data" detail="Chats and settings are stored on this computer as unencrypted files. API keys are stored separately."><span /></Setting></>}
     </div></div>

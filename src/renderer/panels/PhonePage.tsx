@@ -53,12 +53,12 @@ export function PhonePage() {
     {s.on && s.error && <p class="error-text">{s.error}</p>}
     {s.on && !s.error && <>
       <div class="setting"><div><b>Keep this Mac awake</b><p>The screen may turn off, but the Mac does not fall asleep by itself. It still sleeps when you close the lid.</p></div><button class={`toggle ${s.awake ? "on" : ""}`} role="switch" aria-checked={s.awake} aria-label="Keep this Mac awake" onClick={() => change(() => call("remote:set", { awake: !s.awake }))}><i /></button></div>
-      <div class="segmented ways" role="tablist">{([["home", "At home"], ["cloudflare", "Anywhere: Cloudflare"], ["tailscale", "Anywhere: Tailscale"]] as [Way, string][]).map(([id, label]) => <button key={id} role="tab" aria-selected={way === id} class={way === id ? "active" : ""} onClick={() => choose(id)}>{label}</button>)}</div>
+      <div class="segmented ways" role="tablist">{((s.site.step === "on" ? [["cloudflare", "Cloudflare, and at home"], ["home", "At home only"], ["tailscale", "Tailscale"]] : [["home", "At home"], ["cloudflare", "Anywhere: Cloudflare"], ["tailscale", "Anywhere: Tailscale"]]) as [Way, string][]).map(([id, label]) => <button key={id} role="tab" aria-selected={way === id} class={way === id ? "active" : ""} onClick={() => choose(id)}>{label}</button>)}</div>
       <div class="pairing">
         {address && <Qr text={`${address}/#${s.code}`} />}
         <div>
           {address ? <>
-            <p>{{ home: "Point the iPhone's camera at the code. Both must be in the same Wi-Fi. It does not need to have internet.", cloudflare: "Point the iPhone's camera at the code. Works wherever both devices are online, also at home.", tailscale: "Works wherever both devices are online. Tailscale must be on in the iPhone. The connection is encrypted." }[way]}</p>
+            <p>{{ home: "Point the iPhone's camera at the code. Both must be in the same Wi-Fi. It does not need to have internet.", cloudflare: "Point the iPhone's camera at the code. One app for everywhere: online it works from any place, and in your home Wi-Fi it also opens without internet.", tailscale: "Works wherever both devices are online. Tailscale must be on in the iPhone. The connection is encrypted." }[way]}</p>
             <p class="address">{address}{way === "home" && s.home.length > 1 && <><br /><span class="dim">or, if that does not open: {s.home.slice(1).join(" or ")}</span></>}</p>
             <p class="code">{pretty(s.code)}</p>
             <button class="btn small" onClick={() => change(() => call("remote:code"))}>New code</button>

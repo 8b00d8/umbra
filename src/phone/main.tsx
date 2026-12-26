@@ -11,6 +11,7 @@ import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { Approval, ApprovalDecision, Change, ChatItem, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
+import { atHome, doors, keep, near } from "./near";
 import { PhotoButton } from "./PhotoButton";
 import { Term } from "./Term";
 import { activity, attachments, attempt, call, connect, draft, goTo, link, note, pair, pending, say, screen, send, setScreen, state, tab, useAi, type Tab } from "./store";
@@ -56,7 +57,7 @@ function Projects() {
     <Line icon={<Folder size={16} />} title="Umbra folder" detail="For chatting about anything" run={() => void attempt(async () => { const root = await call("phone:home"); if (root) go(root); })} />
     <h3>This phone</h3>
     <Notifications />
-    <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); close(); link.value = "unpaired"; }); }} />
+    <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); keep(null); close(); link.value = "unpaired"; }); }} />
   </>;
 }
 const WHY = { "needs-https": "They need your Cloudflare website. On your Mac: Settings, iPhone, Anywhere: Cloudflare.", "needs-install": "Add Umbra to the Home Screen first: tap Share, then Add to Home Screen.", blocked: "Blocked. Allow them in the iPhone's Settings, Notifications, Umbra.", unsupported: "This browser cannot show them." };
@@ -68,6 +69,7 @@ let hidden = false; try { hidden = !!localStorage.getItem("tip"); } catch { /* p
 const noTip = signal(hidden);
 /** One suggestion at a time, on the empty first screen, until it is followed or put away. */
 function Tip() {
+  if (atHome) return null; // the app is on the Home Screen already
   const install = apple && !installed, ask = !install && notify.value === "off";
   if (noTip.value || !(install || ask)) return null;
   return <div class="tip">{install ? <Share size={17} /> : <Bell size={17} />}<p>{install ? <><b>Make it an app</b>Tap Share, then Add to Home Screen.</> : <><b>Know when it is done</b>Get a notification when an AI finishes or needs you.</>}</p>
@@ -258,24 +260,38 @@ function Terminals() {
 function Pair() {
   const [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const go = async (c: string) => { setBusy(true); setError(""); try { await pair({ code: c }); } catch (e) { setError((e as Error).message); setBusy(false); } };
-  useEffect(() => { const c = location.hash.slice(1); if (/^[A-Z\d]{8}$/.test(c)) { history.replaceState(null, "", "/"); void go(c); }
+  useEffect(() => { const c = location.hash.slice(1); if (c.startsWith("near=")) { history.replaceState(null, "", "/"); setBusy(true); pair({ near: c.slice(5) }).catch((e) => { setError((e as Error).message); setBusy(false); }); return; } if (/^[A-Z\d]{8}$/.test(c)) { history.replaceState(null, "", "/"); void go(c); }
     const pass = new URLSearchParams(location.search).get("pass"); if (pass) { history.replaceState(null, "", "/"); setBusy(true); pair({ pass }).catch(() => setBusy(false)); } }, []);
   return <form class="pair" onSubmit={(e) => { e.preventDefault(); void go(code); }}><img src="icon.png" width={76} height={76} alt="" /><h1>Connect to your Mac</h1><p>On the Mac, open Umbra, then Settings and iPhone. Enter the code you see there.</p>
     <input aria-label="Code" placeholder="ABCD-EFGH" value={code} maxLength={9} autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck={false} onInput={(e) => setCode(e.currentTarget.value.toUpperCase())} />
     {error && <p class="bad">{error}</p>}<button class="btn primary wide" disabled={busy || code.replace(/\W/g, "").length !== 8}>{busy ? "Connecting…" : "Connect"}</button></form>;
 }
 const TABS: [Tab, string, typeof File][] = [["chat", "Chat", MessageSquare], ["files", "Files", Folder], ["changes", "Edits", GitCompare], ["terminal", "Terminal", SquareTerminal]];
+/** The way to the Mac inside the home network, for when the website cannot be reached. A real link, because only that opens another address from the Home Screen. */
+function AtHome({ small }: { small?: boolean }) {
+  const n = near.value, [links, setLinks] = useState<string[]>([]);
+  useEffect(() => { if (!n) return; const make = () => void doors(n).then(setLinks, () => {}); make(); const t = setInterval(make, 60000); return () => clearInterval(t); }, [n]);
+  if (!n || !links.length) return null;
+  if (small) return <a href={links[0]}>Open over Wi-Fi</a>;
+  return <div class="at-home"><a class="btn primary wide" href={links[0]}>Open over Wi-Fi</a><p>For when your iPhone and your Mac are in the same Wi-Fi. It needs no internet.</p>
+    {links.length > 1 && <p>Does not open? Try {links.slice(1).map((l, i) => <>{i > 0 && " or "}<a key={l} href={l}>{new URL(l).hostname}</a></>)}</p>}</div>;
+}
+function Wait() {
+  const [long, setLong] = useState(false), off = link.value === "offline";
+  useEffect(() => { const t = setTimeout(() => setLong(true), 2500); return () => clearTimeout(t); }, []);
+  return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{off ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p>{(off || long) && <AtHome />}</div>;
+}
 function Phone() {
   if (link.value === "unpaired") return <Pair />;
   const s = state.value;
-  if (!s) return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{link.value === "offline" ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p></div>;
+  if (!s) return <Wait />;
   const a = s.ais.find((x) => x.id === s.ai), who = screen.value === "claude" ? CLAUDE_CODE : screen.value === "together" || !a ? TOGETHER : personaOf(a), here = s.projects.find((p) => p.root === s.root), elsewhere = s.projects.some((p) => p.root !== s.root && (p.state === "waiting" || p.state === "done"));
   const projects = () => { sheet.value = { title: "Projects", body: () => <Projects /> }; };
   return <>
     <header class="bar"><button class="where" aria-label="Projects" onClick={projects}>{here && here.state !== "idle" && <i class={`dot ${here.state}`} />}<b>{s.name || "Umbra"}</b><ChevronDown size={15} />{elsewhere && <i class="dot waiting" />}</button>
       <button class="who" aria-label="AIs" onClick={() => { sheet.value = { title: "AIs", body: () => <Ais /> }; }}><Avatar of={who} /><span>{who.name}</span><ChevronDown size={15} /></button>
       {screen.value !== "claude" && tab.value === "chat" && <button class="icon" aria-label="Chats" onClick={() => { sheet.value = { title: "Chats", body: () => <Chats /> }; }}><MessageSquare size={18} /></button>}</header>
-    {link.value === "offline" && <p class="offline">Reconnecting to your Mac…</p>}
+    {link.value === "offline" && <p class="offline">Reconnecting to your Mac… <AtHome small /></p>}
     <main>{!s.root ? <div class="messages"><div class="hello"><Folder size={34} /><h1>Choose a project</h1><p>Your open and recent projects are here.</p><button onClick={projects}>Projects<ChevronRight size={15} /></button></div></div>
       : tab.value === "files" ? <Files key={s.root} /> : tab.value === "changes" ? <Changes /> : tab.value === "terminal" ? <Terminals key={s.root} /> : screen.value === "claude" ? <Claude key={s.root} /> : screen.value === "together" ? <Together /> : <Chat key={s.root} />}</main>
     <nav>{TABS.map(([id, name, Icon]) => <button key={id} class={tab.value === id ? "on" : ""} aria-current={tab.value === id} onClick={() => { tab.value = id; }}><Icon size={20} /><span>{name}</span>{id === "changes" && pending.value.length > 0 && <em>{pending.value.length}</em>}{id === "chat" && tab.value !== "chat" && s.approvals.length > 0 && <em>!</em>}</button>)}</nav>

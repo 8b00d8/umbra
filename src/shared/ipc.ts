@@ -104,6 +104,12 @@ export interface Api {
   "remote:remove"(id: string): RemoteStatus;
   "remote:site"(what: { address?: string; on?: boolean }): RemoteStatus;
 
+  "update:state"(): T.UpdateState;
+  "update:look"(): T.UpdateState;
+  "update:choose"(): T.UpdateState;
+  "update:later"(): void;
+  "update:install"(): void;
+
   "app:dirty"(paths: string[]): void;
   "app:closeReady"(): void;
   "app:runCommand"(path: string): string;
@@ -122,6 +128,7 @@ export const CHANNELS: Channel[] = [
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "remote:status", "remote:set", "remote:code", "remote:remove", "remote:site",
+  "update:state", "update:look", "update:choose", "update:later", "update:install",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];
 
@@ -150,6 +157,7 @@ export interface Events {
   /** A phone took over the size of a terminal, or gave it back. */
   "term:held": { id: string; cols: number; rows: number } | { id: string; cols: null };
   "remote:changed": RemoteStatus;
+  "update:changed": T.UpdateState;
   "ws:changed": T.Workspace | null;
   "menu": string;
   "app:saveAllAndClose": null;
@@ -157,7 +165,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };
