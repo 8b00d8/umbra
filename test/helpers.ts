@@ -29,7 +29,8 @@ export const sse = (events: unknown[], named = false) => (res: http.ServerRespon
   for (const e of events) res.write(`${named ? `event: ${(e as any).type}\n` : ""}data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`);
   res.end();
 };
-export const openaiCall = (id: string, name: string, args: unknown) => sse([
+export const openaiCall = (id: string, name: string, args: unknown, said = "") => sse([
+  ...(said ? [{ choices: [{ delta: { content: said } }] }] : []),
   { choices: [{ delta: { tool_calls: [{ index: 0, id, function: { name, arguments: "" } }] } }] },
   ...(typeof args === "string" ? args : JSON.stringify(args)).match(/[\s\S]{1,20}/g)!.map((part) => ({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: part } }] } }] })),
   { choices: [{ delta: {}, finish_reason: "tool_calls" }] }, "[DONE]"]);

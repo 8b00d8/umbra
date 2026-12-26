@@ -1,5 +1,6 @@
 import os from "node:os";
-import type { Message } from "./provider";
+import type { ProviderConfig } from "../../shared/types";
+import type { Message, TurnRequest } from "./provider";
 
 /**
  * How much a local model gets for a message. Everything it is sent has to be read before the first word appears, which
@@ -17,12 +18,34 @@ const TALK = /^((h+i+|h+e+l+o+|h+e+y+|yo|hiya|howdy|sup|salam|salaam|salam alaik
 
 /** Things that exist only in the folder or the app. */
 const THINGS = /\b(files?|folders?|director(y|ies)|projects?|repo(sitory)?|codebase|readme|source code|terminal|console|tabs?|preview|sidebar|panels?|screen|window|layout|settings|workspace|claude|ollama|lm studio|git|commits?|branch(es)?|diffs?|npm|localhost|umbra|internet|online|google|web|websites?|url|links?|news|weather|forecast|latest|currently|today'?s?|tonight|tomorrow|yesterday|this (week|month|year)|prices?|stocks?|score|look up|search for|release date|(19|20)\d\d)\b/;
-const PLACE = /\b(where (are|r|am) (you|u|i|we)|(in|inside|on) here|this (app|code|page|site|website|image|picture|error|bug|function|class|script|one)|my (app|apps|code|site|website|page|game|script)|the (app|code|site|website|page|function|class|button|script|error|bug)|what('s| is) open|what (do|can) you see|remember (that|this|my|i))\b/;
+const PLACE = /\b(where (are|r|am) (you|u|i|we)|(in|inside|on) here|this (app|code|page|site|website|image|picture|error|bug|function|class|script|one)|my (app|apps|code|site|website|page|game|script)|the (app|code|site|website|page|function|class|button|script|error|bug|header|footer|title|heading|menu|logo|icon|colou?rs?|background|text|font|images?|pictures?|theme|design|shop|store|cart|form|list|database|server|tests?|name)|what('s| is) open|what (do|can) you see|remember (that|this|my|i))\b/;
 /** A request that starts by telling the AI to do something to the work. */
 const DO = /^(please |can you |could you |would you |ok |okay |now |then |and |also |go |just |i want you to |i need you to |let's )*(open|close|show|hide|run|start|stop|turn|quit|exit|kill|shut|launch|restart|type|enter|put|set|clean|clear|organi[sz]e|download|copy|list|count|test|build|install|deploy|fix|debug|refactor|rename|delete|remove|move|edit|change|update|replace|add|insert|create|make|implement|continue|go to|go in(to|side)?|look|check|search|find|read|scan|save|switch|undo|try again|do it|keep going)\b/;
 /** Texts that are answered in the chat, even though they are "made" or "written". */
 const WORDS = /\b(poem|story|joke|jokes|email|e-mail|letter|message|essay|captions?|tweet|lyrics|song|recipe|speech|slogan|bio|names?|ideas?|summary of (the )?(book|movie|film)|synonyms?|translation|quiz|riddle|workout|meal plan)\b/;
 const PATH = /(^|[\s"'`(])[\w@.-]*\/[\w@./-]+|\b[\w-]+\.(tsx?|jsx?|mjs|py|swift|html?|css|json|md|txt|ya?ml|toml|sh|rb|go|rs|java|kt|c|cpp|h|php|sql|png|jpe?g|svg|gif|webp|pdf|csv|env)\b/i;
+
+/** A slash that is no folder: 80 km/h, 5 SAR/kg, 1/2, 24/7, and/or. */
+const UNIT = /(?<![\w./-])(\d+([.,]\d+)?\/\d+(\/\d+)?|(\d+ ?)?(km|m|mi|miles?|ft|l|ml|g|kg|mb|gb|kb|mbit|gbit|kcal|w|kw|kwh|sar|usd|eur|\$|€)\/(h|hr|hour|s|sec|min|day|d|week|month|mo|year|yr|kg|g|l|m|m2|km|100)|and\/or|he\/she|w\/o)(?![\w/-]|\.\w)/gi;
+
+/** A question about the world, or a text to write or translate: the only things that go without the folder and the tools. */
+const ASKS = /^(so |ok |okay |hey |hi |and |but |please |tell me |do you know |can you tell me |i want to know )*(what|what's|whats|who|who's|whom|whose|when|where|which|why|how|is|are|was|were|does|do|did|can|could|should|would|will|has|have|if|explain|define|describe|compare|translate|give me|write|tell me|suggest|recommend|ما|ماذا|من|متى|أين|اين|كيف|لماذا|ليش|كم|هل|وش|ايش)(?= |$)/u;
+/** Something is not as it should be: that is about the user's own work. */
+const TROUBLE = /\b(wrong|broken|breaks?|crash(es|ed)?|stuck|missing|fails?|failed|failing|bugs?|errors?|not working|(does|do|did|is|are|was|were|can|won|wo)( not|n't)|weird|too (big|small|slow|dark|bright|long|wide))\b/;
+/** Needs working out before the answer: sums, puzzles, comparisons, advice. */
+const HARD = /\b(why|how many|how much|how long|how far|how old|calculate|compute|solve|prove|puzzle|riddle|logic|compare|better|best|worst|difference|pros and cons|should i|plan|strategy|design|decide|probability|percent(age)?|average|faster|cheaper|algorithm|optimi[sz]e|analy[sz]e|step by step|think|each|if)\b/;
+
+/** Whether a message deserves thinking before the answer. Everything else is answered at once. */
+export function isHard(text: string): boolean {
+  const t = tidy(text);
+  return HARD.test(t) || TROUBLE.test(t) || t.length > 240 || (text.match(/\d+/g) ?? []).length >= 2;
+}
+
+/** Sums and riddles, where a first impression is often wrong. */
+export function isPuzzle(text: string): boolean {
+  const numbers = (tidy(text).match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|half|twice|double)\b/g) ?? []).length;
+  return numbers >= 2 && (/[?؟]/.test(text) || ASKS.test(tidy(text)) || HARD.test(tidy(text)));
+}
 
 /** Whether a message is an order, such as "turn off the music", and not a question. */
 export const isOrder = (text: string): boolean => { const t = tidy(text); return DO.test(t) && !WORDS.test(t); };
@@ -30,15 +53,25 @@ export const isOrder = (text: string): boolean => { const t = tidy(text); return
 export function paceOf(text: string, history: Message[], openFile = false): Pace {
   const t = tidy(text);
   if (t.length < 80 && TALK.test(t)) return "talk";
-  if (PATH.test(text) || THINGS.test(t) || PLACE.test(t)) return "work";
+  if (PATH.test(text.replace(UNIT, " ")) || THINGS.test(t) || PLACE.test(t)) return "work";
   if (DO.test(t) && !WORDS.test(t)) return "work";
   // With a file open, "explain this" is about that file.
   if (openFile && t.length < 200 && /\b(this|it|that)\b/.test(t) && !WORDS.test(t)) return "work";
   // A follow-up to work ("why?", "and the other one?") is about the same work.
   const last = history.findLastIndex((m) => m.role === "user" && !m.own);
   if (last >= 0 && history.slice(last).some((m) => m.role === "tool") && t.length < 200) return "work";
-  return "quick";
+  // Taking work for a general question is the worse mistake: the AI then cannot see or do anything, and guesses.
+  return !TROUBLE.test(t) && (ASKS.test(t) || WORDS.test(t) || /[?؟]\s*$/.test(text)) ? "quick" : "work";
 }
+
+/** Whether the user expects something to be changed, as opposed to answered or shown. */
+export function wantsWork(text: string): boolean {
+  const t = tidy(text), question = ASKS.test(t) && !/^(can|could|would|will) you\b|^(ok|okay|and|so|please) (can|could) you\b/.test(t);
+  return !question && (!WORDS.test(t) || /\b(change|rename|fix|replace)\b/.test(t)) && (TROUBLE.test(t) || /\b(add|change|edit|fix|rename|remove|delete|make|create|update|replace|insert|improve|build|implement|refactor|write|convert|translate|move|put|turn it into|should (be|have|say|show))\b/.test(t));
+}
+
+/** Whether an answer says that something was changed or done. Only believable when a tool did it. */
+export const claimsDone = (text: string): boolean => /\b(i('ve| have)( now| just| also| already)?|(has|have) (now |just |also |already )?been|(is|are) now|i( just| also)?) (successfully )?(updated|changed|renamed|fixed|added|removed|deleted|created|replaced|edited|saved|corrected|written|made|moved|opened|closed|installed)\b/i.test(text);
 
 /** Whether text so far could still become the request for tools. */
 export const maybeNeedsApp = (text: string): boolean => { const t = text.trimStart(); return NEEDS_APP.startsWith(t) || t.startsWith(NEEDS_APP); };
@@ -65,3 +98,6 @@ export function fit(messages: Message[], budget = LOCAL_CONTEXT * 2.4): Message[
     }) };
   });
 }
+
+/** Whether a local model should think before this answer. */
+export const thinksNow = (config: ProviderConfig, request: TurnRequest): boolean => request.effort !== "none" && (config.think ?? "auto") !== "never" && (config.think === "always" || request.effort === "hard");

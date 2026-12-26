@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { symlinkSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import type { AgentEvent, ApprovalDecision, UiAction } from "../src/shared/types";
-import { Agent, asksHow, handsOver, obviousTool } from "../src/main/ai/agent";
+import { Agent, asksHow, goesOn, handsOver, obviousTool } from "../src/main/ai/agent";
 import { ChangeStore } from "../src/main/ai/changes";
 import { macApp } from "../src/main/ai/mac";
-import { NEEDS_APP, fit, paceOf } from "../src/main/ai/pace";
+import { LOCAL_CONTEXT, NEEDS_APP, claimsDone, fit, isHard, isPuzzle, paceOf, thinksNow, wantsWork } from "../src/main/ai/pace";
 import { createProvider, type Message } from "../src/main/ai/provider";
 import { isSafe } from "../src/main/ai/safety";
 import { Web, isPrivate, readable, results } from "../src/main/ai/web";
 import { Git } from "../src/main/git";
 import { DEFAULTS, SettingsStore } from "../src/main/settings";
 import { Workspace } from "../src/main/workspace";
-import { fakeServer, openaiCall, openaiText, tempDir } from "./helpers";
+import { findCalls } from "../src/main/ai/openai";
+import { lost } from "../src/main/ai/ollama";
+import { mapOf, unused } from "../src/main/ai/map";
+import { closeMatch, replaced, twice } from "../src/main/ai/tools";
+import { fakeServer, openaiCall, openaiText, sse, tempDir } from "./helpers";
 
 async function local(handlers: Parameters<typeof fakeServer>[0], o: { decide?: ApprovalDecision; mode?: "agent" | "ask" } = {}) {
   const ws = new Workspace(tempDir({ "a.txt": "hello\n", ".env": "KEY=TOP" })), server = await fakeServer(handlers), events: AgentEvent[] = [], ui: UiAction[] = [];
@@ -145,4 +150,182 @@ test("a finished answer is not pushed on, and an open plan only once", async () 
   await t.ask("make b.txt"); assert.equal(t.bodies().length, 2); t.server.close();
   const o = await local([openaiCall("1", "update_plan", { steps: [{ title: "One", status: "in_progress" }] }), openaiText("I could not do it."), openaiText("It is not possible.")]);
   await o.ask("build the first step"); assert.equal(o.bodies().length, 3); assert.equal(paceOf("why?", o.agent.messages), "work"); o.server.close(); // what Umbra adds does not hide the work
+});
+
+test("a statement about the user's work is work, and never small talk or a general question", () => {
+  for (const x of ["the total is wrong when I buy more than one of something", "the shop is called Nour Coffee now, change it", "it doesn't work", "the header is too big", "I want a dark theme", "can the header be blue?", "why is the total wrong"]) assert.equal(paceOf(x, []), "work", x);
+  for (const x of ["If 3 shirts take 3 hours to dry in the sun, how long do 9 take?", "Sarah has 3 brothers. How many sisters does she have?", "capital of France?", "translate good morning to French"]) assert.equal(paceOf(x, []), "quick", x);
+  for (const x of ["the total is wrong", "change the name", "can you fix the total", "add a button", "the title should be bigger"]) assert.ok(wantsWork(x), x);
+  for (const x of ["look at the files", "what is this project", "why did that happen?", "how do I add a file", "open a.txt", "write a poem"]) assert.ok(!wantsWork(x), x);
+  assert.ok(isHard("Each brother has 2 sisters. How many sisters are there?")); assert.ok(!isHard("capital of France?")); assert.ok(!isHard("what is this project"));
+  assert.ok(isPuzzle("Sarah has 3 brothers. Each brother has 2 sisters. How many sisters does Sarah have?")); for (const x of ["capital of France?", "what is the best phone", "I am 30 and he is 40"]) assert.ok(!isPuzzle(x), x);
+  for (const x of ["It is not connected. Let me do that now.", "Now I will replace them with Nour.", "The files are read. Now I will explain what this project does."]) assert.ok(goesOn(x), x); for (const x of ["Now it works.", "Let me know if you need more."]) assert.ok(!goesOn(x), x);
+});
+test("saying that it is done without doing it is not accepted", async () => {
+  for (const x of ["The shop name has been updated to Nour.", "I've changed it.", "The files are now renamed."]) assert.ok(claimsDone(x), x);
+  assert.ok(!claimsDone("The total ignores the quantity."));
+  const t = await local([openaiText("The text has been updated."), openaiCall("1", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("It says bye now.")]);
+  await t.ask("the greeting is bye now, change it");
+  assert.match(t.bodies()[1].messages.at(-1).content, /nothing has changed/); assert.ok(t.events.some((e) => e.type === "notice" && /Nothing has been changed yet/.test(e.text))); assert.equal(await t.ws.text("a.txt"), "bye\n"); t.server.close();
+  const twice = await local([openaiText("The text has been updated."), openaiText("The text has been updated.")]);
+  await twice.ask("change the greeting"); assert.ok(twice.events.some((e) => e.type === "notice" && /no file was changed/.test(e.text))); twice.server.close();
+  const asks = await local([openaiText("Could you give me more details?"), openaiCall("1", "read_file", { path: "a.txt" }), openaiText("Which greeting do you prefer?")]);
+  await asks.ask("the greeting is wrong"); assert.match(asks.bodies()[1].messages.at(-1).content, /Look first/); assert.equal(asks.bodies().length, 3); asks.server.close();
+});
+test("reading the same thing twice does not end work that is not done", async () => {
+  const same = (id: string) => openaiCall(id, "read_file", { path: "a.txt" });
+  const t = await local([same("1"), same("2"), openaiCall("3", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("Done.")]);
+  await t.ask("change the greeting to bye"); assert.ok(t.bodies()[2].tools); assert.equal(await t.ws.text("a.txt"), "bye\n"); t.server.close();
+});
+test("thinking: when it is needed, always or never; older settings carry over", () => {
+  const p = (think?: any) => ({ id: "x", name: "X", kind: "openai", baseUrl: "", model: "m", effort: "medium", think }) as any, r = (effort?: any) => ({ effort }) as any;
+  assert.deepEqual([undefined, "auto", "always", "never"].map((t) => [thinksNow(p(t), r("none")), thinksNow(p(t), r()), thinksNow(p(t), r("hard"))]), [[false, false, true], [false, false, true], [false, true, true], [false, false, false]]);
+  const file = path.join(tempDir(), "settings.json");
+  writeFileSync(file, JSON.stringify({ providers: [{ ...p(true), id: "a" }, { ...p(false), id: "b" }, { ...p("never"), id: "c" }] }));
+  assert.deepEqual(new SettingsStore(file).get().providers.slice(0, 3).map((x) => x.think), ["always", undefined, "never"]);
+});
+test("Ollama: a model is asked to think only in ways it can, and keeps its thoughts while it works", async () => {
+  const run = async (values: unknown[], text: string, think?: "always" | "never") => {
+    assert.ok(!lost(270, "5. **Departure time: 9:40**\n - Add 2 hours 40 minutes to 9:40\n - Arrival time: 12:20\n\nYou will arrive at 12:20.")); // a finished answer, whatever it cost
+  const bodies: any[] = [], line = (...l: unknown[]) => l.map((x) => JSON.stringify(x)).join("\n") + "\n";
+    const replies = [line({ message: { thinking: "look first", content: "" } }, { message: { tool_calls: [{ function: { name: "read_file", arguments: { path: "a.txt" } } }] } }, { done: true, done_reason: "stop" }), line({ message: { content: "It greets." } }, { done: true, done_reason: "stop" }), line({ message: { content: "ok" } }, { done: true, done_reason: "stop" })];
+    const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.url === "/api/show") return r.end(JSON.stringify({ capabilities: ["thinking"], thinking: { values }, model_info: { "x.context_length": 40960 } })); if (q.url === "/api/ps") return r.end("{}"); bodies.push(JSON.parse(b)); r.end(replies.shift()); }); }).listen(0, "127.0.0.1");
+    await new Promise((r) => s.once("listening", r));
+    const t = await local([]); (t.agent as any).deps.provider = () => createProvider({ id: "ollama", name: "Ollama", kind: "openai", baseUrl: `http://127.0.0.1:${(s.address() as any).port}/v1`, model: "m", effort: "medium", think }, null);
+    await t.ask(text); await t.ask("open a.txt"); s.closeAllConnections(); s.close(); t.server.close(); return bodies;
+  };
+  const both = await run([false, true], "why is the file a.txt wrong");
+  assert.deepEqual(both.slice(0, 2).map((b) => b.think), [false, true]); // it looks at once, and thinks about what it found
+  assert.equal(both[1].messages.find((m: any) => m.tool_calls).thinking, "look first"); assert.equal(both[2].messages.find((m: any) => m.tool_calls).thinking, undefined);
+  assert.deepEqual((await run([true], "why is the file a.txt wrong")).slice(0, 2).map((b) => b.think), [undefined, true]);
+  assert.deepEqual((await run(["low", "medium", "high"], "why is the file a.txt wrong")).slice(0, 2).map((b) => b.think), ["low", "medium"]);
+  assert.deepEqual((await run([false, true], "why is the file a.txt wrong", "never")).slice(0, 2).map((b) => b.think), [false, false]);
+});
+test("LM Studio: a model with too little memory is loaded again with enough, and a failure is told", async () => {
+  const run = async (size: number, fails = false) => {
+    let loaded: number | null = size; const seen: any[] = [];
+    const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => {
+      const body = b ? JSON.parse(b) : null; if (q.url !== "/api/v1/models") seen.push([q.url, body?.context_length ?? body?.instance_id ?? null]);
+      if (q.url === "/api/v1/models") return r.end(JSON.stringify({ models: [{ key: "m", max_context_length: 40960, loaded_instances: loaded ? [{ id: "m", config: { context_length: loaded } }] : [] }] }));
+      if (q.url === "/api/v1/models/unload") { loaded = null; return r.end("{}"); }
+      if (q.url === "/api/v1/models/load") { if (fails && body.context_length > 4096) return r.writeHead(400).end('{"error":{"message":"not enough memory"}}'); loaded = body.context_length; return r.end("{}"); }
+      openaiText("Hi.")(r);
+    }); }).listen(0, "127.0.0.1");
+    await new Promise((r) => s.once("listening", r));
+    const t = await local([]); (t.agent as any).deps.provider = () => createProvider({ id: "lmstudio", name: "LM Studio", kind: "openai", baseUrl: `http://127.0.0.1:${(s.address() as any).port}/v1`, model: "m", effort: "medium" }, null);
+    await t.ask("hello"); await t.ask("hello"); s.closeAllConnections(); s.close(); t.server.close();
+    return { seen, loaded, notices: t.events.flatMap((e) => e.type === "notice" ? [e.text] : []), end: t.events.findLast((e) => e.type === "end") as any };
+  };
+  const small = await run(4096); assert.deepEqual(small.seen.map((x) => x[0].split("/").at(-1)), ["unload", "load", "completions", "completions"]); assert.equal(small.loaded, LOCAL_CONTEXT); assert.equal(small.notices.length, 1); assert.match(small.notices[0]!, /only 4,096/);
+  const enough = await run(40960); assert.deepEqual(enough.seen.map((x) => x[0]), ["/v1/chat/completions", "/v1/chat/completions"]); assert.equal(enough.notices.length, 0);
+  const full = await run(4096, true); assert.equal(full.loaded, 4096); assert.equal(full.notices.length, 1); assert.match(full.notices[0]!, /could not load.*raise its Context Length/); assert.equal(full.end.reason, "done");
+});
+
+test("tool calls written as text or slightly broken are understood; examples are not run", () => {
+  const known = new Set(["read_file", "write_file"]), f = (t: string) => { const r = findCalls(t, known); return r && [r.text, ...r.calls.map((c) => [c.name, c.input])]; };
+  const want = ["read_file", { path: "a.txt" }];
+  assert.deepEqual(f('{"name":"read_file","arguments":{"path":"a.txt"}}'), ["", want]);
+  assert.deepEqual(f('I look at it.\n<tool_call>\n{"name":"read_file","arguments":{"path":"a.txt"}}\n</tool_call>'), ["I look at it.", want]);
+  assert.deepEqual(f('First this:\n```json\n{"name":"read_file","arguments":{"path":"a.txt",}}\n```'), ["First this:", want]);
+  assert.deepEqual(f('Now: {"name":"read_file","parameters":{"path":"a.txt"}}'), ["Now:", want]);
+  assert.deepEqual(f("<|tool_call_start|>[read_file(path='a.txt')]<|tool_call_end|>"), ["", want]);
+  assert.deepEqual(f('<tool_call>{"name":"write_file","arguments":{"path":"b","content":"x\ny"}}</tool_call>'), ["", ["write_file", { path: "b", content: "x\ny" }]]);
+  for (const x of ['A config like {"name":"read_file","arguments":{}} is used for this.', '{"name":"bean-house","type":"module"}', "Just text.", '<tool_call>{"name":"rm_all","arguments":{}}</tool_call>']) assert.equal(f(x), null, x);
+});
+test("a local model cannot replace a file it has not seen, or leave parts of it out", async () => {
+  const t = await local([openaiCall("1", "write_file", { path: "a.txt", content: "new" }), openaiCall("2", "write_file", { path: "a.txt", content: "bye\n// ... rest of the code" }), openaiCall("3", "write_file", { path: "a.txt", content: "bye\n" }), openaiText("It says bye.")]);
+  writeFileSync(path.join(t.ws.root, "big.js"), "// x\n".repeat(4000)); // too large to be sent with the request
+  await t.ask("change the greeting to bye");
+  const told = (n: number) => t.bodies()[n].messages.at(-1).content;
+  assert.match(told(1), /already exists[\s\S]*hello/); assert.match(told(2), /leaves parts of the file out/); assert.equal(await t.ws.text("a.txt"), "bye\n"); t.server.close();
+  assert.match(told(1), /How to use write_file/); assert.ok(!/How to use/.test(told(3))); // help only after a failure
+});
+test("thinking that goes on too long is stopped and used", async () => {
+  const thoughts = Array.from({ length: 40 }, () => ({ choices: [{ delta: { reasoning_content: "The total ignores the quantity. ".repeat(5) } }] })), end = [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }, "[DONE]"];
+  const t = await local([sse([...thoughts, ...end]), openaiText("The quantity is missing.")]);
+  await t.ask("open a.txt"); // 6400 characters: allowed unless the message was hard
+  assert.equal(t.bodies().length, 1); t.server.close();
+  const hard = await local([openaiCall("1", "read_file", { path: "a.txt" }), sse([...thoughts, ...end]), openaiText("The quantity is missing.")]);
+  await hard.ask("why is the total in a.txt wrong"); assert.equal(hard.bodies().length, 3); assert.match(hard.bodies()[2].messages.at(-1).content, /thoughts so far:[\s\S]*ignores the quantity[\s\S]*enough thinking/);
+  assert.equal(hard.said(), "The quantity is missing."); assert.ok(!hard.agent.messages.some((m) => m.role === "user" && /enough thinking/.test(m.text))); hard.server.close();
+});
+test("an empty answer is asked for again, and new parts are checked once against the request", async () => {
+  const t = await local([openaiCall("1", "read_file", { path: "a.txt" }), openaiCall("2", "edit_file", { path: "a.txt", old_text: "hello", new_text: "hello button" }), openaiText(""), openaiText("I added it."), openaiCall("3", "edit_file", { path: "a.txt", old_text: "button", new_text: "button works" }), openaiText("Now it works.")]);
+  await t.ask("add a button"); const b = t.bodies();
+  assert.equal(b.length, 6); assert.match(b[3].messages.at(-1).content, /answer was empty/); assert.match(b[4].messages.at(-1).content, /Check your work[\s\S]*a\.txt:\nhello button/); assert.equal(await t.ws.text("a.txt"), "hello button works\n"); t.server.close();
+});
+test("the project map names what is in the files, and nearly right edits land", async () => {
+  const files: Record<string, string> = { "a.js": "export function add() {}\nexport const LIST = [];\nconst go = () => 1;\n", "b.py": "class Shop:\n  def x(self): pass\n", "i.html": '<title>Shop</title><ul id="cart">', ".env": "KEY", "n.txt": "x" };
+  assert.equal(await mapOf(Object.keys(files), async (f) => f === ".env" ? null : files[f]!), "a.js: add, LIST, go\nb.py: Shop\ni.html: Shop, cart\n.env\nn.txt");
+  const text = "function a() {\n  one();\n  two();\n  three();\n}\n", m = closeMatch(text, "function a() {\n  one();\n  too();\n  three();\n}", "function a() {\n  one();\n  four();\n  three();\n}");
+  assert.equal(m && text.replace(m[0], () => m[1]), "function a() {\n  one();\n  four();\n  three();\n}\n");
+  assert.equal(closeMatch(text, "function a() {\n  one();\n  too();\n  three();\n}", "function a() {\n  one();\n  too();\n  four();\n}"), null);
+});
+test("a changed name that is still used elsewhere is pointed out", async () => {
+  assert.equal(replaced("<h1>Bean House</h1>", "<h1>Nour Coffee</h1>"), "Bean House"); assert.equal(replaced("total()", "totals()"), "total"); assert.equal(replaced("  sum += price;", "  sum += price * n;"), "price"); // "price" is in the new text, so nothing is said about it
+  const t = await local([openaiCall("1", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiCall("2", "edit_file", { path: "b.txt", old_text: "hello", new_text: "bye" }), openaiText("Both say bye.")]);
+  writeFileSync(path.join(t.ws.root, "b.txt"), "x\nsay hello\n");
+  await t.ask("rename hello to bye"); assert.match(t.bodies()[1].messages.at(-1).content, /"hello" is still in b\.txt:2\./); assert.ok(!/still in/.test(t.bodies()[2].messages.at(-1).content)); t.server.close();
+});
+test("a very small project comes with the request, once, and only when something is to be changed", async () => {
+  const t = await local([openaiText("A greeting."), openaiCall("1", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("It says bye."), openaiText("It is fine.")]);
+  await t.ask("what is this project"); assert.ok(!JSON.stringify(t.bodies()[0].messages).includes("<code>"));
+  await t.ask("change the greeting to bye"); assert.match(t.bodies()[1].messages.at(-1).content, /<code>[\s\S]*a\.txt:\nhello/); assert.ok(!t.bodies()[1].messages.at(-1).content.includes("TOP")); assert.equal(await t.ws.text("a.txt"), "bye\n");
+  await t.ask("the greeting is wrong"); assert.ok(!t.bodies()[3].messages.at(-1).content.includes("<code>")); t.server.close();
+  const big = await local([openaiCall("1", "open_file", { path: "a.txt" }), openaiCall("2", "edit_file", { path: "b.txt", old_text: "x", new_text: "y" }), openaiCall("3", "edit_file", { path: "b.txt", old_text: "x", new_text: "y" }), openaiText("Changed.")]);
+  writeFileSync(path.join(big.ws.root, "big.js"), "// x\n".repeat(4000)); writeFileSync(path.join(big.ws.root, "b.txt"), "x\n");
+  await big.ask("change x to y in b.txt"); assert.match(big.bodies()[1].messages.at(-1).content, /It contains:\nhello/); assert.match(big.bodies()[2].messages.at(-1).content, /You have not read b\.txt/); assert.equal(await big.ws.text("b.txt"), "y\n"); big.server.close();
+});
+test("a new function that nothing uses is found, whatever the model says", async () => {
+  const cart = "export function add() {}\nexport function remove() {}\n", texts = (app: string) => new Map([["js/cart.js", cart], ["js/app.js", app], ["index.html", '<button onclick="remove()">x</button>']]);
+  assert.deepEqual(unused(texts('import { add } from "./cart.js";\nadd();'), ["js/cart.js"]), [{ file: "js/cart.js", name: "remove" }]); // the page does not load cart.js, so its button does nothing
+  assert.deepEqual(unused(texts('import { add, remove } from "./cart.js";\nadd(); remove();'), ["js/cart.js"]), []);
+  for (const app of ['import { add } from "./cart.js";\nx = `<button class="remove">`;', 'import { add, remove } from "./cart.js";\nx = `<button class="remove">`;', 'import { add, remove } from "./cart.js";\nx = `<button onclick="remove(i)">`;']) assert.ok(unused(texts(app), ["js/cart.js"]).some((x) => x.name === "remove"), app);
+  for (const app of ['import * as cart from "./cart.js";\ncart.remove();', 'export { remove } from "./cart.js";', 'const { remove } = require("./cart.js");\nremove();']) assert.deepEqual(unused(texts(app), ["js/cart.js"]).filter((x) => x.name === "remove"), [], app);
+  const t = await local([openaiCall("1", "edit_file", { path: "cart.js", old_text: "// end", new_text: "export function remove() {}" }), openaiText("I added the button."), openaiCall("2", "edit_file", { path: "app.js", old_text: 'import { add } from "./cart.js";\nadd();', new_text: 'import { add, remove } from "./cart.js";\nadd(); remove();' }), openaiText("It is connected.")]);
+  writeFileSync(path.join(t.ws.root, "cart.js"), "export function add() {}\n// end\n"); writeFileSync(path.join(t.ws.root, "app.js"), 'import { add } from "./cart.js";\nadd();\n');
+  await t.ask("add a button to remove something"); const check = t.bodies()[2].messages.at(-1).content;
+  assert.match(check, /app\.js:\nimport/); assert.match(check, /"remove" in cart\.js is not used by any other file/); assert.equal(t.bodies().length, 4); t.server.close();
+});
+test("a feature that stays unconnected is reported to the user", async () => {
+  const t = await local([openaiCall("1", "edit_file", { path: "cart.js", old_text: "// end", new_text: "export function remove() {}" }), openaiText("I added the button."), openaiText("Everything is right."), openaiText("Everything is right.")]);
+  writeFileSync(path.join(t.ws.root, "cart.js"), "// end\n"); await t.ask("add a button to remove something");
+  assert.equal(t.bodies().length, 4); assert.equal(t.events.findLast((e): e is Extract<AgentEvent, { type: "notice" }> => e.type === "notice")!.text, 'Not finished: "remove" in cart.js is not used anywhere yet.'); t.server.close();
+});
+test("Ollama: an action it dropped is asked for again, in a form that cannot be broken", async () => {
+  assert.ok(lost(370, "") && lost(120, "Now I add the button.") && lost(720, "", "x".repeat(1500))); assert.ok(!lost(3, "") && !lost(26, "I'll add a remove button to each item in the cart and connect it to the function. Let me do it.") && !lost(300, "", "x".repeat(1200)) && !lost(200, "\u0645\u0631\u062d\u0628\u0627 ".repeat(20)));
+  const bodies: any[] = [], line = (...l: unknown[]) => l.map((x) => JSON.stringify(x)).join("\n") + "\n", done = (n: number) => ({ done: true, done_reason: "stop", eval_count: n });
+  const replies = [line({ message: { content: "" } }, done(370)), line({ message: { content: JSON.stringify({ name: "edit_file", arguments: { path: "a.txt", old_text: "hello", new_text: "it's `new`" } }) } }, done(60)), line({ message: { content: "Changed." } }, done(3))];
+  const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.url !== "/api/chat") return r.end("{}"); bodies.push(JSON.parse(b)); r.end(replies.shift()); }); }).listen(0, "127.0.0.1");
+  await new Promise((r) => s.once("listening", r));
+  const t = await local([]); (t.agent as any).deps.provider = () => createProvider({ id: "ollama", name: "Ollama", kind: "openai", baseUrl: `http://127.0.0.1:${(s.address() as any).port}/v1`, model: "m", effort: "medium" }, null);
+  await t.ask("change the greeting"); assert.equal(bodies.length, 3); assert.equal(bodies[0].format, undefined); assert.ok(bodies[1].format.anyOf.length > 5); assert.equal(await t.ws.text("a.txt"), "it's `new`\n"); assert.equal(t.said(), "Changed.");
+  s.closeAllConnections(); s.close(); t.server.close();
+  const known = new Set(["edit_file"]); // the same mistake, from a server that hands it on
+  assert.equal((findCalls(`<tool_call>{"name":"edit_file","arguments":{"path":"a","old_text":"x\\\\n","new_text":"onclick=\\'y\\'"}}</tool_call>`, known)!.calls[0]!.input as any).new_text, "onclick='y'");
+});
+test("an edit that leaves the old lines below the new ones is pointed out", () => {
+  const file = "function draw() {\n  cart.innerHTML = list();\n  total.textContent = sum();\n}\n";
+  assert.match(twice(file, "function draw() {", "function draw() {\n  cart.innerHTML = list(button);\n  total.textContent = sum();"), /"total\.textContent = sum\(\);" is now there twice/);
+  assert.equal(twice(file, "  cart.innerHTML = list();\n  total.textContent = sum();", "  cart.innerHTML = list(button);\n  total.textContent = sum();"), "");
+  assert.equal(twice(file, "function draw() {", "function draw() {\n  prepare_everything();"), "");
+});
+test("opening a file is not taken for changing it", async () => {
+  const t = await local([openaiCall("1", "open_file", { path: "a.txt" }), openaiText("I have updated the greeting in a.txt."), openaiCall("2", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("It says bye.")]);
+  await t.ask("the greeting is bye now, change it"); assert.match(t.bodies()[2].messages.at(-1).content, /no file was edited/); assert.equal(await t.ws.text("a.txt"), "bye\n"); t.server.close();
+  const u = await local([openaiCall("1", "open_file", { path: "a.txt" }, "I have updated the greeting in the file."), openaiCall("2", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("It says bye.")]);
+  await u.ask("the greeting is bye now, change it"); assert.match(u.bodies()[1].messages.at(-1).content, /opening one only shows it/); u.server.close();
+});
+test("a text that is in another file is found there", async () => {
+  const t = await local([openaiCall("1", "edit_file", { path: "a.txt", old_text: "draw the whole cart", new_text: "x" }), openaiText("Stopped.")]);
+  writeFileSync(path.join(t.ws.root, "b.txt"), "draw the whole cart\n"); writeFileSync(path.join(t.ws.root, ".env"), "draw the whole cart\n");
+  await t.ask("change the cart text"); assert.match(t.bodies()[1].messages.at(-1).content, /It is in b\.txt/); assert.equal(await t.ws.text("a.txt"), "hello\n"); t.server.close();
+});
+test("units are not folders", () => {
+  for (const x of ["I leave at 9:40 and drive 150 km at 100 km/h, then I stop for 25 minutes and drive 60 km at 80 km/h. When do I arrive?", "What is 1/2 of 90 plus 12?", "How much is 3 kg at 12 SAR/kg?"]) { assert.equal(paceOf(x, []), "quick", x); assert.ok(isPuzzle(x), x); }
+  for (const x of ["what does src/m do?", "what is in km/h.js", "why is lib/kg/a slow?"]) assert.equal(paceOf(x, []), "work", x);
+});
+test("renaming something called add is no new feature", async () => {
+  const t = await local([openaiCall("1", "edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }), openaiText("Renamed.")]);
+  await t.ask("Rename add to sum everywhere"); assert.equal(t.bodies().length, 2); t.server.close();
 });

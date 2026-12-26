@@ -28,7 +28,7 @@ export type Message =
   | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
   | { role: "tool"; results: ToolResult[] };
 
-export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal; /** Answer without thinking first, whatever the setting. */ fast?: boolean }
+export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal; /** Small talk is answered at once; something hard is thought through, unless the user chose otherwise. */ effort?: "none" | "hard" }
 export interface TurnHandlers {
   onText(delta: string): void;
   onThinking(delta: string): void;
@@ -45,12 +45,16 @@ export interface Turn {
 }
 
 export interface Provider {
+  /** The user wants a local model to think as long as it needs. */
+  readonly thorough?: boolean;
   turn(request: TurnRequest, handlers: TurnHandlers): Promise<Turn>;
   /** One short, tool-free answer. */
   complete(system: string, prompt: string, signal: AbortSignal): Promise<string>;
   models(): Promise<ModelInfo[]>;
   /** Loads a local model into memory, so that the first answer does not wait for it. */
   warm?(): Promise<void>;
+  /** How many tokens a local model can hold, when its server says so. */
+  room?(signal: AbortSignal): Promise<number | null>;
 }
 
 export function createProvider(config: ProviderConfig, key: string | null): Provider {

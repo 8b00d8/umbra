@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { callOf, changeOf, sizeOf } from "../../shared/chat";
+import { NEXT_THINK, THINKS, callOf, changeOf, sizeOf } from "../../shared/chat";
 import { diff, type Row as DiffRow } from "../../shared/diff";
 import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Globe, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
@@ -244,7 +244,7 @@ function Composer() {
   };
   const smart = settings.value?.editMode === "auto" && settings.value.smartCommands, talk = mode.value === "ask";
   const power = talk ? "Read only" : smart ? "Smart" : settings.value?.editMode === "auto" ? "Edits automatically" : "Asks first";
-  const local = !!p && isLocal(p), thinks = !!p?.think;
+  const local = !!p && isLocal(p), thinks = p?.think ?? "auto";
   // The model is loaded while the user types, so that the first answer does not wait for it.
   const warmed = useRef("");
   useEffect(() => { const key = `${p?.id}:${p?.model}`; if (local && draft.value && !busy.value && warmed.current !== key) { warmed.current = key; void call("ai:warm").catch(() => {}); } }, [draft.value !== "", p?.id, p?.model]);
@@ -288,7 +288,7 @@ function Composer() {
         <small class="keys">{busy.value ? "esc to stop" : "shift+tab to change"}</small>
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
-        {local && <button class="model think" aria-pressed={thinks} title={thinks ? "Thinks before it answers: better on hard work, much slower" : "Answers right away"} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: !thinks } : x) })}><span>{thinks ? "Thinks first" : "Fast"}</span></button>}
+        {local && <button class="model think" title={THINKS[thinks][1]} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: NEXT_THINK[thinks] } : x) })}><span>{THINKS[thinks][0]}</span></button>}
         <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
       </div>
     </div>

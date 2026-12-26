@@ -1,4 +1,4 @@
-import type { Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
+import type { Think, Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
 
 /** Contracts between the Mac app and its page on a phone. */
 export interface RemoteDevice { id: string; name: string; added: number; seen: number; online: boolean; notify: boolean }
@@ -21,7 +21,7 @@ export interface RemoteStatus {
 /** How the app from the website finds the Mac inside the home network: its addresses there, and a key for this phone. */
 export interface Near { id: string; key: string; at: string[] }
 export interface TermInfo { id: string; kind: "shell" | "claude"; title: string }
-export interface PhoneAi { id: string; name: string; model: string; local: boolean; ready: boolean; think: boolean }
+export interface PhoneAi { id: string; name: string; model: string; local: boolean; ready: boolean; think: Think }
 /** Everything a phone shows about one project. Sent when it connects and after larger changes. */
 export interface PhoneState {
   root: string | null; name: string;

@@ -52,6 +52,10 @@ export interface ToolContext extends AppToolContext {
   onImage(path: string, caption?: string): void;
   onRemember(note: string): void;
   web: Web;
+  /** Files a local model has read or written itself. It may not replace one that it never saw. */
+  seen?: Set<string>;
+  /** The user asked for a change. */
+  works?: boolean;
   /** Shorter pages for models with little memory. */
   pageLimit: number;
   /** Null when the user declined. */
@@ -138,6 +142,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       if (text === null) throw new UserError(`File not found: ${path}`);
       const keep = (o: ToolOutcome): ToolOutcome => isSecret(path) ? { ...o, saved: "(contents not stored in the saved chat because this file may contain secrets)" } : o;
       if (text === "") return ok("(the file is empty)", "Empty file");
+      ctx.seen?.add(path);
       const lines = text.split("\n");
       if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // the final newline is not a line
       const start = Math.max(1, input.start_line ?? 1);
@@ -148,6 +153,11 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
     }
     case "open_file": case "show_image": case "control_app": {
       const result = await runAppTool(call.name, input, ctx);
+      // Small models open a file and believe they have read it, so during work on the code they get it as well.
+      if (call.name === "open_file" && ctx.seen && ctx.works) {
+        const path = await locate(ctx, input.path), text = isSecret(path) || /\.(png|jpe?g|gif|webp|avif|ico|pdf)$/i.test(path) ? null : await ctx.changes.read(path);
+        if (text && text.length < 12000) { ctx.seen.add(path); return ok(`${result}\nIt contains:\n${text}`, "Done"); }
+      }
       if (call.name === "show_image") ctx.onImage(ctx.ws.rel(input.path), input.caption);
       return ok(result, call.name === "control_app" && input.action === "look" ? "Looked at the app" : "Done");
     }
@@ -174,6 +184,10 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       const path = await locate(ctx, input.path);
       const text = await ctx.changes.read(path);
       if (text === null) throw new UserError(`${path} is marked for deletion, so it cannot be edited`);
+      if (ctx.seen && !ctx.seen.has(path) && !isSecret(path) && text.length < 12000) {
+        ctx.seen.add(path);
+        return { status: "error", content: `You have not read ${path}, so nothing was changed. It contains:\n${text}\n\nNow call edit_file with text from it.`, summary: "Read it first" };
+      }
       if (!input.old_text) throw new UserError("old_text must not be empty");
       const crlf = text.includes("\r\n");
       const fix = (s: string) => crlf ? s.replace(/\r?\n/g, "\r\n") : s;
@@ -183,11 +197,26 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
         if (close) [from, to] = close;
       }
       const count = text.split(from).length - 1;
-      if (count === 0) return { status: "error", content: `old_text was not found in the file, so nothing was changed. Copy the text exactly, line by line.${text.length < 4000 && !isSecret(path) ? ` The file contains:\n${text}` : " Read the file again first."}`, summary: "Text to replace was not found" };
-      if (count > 1 && !input.replace_all) throw new UserError(`old_text appears ${count} times. Include more surrounding text, or set replace_all.`);
-      return stage(ctx, path, input.replace_all ? text.split(from).join(to) : text.replace(from, () => to));
+      const other = count === 0 && ctx.seen ? await elsewhere(ctx, from, path) : null;
+      if (other) return { status: "error", content: `old_text is not in ${path}, so nothing was changed. It is in ${other}. Call edit_file again with path "${other}".`, summary: `The text is in ${other}` };
+      if (count === 0) return { status: "error", content: `old_text was not found in the file, so nothing was changed. Copy the text exactly, line by line.${!isSecret(path) && text.length < (ctx.seen ? 12000 : 4000) ? ` The file contains:\n${text}` : " Read the file again first."}`, summary: "Text to replace was not found" };
+      if (count > 1 && !input.replace_all) throw new UserError(`old_text appears ${count} times, so nothing was changed. To change all of them, call edit_file again with replace_all true. To change one, include the lines around it.`);
+      ctx.seen?.add(path);
+      const done = await stage(ctx, path, input.replace_all ? text.split(from).join(to) : text.replace(from, () => to));
+      return ctx.seen && done.status === "ok" ? { ...done, content: done.content + twice(text, from, to) + await leftOver(ctx, from, to) } : done;
     }
-    case "write_file": return stage(ctx, input.path, input.content);
+    case "write_file": {
+      if (!ctx.seen) return stage(ctx, input.path, input.content);
+      // Small models replace files they have not looked at, or write "rest of the code stays the same" into them.
+      const path = ctx.ws.rel(input.path), old = await ctx.changes.read(path).catch(() => null);
+      if (old?.trim() && !ctx.seen.has(path) && !isSecret(path)) {
+        ctx.seen.add(path);
+        return { status: "error", content: `${path} already exists and you have not read it, so nothing was written. Change only what is needed with edit_file. ${old.length < 12000 ? `It contains:\n${old}` : "Read it first."}`, summary: "The file already exists" };
+      }
+      if (old && LEFT_OUT.test(input.content) && !LEFT_OUT.test(old)) throw new UserError("The content leaves parts of the file out, with a comment in their place. That would delete them, so nothing was written. Use edit_file to change only the lines that are different");
+      ctx.seen.add(path);
+      return stage(ctx, input.path, input.content);
+    }
     case "delete_file": {
       if (await ctx.changes.read(input.path) === null) throw new UserError(`File not found: ${input.path}`);
       return stage(ctx, input.path, null);
@@ -235,6 +264,61 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
   throw new UserError(`Tool "${call.name}" is not implemented`);
 }
 
+/** A comment that stands for code the model did not write out. */
+const LEFT_OUT = /^\s*(\/\/|#|\/\*|<!--|\{\/\*)?\s*(\.{3}|…)\s*(\*\/|-->|\*\/\})?\s*$|(\/\/|#|\/\*|<!--)\s*(\.{3}|…)?\s*(the )?(rest|remaining|existing|other|previous) (of )?(the |your )?(existing |other )?(code|content|file|functions?|styles|html|css|markup|items)\b/im;
+
+/** What an edit replaced, as whole words: "Bean House" for <h1>Bean House</h1> that became <h1>Nour</h1>. */
+export function replaced(from: string, to: string): string {
+  const word = /[\p{L}\p{N}_$]/u;
+  let a = 0, b = 0;
+  while (a < from.length && from[a] === to[a]) a++;
+  while (b < from.length - a && b < to.length - a && from.at(-1 - b) === to.at(-1 - b)) b++;
+  while (a > 0 && word.test(from[a - 1]!)) a--;
+  while (b > 0 && word.test(from.at(-b)!)) b--;
+  return from.slice(a, from.length - b).trim();
+}
+/** Small models often give a whole block as new text but only its first line as old text, which leaves the old rest below the new one. */
+export function twice(text: string, from: string, to: string): string {
+  const at = text.indexOf(from), plain = (s: string) => s.split("\n").map((l) => l.trim()).filter((l) => l.length > 15);
+  if (at < 0 || !to.includes("\n")) return "";
+  const old = plain(from), below = text.slice(at + from.length).split("\n").slice(0, to.split("\n").length + 1).map((l) => l.trim());
+  const again = plain(to).filter((l) => !old.includes(l) && below.includes(l));
+  return again.length ? `\nLook again: ${again.slice(0, 3).map((l) => `"${l.slice(0, 120)}"`).join(" and ")} is now there twice, in your new text and in the old lines below it. If the old lines should be gone, remove them with edit_file.` : "";
+}
+/** The one other file that has this text, for a model that looks for it in the wrong place. */
+async function elsewhere(ctx: ToolContext, text: string, not: string): Promise<string | null> {
+  const files = await ctx.ws.files(), at: string[] = [];
+  if (text.trim().length < 12 || files.length > 500) return null;
+  for (const f of files) {
+    if (f === not || isSecret(f) || /\.(png|jpe?g|gif|webp|avif|ico|pdf|zip|woff2?|ttf|mp[34]|mov)$|lock/i.test(f)) continue;
+    if ((await ctx.changes.read(f).catch(() => null))?.includes(text)) at.push(f);
+  }
+  return at.length === 1 ? at[0]! : null;
+}
+/** Tells a model where a name it has just changed is still used, because small ones stop after the first file. */
+async function leftOver(ctx: ToolContext, from: string, to: string): Promise<string> {
+  const old = replaced(from, to);
+  if (old.length < 4 || old.length > 80 || old.includes("\n") || to.includes(old) || !/^[\p{L}_$][\p{L}\p{N}_$ '&.-]*$/u.test(old)) return "";
+  const files = await ctx.ws.files(), at: string[] = [];
+  if (files.length > 500) return "";
+  for (const f of files) {
+    if (isSecret(f) || /\.(png|jpe?g|gif|webp|avif|ico|pdf|zip|woff2?|ttf|mp[34]|mov)$|lock/i.test(f)) continue;
+    const text = await ctx.changes.read(f).catch(() => null);
+    if (text && text.length < 400000) text.split("\n").forEach((l, i) => { if (l.includes(old)) at.push(`${f}:${i + 1}`); });
+    if (at.length > 20) return ""; // an ordinary word
+  }
+  return at.length ? `\n"${old}" is still in ${at.join(", ")}. If that is the same thing, change it there too before you answer.` : "";
+}
+
+/** Reminders for a tool whose last call failed. */
+export const HELP: Record<string, string> = {
+  edit_file: "How to use edit_file: copy old_text exactly from the file, without line numbers, with two or three whole lines so that it occurs once. new_text is what those lines become, complete. Example: {\"path\":\"js/a.js\",\"old_text\":\"  return 1;\",\"new_text\":\"  return 2;\"}",
+  write_file: "How to use write_file: for new files, with the complete content. To change a file that exists, use edit_file.",
+  read_file: "How to use read_file: path is relative to the project, for example js/app.js. Call list_files if you do not know it.",
+  run_command: "Read the output above: it says what is wrong. Fix that before you run the same command again.",
+  search: "How to use search: query is a short piece of text that occurs in the code, such as a function name.",
+};
+
 /**
  * Corrects slips small models make when copying text: keeping the line numbers of read_file, getting indentation wrong,
  * or joining lines together. Only used when exactly one place in the file fits. The user sees the result as a diff.
@@ -244,7 +328,20 @@ export function closeMatch(text: string, from: string, to: string): [string, str
   const strip = (s: string) => { const l = s.split("\n"); return l.every((x) => !x.trim() || numbered.test(x)) ? l.map((x) => x.replace(numbered, "")).join("\n") : s; };
   const want = strip(from), put = strip(to);
   if (want.trim() && text.split(want).length === 2) return [want, put];
-  return byLines(text, want, put) ?? bySpacing(text, want, put);
+  return byLines(text, want, put) ?? bySpacing(text, want, put) ?? byEnds(text, want, put);
+}
+
+/** A block whose first and last lines are right and whose middle is nearly right. */
+function byEnds(text: string, want: string, put: string): [string, string] | null {
+  const lines = text.split("\n"), target = want.replace(/^\s*\n|\n\s*$/g, "").split("\n").map((l) => l.trim()), n = target.length;
+  if (n < 4 || !target[0] || !target[n - 1]) return null;
+  const at = lines.map((_, i) => i).filter((i) => lines[i]!.trim() === target[0] && lines[i + n - 1]?.trim() === target[n - 1]
+    && target.filter((t, k) => lines[i + k]!.trim() === t).length >= Math.ceil(n * 0.7));
+  if (at.length !== 1) return null;
+  const found = lines.slice(at[0]!, at[0]! + n);
+  // Only when the lines that were copied wrong are being changed anyway: otherwise the slip would end up in the file.
+  if (found.some((l, k) => l.trim() !== target[k] && put.includes(target[k]!)) || text.split(found.join("\n")).length !== 2) return null;
+  return byLines(text, found.join("\n"), put);
 }
 
 /** The same words with different spacing. Used only when the new text repeats the old, so the original layout can be kept. */

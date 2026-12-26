@@ -170,7 +170,7 @@ test("local models are told to act, and get the project folder and open file", a
   await t.ask("where are you?");
   const [system, user] = t.server.requests[0]!.body.messages;
   assert.match(system.content, /Act on your own/); assert.equal(t.server.requests[1]!.body.messages.at(-1).content, `Files in the project:\na.txt\n\nYou are in the project folder ${t.ws.root}. No file is open in the editor, so you are not inside any file.`);
-  assert.doesNotMatch(user.content, /a\.txt/); t.server.close();
+  assert.match(user.content, /Files:\na\.txt/); t.server.close(); // a short list saves a step
   const c = await setup([openaiText("ok")]); await c.ask("where are you?");
   assert.doesNotMatch(c.server.requests[0]!.body.messages[0].content, /Act on your own/); c.server.close();
 });

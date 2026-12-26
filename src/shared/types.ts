@@ -63,9 +63,10 @@ export interface ProviderConfig {
   baseUrl: string;
   model: string;
   effort: Effort;
-  /** Local models: think before answering. Better on hard work, much slower. */
-  think?: boolean;
+  /** Local models: think before answering. Better on hard work, but slower. Without a value: when the message needs it. */
+  think?: Think;
 }
+export type Think = "auto" | "always" | "never";
 export interface AiProfile { instructions: string; memory: string }
 export interface ModelInfo { id: string; /** In memory and ready to answer. Only local servers report it. */ loaded?: boolean }
 export interface Settings {

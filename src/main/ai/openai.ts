@@ -2,11 +2,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ModelInfo, ProviderConfig } from "../../shared/types";
 import { UserError } from "../errors";
 import { isLocal } from "../settings";
+import { LOCAL_CONTEXT, thinksNow } from "./pace";
+import { parseTextToolCalls, repairJson } from "./repair";
 import type { Message, Provider, ToolCall, Turn, TurnHandlers, TurnRequest } from "./provider";
+
+/** LM Studio models being loaded, and those that could not be loaded with more memory, so that it is tried once. */
+const loading = new Map<string, Promise<string | null>>(), refused = new Set<string>();
 
 /** Chat Completions protocol: OpenAI, Gemini, OpenRouter, Ollama, LM Studio, vLLM and similar servers. */
 export class OpenAIProvider implements Provider {
   constructor(protected config: ProviderConfig, protected key: string | null) {}
+  get thorough(): boolean { return this.config.think === "always"; }
 
   protected async request(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
     const url = path.startsWith("/api/") ? new URL(path, this.config.baseUrl).href : this.config.baseUrl.replace(/\/+$/, "") + path;
@@ -46,14 +52,56 @@ export class OpenAIProvider implements Provider {
     return this.config.model;
   }
 
-  async warm(): Promise<void> {}
+  async warm(): Promise<void> { if (this.config.id === "lmstudio") await this.enlarge(this.model()); }
+
+  /** Null when the server does not say. */
+  async room(_signal: AbortSignal): Promise<number | null> {
+    if (this.config.id !== "lmstudio") return null;
+    const { loaded } = await this.entry(this.model());
+    return Number(loaded?.config?.context_length) || null;
+  }
+
+  private async entry(model: string): Promise<{ entry: any; loaded: any }> {
+    const list = (await this.local("/api/v1/models"))?.models;
+    const entry = Array.isArray(list) ? list.find((m: any) => m.key === model || (m.loaded_instances ?? []).some((i: any) => i.id === model)) : null;
+    const all: any[] = entry?.loaded_instances ?? [];
+    return { entry, loaded: all.find((i) => i.id === model) ?? all[0] };
+  }
+
+  /**
+   * LM Studio often loads a model with 4096 tokens of memory. That does not hold Umbra's rules and one file, so the model
+   * forgets the request or its instructions. It is loaded again with enough. Returns what the user should know, or null.
+   */
+  private enlarge(model: string): Promise<string | null> {
+    const id = `${this.config.baseUrl} ${model}`, running = loading.get(id);
+    if (running) return running;
+    const work = this.reload(model, id).finally(() => loading.delete(id));
+    loading.set(id, work);
+    return work;
+  }
+  private async reload(model: string, id: string): Promise<string | null> {
+    const { entry, loaded } = await this.entry(model);
+    if (!entry || refused.has(id)) return null;
+    const has = Number(loaded?.config?.context_length) || 0, wants = Math.min(LOCAL_CONTEXT, Number(entry.max_context_length) || LOCAL_CONTEXT);
+    if (has >= wants) return null;
+    const signal = AbortSignal.timeout(300000), load = async (size: number) => { await (await this.request("/api/v1/models/load", { model: entry.key, context_length: size }, signal)).text(); };
+    const n = (x: number) => x.toLocaleString("en-US");
+    try {
+      if (loaded) await (await this.request("/api/v1/models/unload", { instance_id: loaded.id }, signal)).text();
+      await load(wants);
+      return loaded ? `LM Studio had given this model room for only ${n(has)} tokens, so it forgot things. Umbra loaded it again with ${n(wants)}.` : null;
+    } catch {
+      refused.add(id);
+      const back = loaded ? await load(has).then(() => true, () => false) : true;
+      return `LM Studio could not load this model with room for ${n(wants)} tokens, so it may forget things. ${back ? "In LM Studio, raise its Context Length, or choose a smaller model." : "It is not loaded now: load it again in LM Studio."}`;
+    }
+  }
 
   /** What tells LM Studio to answer without thinking, for a model that can do both. */
   private quiet: { model: string; body: object } | null = null;
   private async withoutThinking(model: string): Promise<object> {
     if (this.quiet?.model === model) return this.quiet.body;
-    const list = (await this.local("/api/v1/models"))?.models;
-    const entry = Array.isArray(list) ? list.find((m: any) => m.key === model || (m.loaded_instances ?? []).some((i: any) => i.id === model)) : null;
+    const { entry } = await this.entry(model);
     const options: unknown = entry?.capabilities?.reasoning?.allowed_options;
     const body = !Array.isArray(options) ? {} : options.includes("off") ? { reasoning_effort: "none" } : options.includes("low") ? { reasoning_effort: "low" } : {};
     this.quiet = { model, body };
@@ -61,7 +109,8 @@ export class OpenAIProvider implements Provider {
   }
 
   async turn(request: TurnRequest, on: TurnHandlers): Promise<Turn> {
-    const calm = this.config.id === "lmstudio" && (request.fast || !this.config.think), quiet = calm ? await this.withoutThinking(this.model()) : {};
+    if (this.config.id === "lmstudio") { const news = await this.enlarge(this.model()); if (news) on.onNotice(news); }
+    const calm = this.config.id === "lmstudio" && !thinksNow(this.config, request), quiet = calm ? await this.withoutThinking(this.model()) : {};
     const send = (extra: object) => this.request("/chat/completions", {
       ...extra,
       model: this.model(),
@@ -120,12 +169,15 @@ export class OpenAIProvider implements Provider {
         const value = JSON.parse(p.args || "{}");
         if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error();
         call.input = value;
-      } catch { call.invalid = p.args; }
+      } catch {
+        const fixed = known && finish !== "length" ? repairJson(p.args) : { _raw: "" };
+        if ("_raw" in fixed) call.invalid = p.args; else call.input = fixed;
+      }
       return call;
     });
     if (known && !calls.length && finish !== "length") {
-      const written = callsInText(text, known);
-      if (written) { calls.push(...written); text = ""; }
+      const written = findCalls(text, known);
+      if (written) { calls.push(...written.calls); if (shown < text.length) { on.onText(written.text.slice(shown)); shown = Infinity; } text = written.text; }
     }
     if (shown < text.length) on.onText(text.slice(shown));
     const stop = finish === "length" ? "length" : finish === "content_filter" ? "refusal" : calls.length ? "tools" : "end";
@@ -192,6 +244,18 @@ export function callsInText(text: string, known: Set<string>): ToolCall[] | null
     calls.push({ id: `text_${Date.now().toString(36)}_${calls.length}`, name: f.name, input });
   }
   return calls.length ? calls : null;
+}
+
+/** Tool calls in an answer, also those after a sentence or with small mistakes, and the text without them. */
+export function findCalls(text: string, known: Set<string>): { calls: ToolCall[]; text: string } | null {
+  const whole = callsInText(text, known);
+  if (whole) return { calls: whole, text: "" };
+  const found = parseTextToolCalls(text);
+  if (!found.length || !found.every((c) => known.has(c.name))) return null;
+  // A bare object in the middle of an explanation is an example, not a call.
+  if (found.some((c) => c.format === "bare") && !/[}\]]\s*$/.test(text)) return null;
+  const at = text.search(/<\|?tool_call|```(?:tool|json)|\{\s*"(?:name|arguments|parameters)"|^\s*\[/m);
+  return { calls: found.map((c, i) => ({ id: `text_${Date.now().toString(36)}_${i}`, name: c.name, input: c.input })), text: at > 0 ? text.slice(0, at).trimEnd() : "" };
 }
 
 function toOpenAI(m: Message): unknown[] {

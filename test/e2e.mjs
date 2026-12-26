@@ -479,8 +479,8 @@ scenarios.local = async (started) => {
   const box = page.getByLabel("Message", { exact: true }); await box.focus(); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "hello after that"); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "fix the bug in the code"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); assert.equal(await box.inputValue(), "");
   await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Asks first" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Read only" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Smart" }).waitFor();
   await box.fill("/"); await page.getByRole("option", { name: /iphone/ }).waitFor(); await shot("console-slash"); await box.fill("/perm"); await page.keyboard.press("Enter"); await page.getByRole("menuitem", { name: /Read only/ }).waitFor(); await page.keyboard.press("Escape");
-  // thinking is off until the user wants it
-  await page.getByRole("button", { name: "Fast" }).click(); await page.getByRole("button", { name: "Thinks first" }).waitFor();
+  // it thinks when needed, always, or never
+  await page.getByRole("button", { name: "Thinks if needed" }).click(); await page.getByRole("button", { name: "Thinks first" }).click(); await page.getByRole("button", { name: "Fast", exact: true }).click(); await page.getByRole("button", { name: "Thinks if needed" }).waitFor();
   await page.setViewportSize({ width: 900, height: 560 }).catch(() => {}); await page.waitForTimeout(300); await shot("console-small");
   ai.close(); return x;
 };
@@ -495,6 +495,8 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   let release; const gate = new Promise((r) => { release = r; });
   let asked = "";
   const ai = await mock(async (text, last) => {
+    // it has to see a file before it may replace it
+    if (last.role === "tool" && String(last.content).includes("already exists")) return [["write_file", { path: "package.json", content: '{ "name": "phone" }\n' }]];
     if (last.role === "tool") { if (asked.includes("slowly")) await gate; return "All **done**. See `src/math.ts`."; }
     asked = text;
     if (text.includes("slowly")) return [["update_plan", { steps: [{ title: "Make the theme", status: "completed" }, { title: "Start on the backend", status: "in_progress" }] }]];

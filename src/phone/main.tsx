@@ -5,7 +5,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { ArrowUp, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
-import { callOf, changeOf, sizeOf } from "../shared/chat";
+import { NEXT_THINK, THINKS, callOf, changeOf, sizeOf } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
@@ -195,7 +195,7 @@ function Chat() {
       {!s.approvals.length && <Composer hint={`Message ${who.name}`} busy={s.busy} photos onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))}>
         <button class={`mode ${s.power}`} onClick={() => { sheet.value = { title: "How much it may do alone", body: () => <Power /> }; }}><i />{s.power === "smart" ? "Smart" : s.power === "auto" ? "Edits alone" : "Asks first"}</button>
         <span />
-        {a?.local && <button onClick={() => void attempt(() => call("phone:think", a.id, !a.think))}>{a.think ? "Thinks first" : "Fast"}</button>}
+        {a?.local && <button onClick={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))}>{THINKS[a.think][0]}</button>}
         <button onClick={() => { if (a) models(a.id); }}>{a?.model.split("/").pop() || "Choose a model"}</button>
       </Composer>}
     </div>

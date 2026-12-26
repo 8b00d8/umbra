@@ -79,7 +79,9 @@ function pick(input: Record<string, any>): Partial<Settings> {
     if (value === undefined || typeof value !== typeof fallback || Array.isArray(value) !== Array.isArray(fallback)) continue;
     if (typeof value === "number" && !Number.isFinite(value)) continue;
     if (key === "providers") {
-      out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind));
+      out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind))
+        // Earlier versions had only on and off, and off was where everybody started.
+        .map(({ think, ...p }: any) => think === true || think === "always" ? { ...p, think: "always" } : think === "never" ? { ...p, think } : p);
     } else if (key === "profiles") {
       out[key] = Object.fromEntries(Object.entries(value).filter(([, p]: [string, any]) => typeof p?.instructions === "string" && typeof p?.memory === "string").map(([id, p]: [string, any]) => [id, { instructions: p.instructions.slice(0, 8000), memory: p.memory.slice(-8000) }]));
     } else if (key === "openProjects") {

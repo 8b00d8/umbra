@@ -1,4 +1,4 @@
-import type { AgentEvent, Change, ChatItem, GroupRound } from "./types";
+import type { Think, AgentEvent, Change, ChatItem, GroupRound } from "./types";
 
 /** Adds one agent event to the visible conversation. Shared, so what is saved is exactly what was shown. */
 export function applyEvent(list: ChatItem[], e: AgentEvent): void {
@@ -70,3 +70,11 @@ export function sizeOf(c: Change): string {
   const lines = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`, parts = [c.additions && `added ${lines(c.additions)}`, c.deletions && `removed ${c.additions ? c.deletions : lines(c.deletions)}`].filter(Boolean).join(", ");
   return (c.kind === "delete" ? "deleted the file" : parts || "no lines changed").replace(/^./, (x) => x.toUpperCase()) + (c.state === "pending" ? ". Waits for you" : c.state === "applied" ? "" : `. ${c.state === "rejected" ? "You rejected it" : "Undone"}`);
 }
+
+/** How a local model thinks: what the button says, and what it means. */
+export const THINKS: Record<Think, [string, string]> = {
+  auto: ["Thinks if needed", "Thinks when a message is hard and answers the rest right away"],
+  always: ["Thinks first", "Always thinks before it answers: better on hard work, slower"],
+  never: ["Fast", "Never thinks first: fastest, with more mistakes on hard work"],
+};
+export const NEXT_THINK: Record<Think, Think> = { auto: "always", always: "never", never: "auto" };
