@@ -3,9 +3,10 @@ import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { render } from "preact";
 import { useSignal, useSignalEffect } from "@preact/signals";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect } from "preact/hooks";
+import { version } from "../../package.json";
 import { CLAUDE_CODE, personaOf, refreshKeys, statusOf } from "./ais";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Settings2, SquareTerminal } from "lucide-preact";
+import { Bot, ChevronDown, ChevronLeft, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Settings2, SquareTerminal } from "lucide-preact";
 import { call, isMac, keys, on } from "./api";
 import { openFolder, openHome, run } from "./commands";
 import "./ui-actions";
@@ -25,11 +26,15 @@ import { SearchPanel } from "./panels/SearchPanel";
 import { results } from "./panels/search-store";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { disposeTerminals } from "./panels/terminal-store";
-import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, workspace } from "./state";
+import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 import { Avatar } from "./ui/Avatar";
 import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
 import { Palette } from "./ui/Palette";
 import { palette } from "./ui/palette-state";
+
+function LayoutSwitch() {
+  return <div class="segmented" role="group" aria-label="Layout" title={`Switch layout (${keys("Mod+Shift+L")})`}>{([["ai", "Chat"], ["code", "Editor"]] as const).map(([id, label]) => { const on = aiLayout.value === (id === "ai"); return <button key={id} class={on ? "active" : ""} aria-pressed={on} onClick={() => void updateSettings({ layout: id })}>{label}</button>; })}</div>;
+}
 
 function TitleBar() {
   const ws = workspace.value;
@@ -40,7 +45,7 @@ function TitleBar() {
         ...(settings.value?.recents ?? []).filter((x) => x !== ws.root).slice(0, 6).map((x) => ({ label: x.split("/").pop()!, run: () => void openFolder(x) })),
         { label: "Umbra folder", run: () => void openHome() }, "-", { label: "Open Folder…", hint: keys("Mod+O"), run: () => void openFolder() }])}>{ws.name}<ChevronDown size={12} /></button>
       <span class="grow" />
-      <button class="text-btn" title={`Switch to the editor layout (${keys("Mod+Shift+L")})`} onClick={() => run("view.layout")}>Code</button>
+      <LayoutSwitch />
       <IconButton label="Open something" onClick={(e) => openMenu(e, [
         { label: "Web page", hint: keys("Mod+Shift+V"), run: () => run("view.preview") }, { label: "Terminal", hint: keys("Mod+J"), run: () => run("view.terminal") }, { label: "File…", hint: keys("Mod+P"), run: () => run("palette.files") }])}><Plus size={17} /></IconButton>
       {hasStage.value && <IconButton label={`Workspace (${keys("Mod+\\")})`} onClick={() => run("view.stage")}><PanelRight size={16} /></IconButton>}
@@ -52,7 +57,7 @@ function TitleBar() {
       {ws && <button class="omnibar" onClick={() => run("palette.files")}><Search size={12} /><span>{ws.name}</span><kbd>{keys("Mod+P")}</kbd></button>}
       <div class="side right">{ws && <>
         <IconButton label={`Sidebar (${keys("Mod+B")})`} active={sidebar.open.value} onClick={() => run("view.sidebar")}><PanelLeft size={15} /></IconButton>
-        <button class="text-btn" title={`Switch to the AI layout (${keys("Mod+Shift+L")})`} onClick={() => run("view.layout")}>AI</button>
+        <LayoutSwitch />
         <IconButton label={`Terminal (${keys("Mod+J")})`} active={layout.bottom.value} onClick={() => run("view.terminal")}><SquareTerminal size={15} /></IconButton>
         <IconButton label={`Preview (${keys("Mod+Shift+V")})`} active={layout.preview.value} onClick={() => run("view.preview")}><Globe size={15} /></IconButton>
         <IconButton label={`AI chat (${keys("Mod+L")})`} active={layout.chat.value} onClick={() => run("view.chat")}><Bot size={16} /></IconButton></>}
@@ -78,13 +83,13 @@ function Rail() {
 /** AI layout: one sidebar for everything, with the chats as its home. */
 function SideNav() {
   const view = sidebar.view.value, count = gitStatus.value?.files.length ?? 0;
+  const go = (to: SidebarView) => openView(view === to ? "chats" : to);
   return (
     <nav class="side-nav" aria-label="Views">
-      <IconButton label={`Files (${keys("Mod+Shift+E")})`} active={view === "explorer"} onClick={() => openView(view === "explorer" ? "chats" : "explorer")}><Files size={16} /></IconButton>
-      <IconButton label={`Search (${keys("Mod+Shift+F")})`} active={view === "search"} onClick={() => openView(view === "search" ? "chats" : "search")}><Search size={16} /></IconButton>
-      <IconButton label={count ? `Changes, ${count} (${keys("Mod+Shift+G")})` : `Changes (${keys("Mod+Shift+G")})`} active={view === "git"} onClick={() => openView(view === "git" ? "chats" : "git")}><GitBranch size={16} /></IconButton>
-      <span class="grow" />
-      <IconButton label={`Settings (${keys("Mod+,")})`} onClick={() => run("settings.open")}><Settings2 size={16} /></IconButton>
+      <button class={view === "explorer" ? "active" : ""} title={keys("Mod+Shift+E")} onClick={() => go("explorer")}><Files size={15} />Files</button>
+      <button class={view === "search" ? "active" : ""} title={keys("Mod+Shift+F")} onClick={() => go("search")}><Search size={15} />Search</button>
+      <button class={view === "git" ? "active" : ""} title={keys("Mod+Shift+G")} onClick={() => go("git")}><GitBranch size={15} />Changes{count > 0 && <small>{count}</small>}</button>
+      <button title={keys("Mod+,")} onClick={() => run("settings.open")}><Settings2 size={15} />Settings</button>
     </nav>
   );
 }
@@ -119,29 +124,26 @@ function StatusBar() {
   );
 }
 
-/** First screen: pick who to talk to, or a folder to work in. */
+/** First screen: start a chat or open a folder. */
 function Welcome() {
-  const [more, setMore] = useState(false);
-  const recents = settings.value?.recents ?? [], all = settings.value?.providers ?? [];
-  const ready = all.filter((p) => statusOf(p).ready), rest = all.filter((p) => !ready.includes(p));
+  const recents = settings.value?.recents ?? [];
   const meet = (provider: string | null) => void attempt(async () => {
     if (provider) await enterAi(provider);
     layout.claudeCode.value = provider === null;
     await openHome();
   });
-  const face = (p: (typeof all)[number]) => <button key={p.id} onClick={() => meet(p.id)}><Avatar of={personaOf(p)} size={22} /><b>{personaOf(p).name}</b><small>{statusOf(p).text}</small></button>;
   return (
-    <main class="welcome"><div class="welcome-inner"><Avatar of={{ ...CLAUDE_CODE, color: "#a78bfa", turn: 300 }} size={132} /><h1>Who do you want to talk to?</h1>
-      <div class="faces">
-        <button onClick={() => meet(null)}><Avatar of={CLAUDE_CODE} size={22} /><b>Claude Code</b><small>Your Claude account</small></button>
-        {ready.map(face)}
-        {more ? rest.map(face) : rest.length > 0 && <button class="more" onClick={() => setMore(true)}><ChevronRight size={16} /><b>More AIs</b></button>}
-      </div>
-      <div class="places">
-        <button onClick={() => void openFolder()}><FolderOpen size={15} />Open Folder</button>
-        {recents.slice(0, 3).map((r) => <button key={r} title={r} onClick={() => void openFolder(r)}><Folder size={15} />{r.split("/").pop()}</button>)}
-        <button onClick={() => run("settings.open")}><Settings2 size={15} />Settings</button>
-      </div></div></main>
+    <main class="welcome"><div class="welcome-inner">
+      <header><Mark size={30} /><h1>Umbra</h1><small>{version}</small></header>
+      <section><h2>Start a chat</h2><div class="faces">
+        <button onClick={() => meet(null)}><Avatar of={CLAUDE_CODE} size={24} /><b>Claude Code</b><small>Claude account</small></button>
+        {(settings.value?.providers ?? []).map((p) => { const status = statusOf(p); return <button key={p.id} onClick={() => meet(p.id)}><Avatar of={personaOf(p)} size={24} /><b>{personaOf(p).name}</b><small class={status.ready ? "ready" : ""}>{status.text}</small></button>; })}
+      </div></section>
+      <section><h2>Open a project</h2><div class="faces">
+        <button onClick={() => void openFolder()}><FolderOpen size={16} /><b>Open Folder…</b><small>{keys("Mod+O")}</small></button>
+        {recents.slice(0, 6).map((x) => <button key={x} title={x} onClick={() => void openFolder(x)}><Folder size={16} /><b>{x.split("/").pop()}</b><small>{x.split("/").slice(0, -1).join("/")}</small></button>)}
+        <button onClick={() => run("settings.open")}><Settings2 size={16} /><b>Settings</b><small>{keys("Mod+,")}</small></button>
+      </div></section></div></main>
   );
 }
 

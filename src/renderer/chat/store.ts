@@ -5,7 +5,7 @@ import { call, on } from "../api";
 import { layout, refreshGit, settings, workspace } from "../state";
 import { monaco, uriOf } from "../editor/monaco";
 import { activeTab, dirty, saveAll, selection } from "../editor/tabs";
-import { choose, confirm, toast, toastError } from "../ui/overlays";
+import { attempt, choose, confirm, prompt, toast, toastError, type MenuItem } from "../ui/overlays";
 
 export type Item = ChatItem;
 
@@ -137,8 +137,14 @@ export async function deleteChat(meta: ChatMeta): Promise<void> {
   await call("chats:delete", meta.id);
   if (current) display({ meta: null, items: [] });
 }
+/** What can be done with a saved chat, for its menu. */
+export const chatMenu = (meta: ChatMeta): MenuItem[] => [
+  { label: "Rename…", run: () => void attempt(async () => { const title = await prompt("Rename chat", { value: meta.title, label: "Rename" }); if (title) await call("chats:rename", meta.id, title); }) },
+  { label: "Export…", run: () => void attempt(async () => { if (await call("chats:export", meta.id)) toast("Chat exported", "ok"); }) },
+  "-", { label: "Delete…", danger: true, run: () => void attempt(() => deleteChat(meta)) }];
 on("chats:changed", (list) => {
   chats.value = list;
+  if (chat.value) chat.value = list.find((c) => c.id === chat.value!.id) ?? chat.value;
   if (!chat.value && items.value.length) chat.value = list[0] ?? null; // the new chat was just saved for the first time
 });
 export function clearChat(): void {

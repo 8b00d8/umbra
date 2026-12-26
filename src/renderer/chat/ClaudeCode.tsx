@@ -35,13 +35,11 @@ export function ClaudeCode() {
   const switchAi = (e: MouseEvent) => openMenu(e, [{ label: "✓ Claude Code", hint: "Your Claude account", run: () => {} }, ...(settings.value?.providers ?? []).map((x) => ({ label: personaOf(x).name, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) }))]);
   return (
     <section class={`panel chat claude-code ${session ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="Claude Code" style={{ "--ai": CLAUDE_CODE.color }}>
-      <header class="panel-head"><button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={CLAUDE_CODE} live={running} /><h2>Claude Code</h2><ChevronDown size={12} /></button><span class="grow" />
+      <header class="panel-head"><button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={CLAUDE_CODE} live={running} /><h2>Claude Code</h2><ChevronDown size={12} /></button>{rosterOpen.value && session && <span class="chat-title">Claude Code</span>}<span class="grow" />
         {session && <IconButton label="End Claude Code" onClick={stopClaude}><Square size={13} /></IconButton>}</header>
       {session ? <div class="term-host" ref={host} /> : (
         <div class="messages"><div class="chat-empty">
-          <Avatar of={CLAUDE_CODE} size={112} />
-          <h1>Claude Code</h1>
-          <p>{CLAUDE_CODE.about}</p>
+          <div class="intro"><Avatar of={CLAUDE_CODE} size={34} /><div><h1>Claude Code</h1><p>{CLAUDE_CODE.about}</p></div></div>
           {installed === false && <div class="setup"><b>Claude Code is not installed yet</b><p>This puts Anthropic's install command in the terminal. Press Enter there to run it, then come back here.</p><pre>{INSTALL}</pre><div class="row"><button class="btn small primary" onClick={() => void attempt(() => runInTerminal(INSTALL, false))}>Put it in the terminal</button></div></div>}
           {installed && <div class="row"><button class="btn primary" disabled={starting} onClick={() => void start(false)}>Start Claude Code</button><button class="btn" disabled={starting} onClick={() => void start(true)}>Continue last session</button></div>}
         </div></div>

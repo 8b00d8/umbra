@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
@@ -13,7 +13,7 @@ import { fuzzy } from "../ui/Palette";
 import { Avatar } from "../ui/Avatar";
 import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
-import { activity, approvals, attachments, busy, cancel, changes, chat, draft, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
+import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
 
 const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
@@ -83,7 +83,7 @@ function Row({ item, last }: { item: Item; last: boolean }) {
 }
 
 function PlanView() {
-  const [open, setOpen] = useState(true);
+  const [wanted, setOpen] = useState(true), open = wanted && !approvals.value.length; // a question to the user needs the room
   const steps = plan.value, done = steps.filter((s) => s.status === "completed").length;
   if (!steps.length) return null;
   return (
@@ -138,7 +138,7 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
       {a.kind === "read-secret" && <p>It may contain passwords or keys. Its contents will be sent to {provider()?.name ?? "your AI provider"}.</p>}
       {n > 0 && <p class="warn">{n} unapplied {n === 1 ? "edit is" : "edits are"} not on disk, so the command will not see {n === 1 ? "it" : "them"} unless you accept first.</p>}
       <div class="row">
-        <button class="btn small" onClick={() => decide("deny")}>Don't allow</button><span class="grow" />
+        <button class="btn small" onClick={() => decide("deny")}>Don't allow</button>
         {a.kind === "command" && !n && <button class="btn small" onClick={() => decide("allow-session")}>Always in this chat</button>}
         {n > 0 ? <><button class="btn small" onClick={() => decide("allow")}>Run anyway</button><button class="btn small primary" onClick={() => decide("apply-and-allow")}>Accept {n === 1 ? "edit" : "edits"} and run</button></>
           : <button class="btn small primary" onClick={() => decide("allow")}>{a.kind === "command" ? "Run" : "Allow"}</button>}
@@ -184,10 +184,10 @@ function Composer() {
     openMenu(e, [...options, ...(options.length ? ["-" as const] : []), { label: "Models and API keys…", run: () => run("settings.open") }]);
   };
   const auto = settings.value?.editMode === "auto", talk = mode.value === "ask";
-  const power = talk ? "Only talks" : auto ? "Edits freely" : "Asks before editing";
+  const power = talk ? "Read only" : auto ? "Edits automatically" : "Asks before editing";
   const pickPower = (e: MouseEvent) => {
     const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to }); } });
-    openMenu(e, [option("Asks before editing", "You accept every change", "review"), option("Edits freely", "Commands still ask you", "auto"), option("Only talks", "Changes nothing", "ask")]);
+    openMenu(e, [option("Asks before editing", "You accept every change", "review"), option("Edits automatically", "Commands still ask you", "auto"), option("Read only", "Changes nothing", "ask")]);
   };
   return (
     <div class="composer">
@@ -231,15 +231,13 @@ function Greeting() {
   const memory = settings.value?.profiles[p.id]?.memory.trim();
   return (
     <div class="chat-empty">
-      <Avatar of={persona} size={112} live={busy.value} />
-      <h1>{persona.name}</h1>
-      <p>{persona.about}</p>
+      <div class="intro"><Avatar of={persona} size={34} /><div><h1>{persona.name}</h1><p>{persona.about}</p></div></div>
       {!status.ready && <div class="setup">
         <b>{status.text}</b>
         <p>{local ? `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
-        <div class="row">{persona.name === "Claude" && <button class="btn small primary" onClick={() => run("claude.code")}>Use Claude Code</button>}<button class="btn small" onClick={() => run("settings.open")}>Open Settings</button>{local && <button class="btn small" onClick={() => void findLocalModels()}>Look again</button>}</div>
+        <div class="row">{persona.name === "Claude" && <button class="btn small primary" onClick={() => run("claude.code")}>Use Claude Code</button>}<button class="btn small" onClick={() => run("settings.open")}>Open Settings</button>{local && <button class="btn small" onClick={() => void findLocalModels()}>Check again</button>}</div>
       </div>}
-      {memory && <button class="link" onClick={() => run("settings.open")}>I remember {memory.split("\n").length} {memory.split("\n").length === 1 ? "thing" : "things"} about you</button>}
+      {memory && <button class="link" onClick={() => run("settings.open")}>{memory.split("\n").length} saved {memory.split("\n").length === 1 ? "preference" : "preferences"}</button>}
     </div>
   );
 }
@@ -248,14 +246,14 @@ function Greeting() {
 function Starters() {
   const p = activeProvider.value;
   if (!p || !workspace.value || !statusOf(p).ready) return null;
-  return <div class="starters">{personaOf(p).starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}>{s}</button>)}</div>;
+  return <div class="starters"><h2>Suggestions</h2>{personaOf(p).starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}><span>{s}</span><ArrowUp size={13} /></button>)}</div>;
 }
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 /** Finished steps in a row fold into one line; the answer matters more than how it got there. */
 function Steps({ items: steps }: { items: ToolItem[] }) {
   const [open, setOpen] = useState(false), failed = steps.filter((s) => s.status !== "ok").length;
-  return <div class="steps"><button onClick={() => setOpen(!open)} aria-expanded={open}>{steps.length} steps{failed > 0 && <em>{failed} did not work</em>}{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>{open && steps.map((s) => <ToolRow key={s.id} item={s} />)}</div>;
+  return <div class="steps"><button onClick={() => setOpen(!open)} aria-expanded={open}>{steps.length} steps{failed > 0 && <em>{failed} failed</em>}{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>{open && steps.map((s) => <ToolRow key={s.id} item={s} />)}</div>;
 }
 function Conversation({ list }: { list: Item[] }) {
   const out: ComponentChildren[] = [];
@@ -282,7 +280,7 @@ export function Chat() {
     <section class={`panel chat ${list.length ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
       <header class="panel-head">
         {persona && <button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={persona} live={busy.value} /><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
-        {chat.value && <small class="chat-title">{chat.value.title}</small>}
+        {chat.value && <><span class="chat-title">{chat.value.title}</span><IconButton small label="Chat options" onClick={(e) => openMenu(e, chatMenu(chat.value!))}><Ellipsis size={15} /></IconButton></>}
         <span class="grow" />
         {!rosterOpen.value && <IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton>}</header>
       <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>

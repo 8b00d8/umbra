@@ -67,6 +67,9 @@ export interface Api {
   "chats:open"(id: string): T.ChatView;
   "chats:new"(): T.ChatView;
   "chats:delete"(id: string): void;
+  "chats:rename"(id: string, title: string): void;
+  /** Asks where to save, then writes the chat as Markdown. False when the user cancelled. */
+  "chats:export"(id: string): boolean;
   "ui:result"(id: string, ok: boolean, text: string): void;
   "claude:status"(): T.ClaudeCodeStatus;
   "claude:start"(cols: number, rows: number, resume: boolean): { id: string };
@@ -91,7 +94,7 @@ export const CHANNELS: Channel[] = [
   "preview:start", "preview:external",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:test", "ai:complete",
-  "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "ui:result", "claude:status", "claude:start",
+  "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];

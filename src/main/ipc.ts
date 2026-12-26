@@ -1,8 +1,10 @@
 import { dialog, ipcMain, shell } from "electron";
 import { CHANNELS, type Api, type Envelope } from "../shared/ipc";
 import { mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { toMarkdown } from "../shared/chat";
 import { imageSource } from "./ai/app-tools";
 import { findClaude } from "./claude-code";
 import type { App, Project } from "./main";
@@ -127,6 +129,19 @@ export function registerIpc(app: App, origin: string): void {
       if (p.chat?.meta.id === id) { p.agent.cancel(); p.agent.load(); app.openChat(null); }
       p.chats.remove(id);
       app.emit("chats:changed", p.chats.list());
+    },
+    "chats:rename": (id, title) => {
+      const p = project();
+      p.chats.rename(id, title);
+      if (p.chat?.meta.id === id) p.chat.meta.title = p.chats.list().find((c) => c.id === id)!.title;
+      app.emit("chats:changed", p.chats.list());
+    },
+    "chats:export": async (id) => {
+      const { meta, items } = project().chats.load(id);
+      const { canceled, filePath } = await dialog.showSaveDialog(app.window, { defaultPath: path.join(os.homedir(), `${meta.title.replace(/[/\\:*?"<>|.]+/g, " ").trim() || "Chat"}.md`), filters: [{ name: "Markdown", extensions: ["md"] }] });
+      if (canceled || !filePath) return false;
+      await writeFile(filePath, toMarkdown(meta.title, app.settings.get().providers.find((p) => p.id === meta.provider)?.name ?? "AI", items));
+      return true;
     },
     "ui:result": (id, ok, text) => app.ui.settle(id, ok, text),
     "claude:status": () => ({ path: findClaude() }),

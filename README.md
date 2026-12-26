@@ -21,7 +21,7 @@ The app is signed ad hoc, not notarized. A copy you build yourself opens normall
 
 ## The AI is the app
 
-The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Code** at the top right switches to a classic editor layout (⇧⌘L).
+The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Chat** and **Editor** at the top switch between this and a classic editor layout (⇧⌘L). Chats can be renamed and exported as Markdown from their ⋯ menu.
 
 - **Every AI can operate the app.** It can open files and pictures, look at what is open, show the web preview, show or hide panels, close tabs and switch layouts. It is told what really happened, including when something did not work.
 - **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.

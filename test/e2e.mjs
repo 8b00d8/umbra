@@ -238,9 +238,13 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     await roster("First AI").click(); await page.getByText("All tidy.").waitFor(); await page.locator(".chat-list .saved", { hasText: "Show me the logo" }).waitFor();
     script.push(say("Still here.")); await ask("Are you there?"); await page.getByText("Still here.").waitFor(); assert.ok(bodies.at(-1).messages.some((m) => m.content?.includes?.("Show me the logo")));
     // a new chat starts with what it was asked to remember
-    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByText("I remember 1 thing about you").waitFor();
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByText("1 saved preference").waitFor();
     script.push(say("Orange!")); await ask("My colour?"); await page.getByText("Orange!").waitFor(); assert.match(last(), /Likes orange/); await until("two chats", async () => await page.locator(".chat-list .saved").count() === 2); await shot("ai-chats");
-    await page.locator(".chat-list .saved", { hasText: "My colour?" }).hover(); await page.getByRole("button", { name: "Delete chat My colour?" }).click(); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list .saved").count() === 1);
+    const options = async (chat, item) => { await page.locator(".chat-list .saved", { hasText: chat }).hover(); await page.getByRole("button", { name: `Options for ${chat}` }).click(); await page.getByRole("menuitem", { name: item }).click(); };
+    await options("My colour?", "Rename…"); await page.locator(".dialog input").fill("Colours"); await page.locator(".dialog").getByRole("button", { name: "Rename" }).click(); await page.locator(".chat-title", { hasText: "Colours" }).waitFor();
+    const out = path.join(temp("export"), "chat.md"); await x.app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, out);
+    await options("Colours", "Export…"); await page.getByText("Chat exported").waitFor(); assert.equal(readFileSync(out, "utf8"), "# Colours\n\n## You\n\nMy colour?\n\n## First AI\n\nOrange!\n");
+    await options("Colours", "Delete…"); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list .saved").count() === 1);
     // reviewing edits and a command, in a small window
     await page.setViewportSize({ width: 1080, height: 720 });
     script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "ls", reason: "See what is here" }), say("Changed the heading."));
@@ -248,7 +252,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     for (const el of [page.getByRole("button", { name: "Accept edits and run" }).or(page.getByRole("button", { name: "Accept edit and run" })), page.getByLabel("Message", { exact: true })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
     assert.ok((await page.locator(".chat").boundingBox()).width >= 360, "the chat keeps its width");
     await page.getByRole("button", { name: "Accept edit and run" }).click(); await page.getByText("Changed the heading.").waitFor(); assert.ok(readFileSync(path.join(dir, "index.html"), "utf8").includes("Hello there")); await page.locator(".steps", { hasText: "2 steps" }).waitFor();
-    await menu("tab.close"); await page.locator(".ai-row.more").click(); await page.locator(".ai-row", { hasText: /^Claude(?! Code)/ }).click(); await page.getByRole("button", { name: "Use Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("ai-setup");
+    await menu("tab.close"); await page.locator(".ai-row.more").click(); await page.locator(".ai-row", { has: page.getByText("Claude", { exact: true }) }).click(); await page.getByRole("button", { name: "Use Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("ai-setup");
     await page.getByRole("button", { name: "Use Claude Code" }).click(); await page.getByRole("button", { name: "Start Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("claude-start"); await roster("First AI").click(); await page.setViewportSize({ width: 1440, height: 900 });
     // switching layouts keeps what is open
     await page.locator(".ai-row.active").waitFor(); await menu("view.layout"); await page.locator(".body.code .editor").waitFor(); await menu("view.layout"); await page.locator(".body.ai").waitFor();
@@ -261,6 +265,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     // everything is still there after a restart of the window
     await page.reload(); await page.locator(".claude-code h1").waitFor(); await roster("First AI").click(); await page.locator(".chat-empty, .user").first().waitFor(); await page.locator(".chat-list .saved", { hasText: "Show me the logo" }).click(); await page.getByText("Still here.").waitFor(); await page.locator(".shot img").waitFor();
     await menu("settings.open"); await page.getByLabel(/What First AI remembers/).waitFor(); await page.waitForTimeout(300); await shot("ai-settings");
+    await page.getByRole("tab", { name: "Permissions" }).click(); await page.getByText("Protected files", { exact: true }).waitFor(); await shot("ai-permissions"); await page.getByRole("tab", { name: "About" }).click(); await page.getByText(/^Version \d/).waitFor();
     x.problems = x.problems.filter((p) => !/undefinedFn/.test(p));
     ai.closeAllConnections(); ai.close();
     return x;
@@ -270,7 +275,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     const home = temp("home"), x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started, { UMBRA_HOME: home }), { page, app, shot } = x;
     await page.getByRole("button", { name: /Open Folder/ }).waitFor(); await page.waitForTimeout(500); await shot("welcome");
     // picking an AI is enough to start: it opens Umbra's own folder
-    await page.locator(".faces .more").click(); await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".chat h2", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
+    await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".chat h2", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
     await page.evaluate(() => window.umbra.invoke("ws:close", [])); await page.getByRole("button", { name: /Open Folder/ }).waitFor();
     const target = project({ "opened.txt": "yes" });
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, target);

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { KeyRound, LoaderCircle, LockKeyhole, Plus, Trash2 } from "lucide-preact";
+import { ChevronDown, ChevronRight, LoaderCircle, Plus, Trash2 } from "lucide-preact";
 import type { Effort, KeyState, ProviderConfig, Settings } from "../../shared/types";
 import { call } from "../api";
-import { keyStates, personaOf, refreshKeys } from "../ais";
+import { signal } from "@preact/signals";
+import { version } from "../../../package.json";
+import { keyStates, personaOf, refreshKeys, statusOf } from "../ais";
 import { enterAi } from "../chat/store";
 import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
@@ -20,31 +22,31 @@ function Toggle({ on, label, onChange }: { on: boolean; label: string; onChange(
   return <button class={`toggle ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i /></button>;
 }
 
-function ProviderCard({ p, active, keyState, refresh }: { p: ProviderConfig; active: boolean; keyState: KeyState; refresh(): void }) {
+function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: ProviderConfig; active: boolean; open: boolean; toggle(): void; keyState: KeyState; refresh(): void }) {
   const [key, setKey] = useState(""), [busy, setBusy] = useState<string | null>(null);
   const s = settings.value!;
   const change = (patch: Partial<ProviderConfig>) => updateSettings({ providers: s.providers.map((x) => x.id === p.id ? { ...x, ...patch } : x) });
   const work = async (label: string, run: () => Promise<void>) => { setBusy(label); await attempt(run); setBusy(null); };
-  const local = isLocal(p);
+  const local = isLocal(p), status = statusOf(p);
   const { models, error } = modelLists.value[p.id] ?? { models: [] };
   // Local apps answer at once and change while Umbra is open, so their list follows them without being asked for.
   useEffect(() => {
-    if (!active || !local) return;
+    if (!open || !local) return;
     const look = () => void loadModels(p.id);
     look(); addEventListener("focus", look);
     return () => removeEventListener("focus", look);
-  }, [active, local, p.baseUrl]);
+  }, [open, local, p.baseUrl]);
   const custom = p.id.startsWith("custom-");
   const profile = s.profiles[p.id] ?? { instructions: "", memory: "" };
   const setProfile = (patch: Partial<typeof profile>) => void updateSettings({ profiles: { ...settings.value!.profiles, [p.id]: { ...profile, ...patch } } });
   return (
-    <div class={`provider ${active ? "active" : ""}`}>
-      <header><label class="radio"><input type="radio" name="provider" checked={active} onChange={() => void attempt(() => enterAi(p.id))} /><Avatar of={personaOf(p)} /><b>{p.name}</b></label><small>{p.model || "No model chosen"}</small><span class="grow" /><small class={keyState === "none" ? "" : "ok-text"}>{local && keyState === "none" ? "No key needed" : KEY_TEXT[keyState]}</small>
+    <div class={`provider ${open ? "open" : ""}`}>
+      <header><button class="provider-head" aria-expanded={open} onClick={toggle}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<Avatar of={personaOf(p)} /><b>{personaOf(p).name}</b>{active && <span class="tag">In use</span>}<span class="grow" /><small class={status.ready ? "ready" : ""}>{status.ready ? "Ready" : status.text}</small></button>
         {custom && <IconButton small label={`Remove ${p.name}`} onClick={() => void confirm(`Remove ${p.name}?`, "Its saved API key is deleted too.", "Remove", true).then((yes) => yes && attempt(async () => { await call("keys:clear", p.id); await updateSettings({ providers: s.providers.filter((x) => x.id !== p.id) }); refresh(); await enterAi(settings.value!.activeProvider); }))}><Trash2 size={13} /></IconButton>}</header>
-      {active && <div class="provider-body">
+      {open && <div class="provider-body">
         {custom && <label>Name<input class="field" value={p.name} onChange={(e) => void change({ name: e.currentTarget.value || p.name })} /></label>}
         {(p.kind === "openai" || custom) && <label>Address<input class="field mono" value={p.baseUrl} spellcheck={false} onChange={(e) => void change({ baseUrl: e.currentTarget.value.trim() }).then(refresh)} /></label>}
-        <label>API key
+        <label><span class="label-row">API key<small>{local && keyState === "none" ? "Not needed" : KEY_TEXT[keyState]}</small></span>
           <form class="row" onSubmit={(e) => { e.preventDefault(); void work("key", async () => { const r = await call("keys:set", p.id, key); setKey(""); refresh(); toast(r === "stored" ? "Key saved" : "Key kept until you quit", "ok"); }); }}>
             <input class="field mono" type="password" value={key} autocomplete="off" placeholder={keyState === "none" ? "Paste your key" : "••••••••••••  Paste a new key to replace it"} onInput={(e) => setKey(e.currentTarget.value)} />
             <button class="btn" disabled={!key.trim()}>Save key</button>
@@ -62,39 +64,46 @@ function ProviderCard({ p, active, keyState, refresh }: { p: ProviderConfig; act
         <label>What {personaOf(p).name} remembers
           <textarea key={profile.memory} class="field" rows={3} maxLength={8000} placeholder="Nothing yet. Say “remember that…” in a chat, or write it here" defaultValue={profile.memory} onChange={(e) => setProfile({ memory: e.currentTarget.value })} />
           <small>Both apply from the next new chat.</small></label>
-        <div class="row"><button class="btn" disabled={!!busy} onClick={() => void work("test", async () => { const r = await call("ai:test", p.id); toast(`Connected. ${p.model} replied: ${r || "(empty)"}`, "ok"); })}>{busy === "test" && <LoaderCircle size={13} class="spin" />}Test connection</button>
+        <div class="row"><button class="btn" disabled={!!busy} onClick={() => void work("test", async () => { const r = await call("ai:test", p.id); toast(`Connected. ${p.model} replied: ${r || "(empty)"}`, "ok"); })}>{busy === "test" && <LoaderCircle size={13} class="spin" />}Test connection</button>{!active && <button class="btn" onClick={() => void attempt(() => enterAi(p.id))}>Use {personaOf(p).name}</button>}
           {KEY_PAGES[p.id] && <button class="link" onClick={() => void attempt(() => call("preview:external", KEY_PAGES[p.id]!))}>Get an API key</button>}</div>
       </div>}
     </div>
   );
 }
 
+const PAGES = ["AI providers", "Permissions", "Editor", "About"] as const;
+const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
+
 export function SettingsView() {
   const s = settings.value;
-  const [secure, setSecure] = useState(true);
+  const [secure, setSecure] = useState(true), [opened, setOpened] = useState(s?.activeProvider ?? "");
   const refresh = () => void refreshKeys();
   useEffect(() => { refresh(); call("keys:secure").then(setSecure, toastError); }, []);
   if (!s) return null;
   const set = (patch: Partial<Settings>) => void updateSettings(patch);
-  const add = () => { const id = `custom-${Date.now().toString(36)}`; void updateSettings({ providers: [...s.providers, { id, name: "Custom server", kind: "openai", baseUrl: "http://localhost:8000/v1", model: "", effort: "medium" }] }).then(() => { refresh(); return attempt(() => enterAi(id)); }); };
+  const add = () => { const id = `custom-${Date.now().toString(36)}`; void updateSettings({ providers: [...s.providers, { id, name: "Custom server", kind: "openai", baseUrl: "http://localhost:8000/v1", model: "", effort: "medium" }] }).then(() => { refresh(); setOpened(id); }); };
+  const page = settingsPage.value;
   return (
     <div class="settings"><div class="settings-inner">
       <h1>Settings</h1>
-      <h2><KeyRound size={15} />Your AIs</h2>
-      <p class="lead"><LockKeyhole size={13} />{secure ? "Keys are encrypted by your operating system and are only sent to the provider you choose." : "Secure storage is not available on this computer, so keys are kept in memory and forgotten when you quit."} Your messages and the files an AI reads go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.</p>
-      {s.providers.map((p) => <ProviderCard key={p.id} p={p} active={p.id === s.activeProvider} keyState={keyStates.value[p.id] ?? "none"} refresh={refresh} />)}
-      <button class="btn" onClick={add}><Plus size={13} />Add OpenAI-compatible server</button>
-      <h2>Layout</h2>
-      <Setting title="Main view" detail="Switch at any time at the top of the window."><select class="field" value={s.layout} onChange={(e) => set({ layout: e.currentTarget.value as Settings["layout"] })}><option value="ai">AI: chat in the middle</option><option value="code">Code: editor in the middle</option></select></Setting>
-      <h2>What the AIs may do</h2>
-      <Setting title="Edits" detail="Commands always need your approval, whichever you choose."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
-      <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={6} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting>
-      <Setting title="Suggestions while typing" detail="Shows grey AI completions; Tab accepts. Sends code near the cursor after each pause, which uses tokens."><Toggle label="Suggestions while typing" on={s.inlineCompletions} onChange={(v) => set({ inlineCompletions: v })} /></Setting>
-      <h2>Editor</h2>
-      <Setting title="Font size"><input class="field num" type="number" min={8} max={32} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.currentTarget.value) || 13 })} /></Setting>
-      <Setting title="Tab size" detail="Used when a file's own indentation cannot be detected."><input class="field num" type="number" min={1} max={8} value={s.tabSize} onChange={(e) => set({ tabSize: Number(e.currentTarget.value) || 2 })} /></Setting>
-      <Setting title="Word wrap"><Toggle label="Word wrap" on={s.wordWrap} onChange={(v) => set({ wordWrap: v })} /></Setting>
-      <Setting title="Minimap"><Toggle label="Minimap" on={s.minimap} onChange={(v) => set({ minimap: v })} /></Setting>
+      <nav class="pages" role="tablist" aria-label="Settings sections">{PAGES.map((x) => <button key={x} role="tab" aria-selected={x === page} class={x === page ? "active" : ""} onClick={() => { settingsPage.value = x; }}>{x}</button>)}</nav>
+      {page === "AI providers" && <>
+        <p class="lead">{secure ? "API keys are encrypted by your operating system and sent only to their provider." : "Secure storage is not available on this computer, so API keys are kept in memory and forgotten when you quit."} Messages, and files an AI reads, go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.</p>
+        <div class="providers">{s.providers.map((p) => <ProviderCard key={p.id} p={p} active={p.id === s.activeProvider} open={p.id === opened} toggle={() => setOpened(opened === p.id ? "" : p.id)} keyState={keyStates.value[p.id] ?? "none"} refresh={refresh} />)}</div>
+        <button class="btn" onClick={add}><Plus size={13} />Add OpenAI-compatible server</button></>}
+      {page === "Permissions" && <>
+        <Setting title="File edits" detail="Commands ask for approval with either choice."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
+        <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={8} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting></>}
+      {page === "Editor" && <>
+        <Setting title="Layout" detail="You can also switch at the top of the window."><select class="field" value={s.layout} onChange={(e) => set({ layout: e.currentTarget.value as Settings["layout"] })}><option value="ai">Chat in the middle</option><option value="code">Editor in the middle</option></select></Setting>
+        <Setting title="Font size"><input class="field num" type="number" min={8} max={32} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.currentTarget.value) || 13 })} /></Setting>
+        <Setting title="Tab size" detail="Used when a file's own indentation cannot be detected."><input class="field num" type="number" min={1} max={8} value={s.tabSize} onChange={(e) => set({ tabSize: Number(e.currentTarget.value) || 2 })} /></Setting>
+        <Setting title="Word wrap"><Toggle label="Word wrap" on={s.wordWrap} onChange={(v) => set({ wordWrap: v })} /></Setting>
+        <Setting title="Minimap"><Toggle label="Minimap" on={s.minimap} onChange={(v) => set({ minimap: v })} /></Setting>
+        <Setting title="AI suggestions while typing" detail="Tab accepts. Sends code near the cursor to the AI after each pause, which uses tokens."><Toggle label="Suggestions while typing" on={s.inlineCompletions} onChange={(v) => set({ inlineCompletions: v })} /></Setting></>}
+      {page === "About" && <>
+        <Setting title="Umbra" detail={`Version ${version}`}><button class="btn" onClick={() => void attempt(() => call("preview:external", "https://github.com/8b00d8/umbra"))}>View source</button></Setting>
+        <Setting title="Your data" detail="Chats and settings are stored on this computer as unencrypted files. API keys are stored separately."><span /></Setting></>}
     </div></div>
   );
 }

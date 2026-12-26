@@ -48,7 +48,7 @@ export function Preview() {
       </header>
       <div class="frame-host">{url.value && <iframe key={`${url.value}#${reloads.value}`} ref={frame} src={url.value} title="Page preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups" style={width ? { width: `${width}px`, maxWidth: "100%" } : undefined} />}</div>
       {messages.value.length > 0 && <footer class="console">
-        <div class="console-head"><button onClick={() => setShowLog(!showLog)} aria-expanded={showLog}>{errors.length ? <span class="error-text"><CircleAlert size={13} />{errors.length} {errors.length === 1 ? "error" : "errors"}</span> : <span>Console</span>}<small>{messages.value.length} messages</small></button><span class="grow" />
+        <div class="console-head"><button onClick={() => setShowLog(!showLog)} aria-expanded={showLog}>{errors.length ? <span class="error-text"><CircleAlert size={13} />{errors.length} {errors.length === 1 ? "error" : "errors"}</span> : <span>Console</span>}<small>{messages.value.length} {messages.value.length === 1 ? "message" : "messages"}</small></button><span class="grow" />
           {errors.length > 0 && <button class="btn small" onClick={() => void askAbout(`The page preview reports these errors. Find the cause and fix it:\n\n${errors.slice(-10).map((e) => `- ${e.text}`).join("\n")}`, "agent")}><Sparkles size={12} />Fix with AI</button>}
           <IconButton small label="Clear console" onClick={() => { messages.value = []; }}><Trash2 size={12} /></IconButton></div>
         {showLog && <div class="console-log">{messages.value.map((m) => <pre class={m.level}>{m.text}</pre>)}</div>}

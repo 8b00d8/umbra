@@ -22,3 +22,21 @@ export function applyEvent(list: ChatItem[], e: AgentEvent): void {
       if (e.reason !== "done") list.push({ kind: "end", reason: e.reason, message: e.message });
   }
 }
+
+/** A chat as a readable document. */
+export function toMarkdown(title: string, ai: string, items: ChatItem[]): string {
+  const out = [`# ${title}`];
+  let speaker = "";
+  for (const i of items) {
+    const who = i.kind === "user" ? "You" : ai;
+    if (i.kind === "thinking") continue;
+    if (who !== speaker) { out.push(`## ${who}`); speaker = who; }
+    if (i.kind === "user") { if (i.attachments.length) out.push(`Attached: ${i.attachments.map((a) => `\`${a.path}\``).join(", ")}`); out.push(i.text); }
+    else if (i.kind === "text") out.push(i.text.trim());
+    else if (i.kind === "notice") out.push(`> ${i.text}`);
+    else if (i.kind === "image") out.push(`Image: \`${i.path}\`${i.caption ? ` (${i.caption})` : ""}`);
+    else if (i.kind === "tool") out.push(`- ${i.title}${i.status === "ok" ? "" : ` (${i.summary || i.status})`}`);
+    else out.push(`> ${i.message ?? (i.reason === "cancelled" ? "Stopped" : i.reason)}`);
+  }
+  return out.filter(Boolean).join("\n\n").replace(/(^- .*)\n\n(?=- )/gm, "$1\n") + "\n";
+}

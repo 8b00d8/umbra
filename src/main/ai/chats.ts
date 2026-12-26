@@ -7,6 +7,7 @@ import type { Message } from "./provider";
 
 export interface Chat { meta: ChatMeta; items: ChatItem[]; history: Message[] }
 const MAX_CHATS = 200;
+const tidy = (title: string) => { const t = title.replace(/\s+/g, " ").trim(); return t.length > 60 ? `${t.slice(0, 59)}…` : t; };
 
 /** What may be written to disk: contents of secret files are replaced, and vendor blocks that only work in their own session are left out. */
 export function forDisk(history: Message[]): Message[] {
@@ -37,8 +38,7 @@ export class ChatStore {
   list(): ChatMeta[] { return [...this.index].sort((a, b) => b.updated - a.updated); }
   latest(provider: string): ChatMeta | undefined { return this.list().find((c) => c.provider === provider); }
   create(provider: string, title: string): Chat {
-    const clean = title.replace(/\s+/g, " ").trim();
-    return { meta: { id: randomUUID(), provider, title: clean.length > 60 ? `${clean.slice(0, 59)}…` : clean || "New chat", updated: Date.now() }, items: [], history: [] };
+    return { meta: { id: randomUUID(), provider, title: tidy(title) || "New chat", updated: Date.now() }, items: [], history: [] };
   }
   save(chat: Chat): void {
     chat.meta.updated = Date.now();
@@ -58,6 +58,13 @@ export class ChatStore {
       if (last?.role === "assistant" && last.calls?.length) history.pop();
       return { meta: { ...meta }, items, history };
     } catch { throw new UserError(`The saved chat "${meta.title}" could not be read`); }
+  }
+  rename(id: string, title: string): void {
+    const meta = this.index.find((c) => c.id === id);
+    if (!meta) throw new UserError("This chat no longer exists");
+    if (!tidy(title)) throw new UserError("A chat needs a name");
+    meta.title = tidy(title);
+    this.write("index.json", this.index);
   }
   remove(id: string): void {
     if (!this.index.some((c) => c.id === id)) return;

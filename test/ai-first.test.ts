@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ChatItem, UiAction } from "../src/shared/types";
-import { applyEvent } from "../src/shared/chat";
+import { applyEvent, toMarkdown } from "../src/shared/chat";
 import { APP_TOOLS, runAppTool } from "../src/main/ai/app-tools";
 import { ChangeStore } from "../src/main/ai/changes";
 import { ChatStore, forDisk } from "../src/main/ai/chats";
@@ -101,4 +101,11 @@ test("Claude Code reaches the app only with its token, and never from a web page
     assert.deepEqual((await rpc("tools/call", { name: "bad" })).result, { content: [{ type: "text", text: "nope" }], isError: true });
     assert.equal((await rpc("other")).error.code, -32601); assert.equal((await fetch(url, { method: "POST", headers, body: "{" })).status, 400);
   } finally { process.env.PATH = before; link.stop(); }
+});
+
+test("a chat can be renamed, and reads well when exported", () => {
+  const dir = tempDir({}), store = new ChatStore(dir, "/project");
+  assert.throws(() => store.rename("nope", "x"), /no longer exists/);
+  const text = toMarkdown("Plan", "Claude", [{ kind: "user", text: "Fix it", attachments: [{ path: "a.ts" }] }, { kind: "thinking", text: "private" }, { kind: "tool", id: "1", name: "read_file", title: "Read a.ts", status: "ok", summary: "3 lines", output: "" }, { kind: "tool", id: "2", name: "run_command", title: "npm test", status: "error", summary: "Exit code 1", output: "" }, { kind: "text", text: "Done." }] as ChatItem[]);
+  assert.equal(text, "# Plan\n\n## You\n\nAttached: `a.ts`\n\nFix it\n\n## Claude\n\n- Read a.ts\n- npm test (Exit code 1)\n\nDone.\n");
 });

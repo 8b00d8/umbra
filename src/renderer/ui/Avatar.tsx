@@ -1,6 +1,6 @@
 import type { Persona } from "../ais";
 
-/** Every AI is an eclipse: a dark disc with a corona in its own colour and at its own angle. The corona turns while it works. */
-export function Avatar({ of, size = 16, live = false }: { of: Persona; size?: number; live?: boolean }) {
-  return <span class={`eclipse ${live ? "live" : ""} ${size > 40 ? "big" : ""}`} style={{ width: `${size}px`, height: `${size}px`, "--ai": of.color, "--turn": `${of.turn}deg` }} aria-hidden="true"><i /></span>;
+/** An AI's monogram in its own colour. A dot shows that it is working. */
+export function Avatar({ of, size = 20, live = false }: { of: Persona; size?: number; live?: boolean }) {
+  return <span class={`monogram ${live ? "live" : ""}`} style={{ width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.46 * 10) / 10}px`, borderRadius: `${Math.round(size * 0.26)}px`, "--ai": of.color }} aria-hidden="true">{of.mark}</span>;
 }
