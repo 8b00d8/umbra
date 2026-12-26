@@ -5,22 +5,22 @@ import { isLocal, modelLists } from "./chat/models";
 import { settings } from "./state";
 import { toastError } from "./ui/overlays";
 
-/** How an AI presents itself: its colour, its symbol, what it is good for and what to ask it first. */
-export interface Persona { name: string; color: string; icon: "claude" | "code" | "aperture" | "gem" | "route" | "mountain" | "box" | "server"; about: string; starters: string[] }
+/** How an AI presents itself: its colour, what it is good for and what to ask it first. */
+export interface Persona { name: string; color: string; /** Angle of its corona, so that no two look alike. */ turn: number; about: string; starters: string[] }
 
 const SHOW = "What is open in the app right now?", PAGE = "Make a small web page about something fun and show it to me", DRAW = "Draw a simple picture and show it to me";
 const PERSONAS: Record<string, Persona> = {
-  anthropic: { name: "Claude", color: "#e0926e", icon: "claude", about: "I can work on this folder with you, run the app for you, and show you files, pictures and web pages as we go.", starters: [PAGE, DRAW, "Explain what is in this folder", "Remember how I like my answers"] },
-  openai: { name: "OpenAI", color: "#74c7a5", icon: "aperture", about: "I can answer questions, write and change files, and open things in the app for you.", starters: [PAGE, "Explain what is in this folder", SHOW] },
-  gemini: { name: "Gemini", color: "#7aa2f7", icon: "gem", about: "I can read this folder, make files and pictures, and open them for you in the app.", starters: [DRAW, "Explain what is in this folder", SHOW] },
-  openrouter: { name: "OpenRouter", color: "#c58af0", icon: "route", about: "One key, many models. Pick one below, and I can use the app for you with any that supports tools.", starters: ["Explain what is in this folder", PAGE, SHOW] },
-  ollama: { name: "Ollama", color: "#d5d5e2", icon: "mountain", about: "I run on your own computer, so nothing you write here leaves it. I can look around the folder and open things for you.", starters: ["Where are you?", "What files are here?", SHOW] },
-  lmstudio: { name: "LM Studio", color: "#66c2dd", icon: "box", about: "I use the model you loaded in LM Studio. Nothing you write here leaves your computer.", starters: ["Where are you?", "What files are here?", SHOW] },
+  anthropic: { name: "Claude", color: "#e0926e", turn: 300, about: "Ask me anything. I can make files, pictures and web pages, and show them right here.", starters: [PAGE, DRAW, "Explain what is in this folder", "Remember how I like my answers"] },
+  openai: { name: "OpenAI", color: "#74c7a5", turn: 60, about: "Ask me anything. I can write files and open things for you.", starters: [PAGE, "Explain what is in this folder", SHOW] },
+  gemini: { name: "Gemini", color: "#7aa2f7", turn: 120, about: "Ask me anything. I can make files and pictures and open them for you.", starters: [DRAW, "Explain what is in this folder", SHOW] },
+  openrouter: { name: "OpenRouter", color: "#c58af0", turn: 200, about: "One key, many models. Pick one below.", starters: ["Explain what is in this folder", PAGE, SHOW] },
+  ollama: { name: "Ollama", color: "#d5d5e2", turn: 0, about: "I run on your own computer. Nothing you write here leaves it.", starters: ["Where are you?", "What files are here?", SHOW] },
+  lmstudio: { name: "LM Studio", color: "#66c2dd", turn: 250, about: "I use the model you loaded. Nothing you write here leaves your computer.", starters: ["Where are you?", "What files are here?", SHOW] },
 };
-export const CLAUDE_CODE: Persona = { name: "Claude Code", color: "#e0926e", icon: "code", about: "Claude Code runs here with your own Claude account, so it needs no API key. It can open tabs, show pictures and use the preview in this window.", starters: [] };
+export const CLAUDE_CODE: Persona = { name: "Claude Code", color: "#e0926e", turn: 150, about: "Runs with your own Claude account, no API key needed. It can show you files, pictures and web pages right here.", starters: [] };
 
 export function personaOf(p: ProviderConfig): Persona {
-  return PERSONAS[p.id] ?? { name: p.name, color: "#a78bfa", icon: "server", about: "I can help with this folder and open things in the app for you.", starters: ["What files are here?", SHOW] };
+  return PERSONAS[p.id] ?? { name: p.name, color: "#a78bfa", turn: 30, about: "Ask me anything. I can open things for you too.", starters: ["What files are here?", SHOW] };
 }
 
 export const activeProvider = computed(() => settings.value?.providers.find((p) => p.id === settings.value!.activeProvider));

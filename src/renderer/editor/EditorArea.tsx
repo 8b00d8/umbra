@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal, useSignalEffect } from "@preact/signals";
-import { Check, Circle, FileQuestion, GitCompare, Play, Settings2, Sparkles, X } from "lucide-preact";
+import { Check, Circle, FileQuestion, GitCompare, Globe, Play, Settings2, Sparkles, X } from "lucide-preact";
 import type { editor as E } from "monaco-editor";
 import { call, keys } from "../api";
-import { settings } from "../state";
+import { aiLayout, layout, settings } from "../state";
 import { attempt, FileBadge, IconButton, openMenu } from "../ui/overlays";
 import { changes, resolveChanges } from "../chat/store";
 import { SettingsView } from "../panels/Settings";
 import { run } from "../commands";
 import { editorOptions, monaco, uriOf } from "./monaco";
-import { activeId, activeTab, closeOthers, closeTab, dirty, docs, live, missing, moveTab, openFile, reveal, tabs, type Tab } from "./tabs";
+import { activeId, activeTab, closeOthers, closeTab, dirty, docs, live, missing, moveTab, openFile, pageInFront, reveal, tabs, type Tab } from "./tabs";
 
 export const cursor = signal<{ line: number; column: number; selected: number } | null>(null);
 
 function TabBar() {
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => { bar.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [activeId.value]);
+  const page = pageInFront.value, front = (id: string) => { activeId.value = id; layout.front.value = "tabs"; };
   return (
     <div class="tabbar">
       <div class="tabs" ref={bar} role="tablist" onDragOver={(e) => e.dataTransfer?.types.includes("umbra/tab") && e.preventDefault()} onDrop={(e) => { const id = e.dataTransfer?.getData("umbra/tab"); if (id) moveTab(id, null); }}>
@@ -23,12 +24,12 @@ function TabBar() {
           const isDirty = t.kind === "file" && dirty.value.has(t.path);
           const name = t.path.split("/").pop()!;
           return (
-            <div key={t.id} role="tab" tabIndex={0} aria-selected={t.id === activeId.value} title={t.path} draggable
-              class={`tab ${t.id === activeId.value ? "active" : ""} ${isDirty ? "dirty" : ""} ${missing.value.has(t.path) ? "missing" : ""}`}
+            <div key={t.id} role="tab" tabIndex={0} aria-selected={!page && t.id === activeId.value} title={t.path} draggable
+              class={`tab ${!page && t.id === activeId.value ? "active" : ""} ${isDirty ? "dirty" : ""} ${missing.value.has(t.path) ? "missing" : ""}`}
               onDragStart={(e) => e.dataTransfer?.setData("umbra/tab", t.id)}
               onDragOver={(e) => { if (e.dataTransfer?.types.includes("umbra/tab")) { e.preventDefault(); e.stopPropagation(); } }}
               onDrop={(e) => { const id = e.dataTransfer?.getData("umbra/tab"); if (id) { e.stopPropagation(); moveTab(id, t.id); } }}
-              onClick={() => { activeId.value = t.id; }} onKeyDown={(e) => { if (e.key === "Enter") activeId.value = t.id; }}
+              onClick={() => front(t.id)} onKeyDown={(e) => { if (e.key === "Enter") front(t.id); }}
               onAuxClick={(e) => e.button === 1 && void closeTab(t.id)}
               onContextMenu={(e) => openMenu(e, [{ label: "Close", hint: keys("Mod+W"), run: () => void closeTab(t.id) }, { label: "Close Others", run: () => void closeOthers(t.id) }, "-", { label: "Copy Path", run: () => void navigator.clipboard.writeText(t.path) }])}>
               {t.kind === "settings" ? <Settings2 size={13} /> : t.kind === "change" ? <Sparkles size={13} class="violet" /> : t.kind === "git-diff" ? <GitCompare size={13} class="violet" /> : <FileBadge path={t.path} />}
@@ -37,8 +38,10 @@ function TabBar() {
             </div>
           );
         })}
+        {aiLayout.value && layout.preview.value && <div role="tab" tabIndex={0} aria-selected={page} class={`tab ${page ? "active" : ""}`} onClick={() => { layout.front.value = "page"; }} onKeyDown={(e) => { if (e.key === "Enter") layout.front.value = "page"; }}>
+          <Globe size={13} /><span>Web page</span><button class="tab-close" aria-label="Close web page" onClick={(e) => { e.stopPropagation(); layout.preview.value = false; }}><X size={13} class="x" /></button></div>}
       </div>
-      {activeTab.value?.kind === "file" && <IconButton label={`Run file (${keys("Mod+R")})`} onClick={() => run("run.file")}><Play size={14} /></IconButton>}
+      {!page && activeTab.value?.kind === "file" && <IconButton label={`Run file (${keys("Mod+R")})`} onClick={() => run("run.file")}><Play size={14} /></IconButton>}
     </div>
   );
 }
@@ -160,8 +163,8 @@ export function EditorArea() {
   const tab = activeTab.value;
   return (
     <section class="panel editor" aria-label="Editor">
-      {tabs.value.length > 0 && <TabBar />}
-      <div class="editor-body">
+      {(tabs.value.length > 0 || (aiLayout.value && layout.preview.value)) && <TabBar />}
+      <div class="editor-body" hidden={pageInFront.value}>
         <CodeEditor />
         {(tab?.kind === "git-diff" || tab?.kind === "change") && <DiffView key={tab.id} tab={tab} />}
         {tab?.kind === "image" && <div class="empty checker"><img src={tab.src} alt={tab.path} /></div>}

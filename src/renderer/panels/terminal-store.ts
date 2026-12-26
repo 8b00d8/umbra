@@ -12,7 +12,7 @@ export const sessions = signal<Session[]>([]);
 export const activeSession = signal<string | null>(null);
 
 const theme = {
-  background: "#08080a", foreground: "#d0d0dc", cursor: "#a78bfa", cursorAccent: "#08080a", selectionBackground: "#6d4bd066",
+  background: "#0b0b0e", foreground: "#d0d0dc", cursor: "#a78bfa", cursorAccent: "#0b0b0e", selectionBackground: "#6d4bd066",
   black: "#1a1a22", red: "#f0717a", green: "#7fd08c", yellow: "#e5c07b", blue: "#7aa2f7", magenta: "#b794f6", cyan: "#6cc7dc", white: "#d0d0dc",
   brightBlack: "#62627a", brightRed: "#ff8f97", brightGreen: "#9fe3aa", brightYellow: "#f3d79b", brightBlue: "#9dbcff", brightMagenta: "#cdb2ff", brightCyan: "#94def0", brightWhite: "#ffffff",
 };
@@ -34,7 +34,9 @@ async function create(): Promise<Session> {
 export const claudeSession = signal<Session | null>(null);
 export async function startClaude(resume: boolean): Promise<void> {
   stopClaude();
-  claudeSession.value = await open(async (cols, rows) => ({ ...await call("claude:start", cols, rows, resume), shell: "Claude Code" }));
+  const session = await open(async (cols, rows) => ({ ...await call("claude:start", cols, rows, resume), shell: "Claude Code" }));
+  session.term.options.theme = { ...theme, background: "#000000", cursorAccent: "#000000" }; // it sits on the black, not in a panel
+  claudeSession.value = session;
 }
 export function stopClaude(): void {
   const s = claudeSession.value;

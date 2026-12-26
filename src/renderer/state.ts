@@ -24,6 +24,8 @@ export const layout = {
   aiSidebar: persisted("aiSidebar", true),
   /** AI layout: whether the workspace beside the chat is shown when it has something in it. */
   stage: persisted("stage", true),
+  /** AI layout: files and the web page share one panel; this one is in front. */
+  front: signal<"tabs" | "page">("tabs"),
   stageWidth: persisted("stageWidth", 620),
   /** Claude Code's own screen is showing instead of the chat. */
   claudeCode: persisted("claudeCode", false),
@@ -72,3 +74,5 @@ export const sidebar = {
 };
 export const openView = (view: SidebarView) => batch(() => { sidebar.view.value = view; sidebar.open.value = true; });
 export const showView = (view: SidebarView) => { if (sidebar.open.value && sidebar.view.value === view) sidebar.open.value = false; else openView(view); };
+/** The AI layout's list of AIs is visible, so the chat need not repeat whose it is. */
+export const rosterOpen = computed(() => aiLayout.value && sidebar.open.value && sidebar.view.value === "chats");

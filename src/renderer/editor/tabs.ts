@@ -1,7 +1,7 @@
 import { batch, computed, signal } from "@preact/signals";
 import type { IRange, IPosition, editor as E } from "monaco-editor";
 import { ApiError, call } from "../api";
-import { layout, settings, workspace, refreshGit } from "../state";
+import { aiLayout, layout, settings, workspace, refreshGit } from "../state";
 import { choose, toast, toastError } from "../ui/overlays";
 import { monaco, refreshLib, uriOf } from "./monaco";
 
@@ -19,6 +19,8 @@ export const tabs = signal<Tab[]>([]);
 export const activeId = signal<string | null>(null);
 export const activeTab = computed(() => tabs.value.find((t) => t.id === activeId.value) ?? null);
 /** AI layout: whether there is anything to show beside the chat. */
+/** AI layout: whether the web page is in front of the files. */
+export const pageInFront = computed(() => layout.preview.value && aiLayout.value && (layout.front.value === "page" || !tabs.value.length));
 export const hasStage = computed(() => tabs.value.length > 0 || layout.preview.value || layout.bottom.value);
 export const dirty = signal<ReadonlySet<string>>(new Set());
 /** Files deleted on disk while still open. */
@@ -50,7 +52,7 @@ export function show(tab: Tab): void {
       tabs.value = at < 0 ? [...tabs.value, tab] : [...tabs.value.slice(0, at + 1), tab, ...tabs.value.slice(at + 1)];
     }
     activeId.value = tab.id;
-    layout.stage.value = true;
+    layout.stage.value = true; layout.front.value = "tabs";
   });
 }
 
@@ -66,7 +68,7 @@ export async function openFileOrFail(path: string, at?: IRange | IPosition): Pro
     await job;
   }
   if (at) reveal.value = { path, at };
-  activeId.value = id; layout.stage.value = true;
+  activeId.value = id; layout.stage.value = true; layout.front.value = "tabs";
 }
 /** Shows a picture. Drawings (.svg) get a tab of their own, apart from their source text. */
 export async function openImage(path: string): Promise<void> {

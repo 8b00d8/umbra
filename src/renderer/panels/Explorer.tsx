@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { ChevronRight, ChevronsDownUp, FilePlus, FolderPlus, RotateCw } from "lucide-preact";
 import type { Entry } from "../../shared/types";
 import { call, isMac } from "../api";
@@ -81,7 +81,7 @@ function dropHandlers(dir: string) {
 function NameInput({ depth, value, path }: { depth: number; value: string; path: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
-  useEffect(() => { const el = ref.current!; el.focus(); el.setSelectionRange(0, value.lastIndexOf(".") > 0 ? value.lastIndexOf(".") : value.length); }, []);
+  useLayoutEffect(() => { const el = ref.current!; el.focus(); el.setSelectionRange(0, value.lastIndexOf(".") > 0 ? value.lastIndexOf(".") : value.length); }, []);
   const finish = async (commit: boolean) => {
     if (finished.current) return;
     finished.current = true;

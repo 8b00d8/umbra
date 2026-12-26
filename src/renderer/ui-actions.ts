@@ -3,7 +3,7 @@ import { call, on } from "./api";
 import { ownOrigin, previewFile, previewUrl, url } from "./panels/preview-store";
 import { showTerminal } from "./panels/terminal-store";
 import { run } from "./commands";
-import { activeTab, closeAll, closeTab, activeId, openFileOrFail, openImage, tabs } from "./editor/tabs";
+import { activeTab, closeAll, closeTab, activeId, openFileOrFail, openImage, pageInFront, tabs } from "./editor/tabs";
 import { layout, openView, settings, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 
 const VIEWS: Record<string, SidebarView> = { files: "explorer", explorer: "explorer", search: "search", git: "git", chats: "chats" };
@@ -22,10 +22,10 @@ function describe(): string {
     `Folder: ${workspace.value?.root ?? "none"}`,
     `Layout: ${ai ? "ai (chat in the middle)" : "code (editor in the middle)"}`,
     `Open tabs: ${tabs.value.map((t) => t.path + (t.kind === "image" ? " (picture)" : t.kind === "change" ? " (proposed change)" : "")).join(", ") || "none"}`,
-    `Tab in front: ${tab && stage ? tab.path : "none"}`,
+    `Tab in front: ${!stage ? "none" : pageInFront.value ? "the web preview" : tab?.path ?? "none"}`,
     `Sidebar: ${sidebar.open.value ? label(sidebar.view.value) : "hidden"}`,
     `Terminal: ${layout.bottom.value && stage ? "visible" : "hidden"}`,
-    `Web preview: ${layout.preview.value && stage ? `showing ${ownOrigin.value ? url.value.replace(ownOrigin.value + "/", "") || "the project" : url.value}` : "hidden"}`,
+    `Web preview: ${layout.preview.value && stage ? `${ai && !pageInFront.value ? "open behind the tabs, " : ""}showing ${ownOrigin.value ? url.value.replace(ownOrigin.value + "/", "") || "the project" : url.value}` : "hidden"}`,
   ].join("\n");
 }
 
@@ -55,7 +55,7 @@ export async function perform(action: UiAction): Promise<string> {
     case "switch_tab": case "close_tab": {
       const tab = findTab(target);
       if (!tab) throw new Error(`No tab is open for "${target}". Open tabs: ${tabs.value.map((t) => t.path).join(", ") || "none"}`);
-      if (action.action === "switch_tab") { activeId.value = tab.id; layout.stage.value = true; return `${tab.path} is in front now.`; }
+      if (action.action === "switch_tab") { activeId.value = tab.id; layout.stage.value = true; layout.front.value = "tabs"; return `${tab.path} is in front now.`; }
       if (!await closeTab(tab.id)) throw new Error(`The user chose to keep ${tab.path} open because it has unsaved changes.`);
       return `Closed ${tab.path}.`;
     }

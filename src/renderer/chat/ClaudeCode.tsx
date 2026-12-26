@@ -3,7 +3,7 @@ import { ChevronDown, Square } from "lucide-preact";
 import { call } from "../api";
 import { CLAUDE_CODE, personaOf, statusOf } from "../ais";
 import { claudeSession, runInTerminal, startClaude, stopClaude } from "../panels/terminal-store";
-import { settings } from "../state";
+import { rosterOpen, settings } from "../state";
 import { Avatar } from "../ui/Avatar";
 import { attempt, IconButton, openMenu, toastError } from "../ui/overlays";
 import { enterAi } from "./store";
@@ -34,12 +34,12 @@ export function ClaudeCode() {
   const start = async (resume: boolean) => { setStarting(true); await attempt(() => startClaude(resume)); setStarting(false); };
   const switchAi = (e: MouseEvent) => openMenu(e, [{ label: "✓ Claude Code", hint: "Your Claude account", run: () => {} }, ...(settings.value?.providers ?? []).map((x) => ({ label: personaOf(x).name, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) }))]);
   return (
-    <section class="panel chat claude-code" aria-label="Claude Code" style={{ "--ai": CLAUDE_CODE.color }}>
-      <header class="panel-head"><button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={CLAUDE_CODE} size={22} live={running} /><h2>Claude Code</h2><ChevronDown size={12} /></button><span class="grow" />
+    <section class={`panel chat claude-code ${session ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="Claude Code" style={{ "--ai": CLAUDE_CODE.color }}>
+      <header class="panel-head"><button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={CLAUDE_CODE} live={running} /><h2>Claude Code</h2><ChevronDown size={12} /></button><span class="grow" />
         {session && <IconButton label="End Claude Code" onClick={stopClaude}><Square size={13} /></IconButton>}</header>
       {session ? <div class="term-host" ref={host} /> : (
         <div class="messages"><div class="chat-empty">
-          <Avatar of={CLAUDE_CODE} size={64} />
+          <Avatar of={CLAUDE_CODE} size={112} />
           <h1>Claude Code</h1>
           <p>{CLAUDE_CODE.about}</p>
           {installed === false && <div class="setup"><b>Claude Code is not installed yet</b><p>This puts Anthropic's install command in the terminal. Press Enter there to run it, then come back here.</p><pre>{INSTALL}</pre><div class="row"><button class="btn small primary" onClick={() => void attempt(() => runInTerminal(INSTALL, false))}>Put it in the terminal</button></div></div>}

@@ -39,7 +39,7 @@ function ProviderCard({ p, active, keyState, refresh }: { p: ProviderConfig; act
   const setProfile = (patch: Partial<typeof profile>) => void updateSettings({ profiles: { ...settings.value!.profiles, [p.id]: { ...profile, ...patch } } });
   return (
     <div class={`provider ${active ? "active" : ""}`}>
-      <header><label class="radio"><input type="radio" name="provider" checked={active} onChange={() => void attempt(() => enterAi(p.id))} /><Avatar of={personaOf(p)} size={22} /><b>{p.name}</b></label><small>{p.model || "No model chosen"}</small><span class="grow" /><small class={keyState === "none" ? "" : "ok-text"}>{local && keyState === "none" ? "No key needed" : KEY_TEXT[keyState]}</small>
+      <header><label class="radio"><input type="radio" name="provider" checked={active} onChange={() => void attempt(() => enterAi(p.id))} /><Avatar of={personaOf(p)} /><b>{p.name}</b></label><small>{p.model || "No model chosen"}</small><span class="grow" /><small class={keyState === "none" ? "" : "ok-text"}>{local && keyState === "none" ? "No key needed" : KEY_TEXT[keyState]}</small>
         {custom && <IconButton small label={`Remove ${p.name}`} onClick={() => void confirm(`Remove ${p.name}?`, "Its saved API key is deleted too.", "Remove", true).then((yes) => yes && attempt(async () => { await call("keys:clear", p.id); await updateSettings({ providers: s.providers.filter((x) => x.id !== p.id) }); refresh(); await enterAi(settings.value!.activeProvider); }))}><Trash2 size={13} /></IconButton>}</header>
       {active && <div class="provider-body">
         {custom && <label>Name<input class="field" value={p.name} onChange={(e) => void change({ name: e.currentTarget.value || p.name })} /></label>}

@@ -1,12 +1,13 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Settings2, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
 import { activeProvider, keyStates, personaOf, statusOf } from "../ais";
 import { activeTab, openChange, openImage } from "../editor/tabs";
-import { settings, updateSettings, workspace } from "../state";
+import { aiLayout, rosterOpen, settings, updateSettings, workspace } from "../state";
 import { attempt, FileBadge, IconButton, openMenu, toastError } from "../ui/overlays";
 import { fuzzy } from "../ui/Palette";
 import { Avatar } from "../ui/Avatar";
@@ -30,7 +31,7 @@ function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
       <button class="tool-head" onClick={() => change ? openChange(change.id, change.path) : expandable && setOpen(!open)} aria-expanded={expandable ? expanded : undefined}>
         {item.status === "running" ? <LoaderCircle size={13} class="spin" /> : item.status === "ok" ? <Icon size={13} /> : item.status === "error" ? <CircleAlert size={13} /> : <Ban size={13} />}
         <span class={item.name === "run_command" ? "mono title" : "title"}>{item.title}</span>
-        <small>{item.summary}</small>
+        {!(aiLayout.value && item.summary === "Done") && <small>{item.summary}</small>}
         {expandable && !change && (expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
       </button>
       {expanded && <pre ref={output}>{item.output || item.summary}</pre>}
@@ -168,7 +169,7 @@ function Composer() {
     draft.value = "";
     if (!await send(text)) draft.value = text;
   };
-  const p = provider();
+  const p = provider(), used = usage.value.input + usage.value.output;
   const [looking, setLooking] = useState(false);
   const pickModel = async (e: MouseEvent) => {
     e.preventDefault();
@@ -182,13 +183,18 @@ function Composer() {
     });
     openMenu(e, [...options, ...(options.length ? ["-" as const] : []), { label: "Models and API keys…", run: () => run("settings.open") }]);
   };
-  const auto = settings.value?.editMode === "auto";
+  const auto = settings.value?.editMode === "auto", talk = mode.value === "ask";
+  const power = talk ? "Only talks" : auto ? "Edits freely" : "Asks before editing";
+  const pickPower = (e: MouseEvent) => {
+    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to }); } });
+    openMenu(e, [option("Asks before editing", "You accept every change", "review"), option("Edits freely", "Commands still ask you", "auto"), option("Only talks", "Changes nothing", "ask")]);
+  };
   return (
     <div class="composer">
       {mention && matches.length > 0 && <div class="mentions" role="listbox">{matches.map((f, i) => <button role="option" aria-selected={i === index} class={i === index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); attach(f); }}><FileBadge path={f} /><span>{f}</span></button>)}</div>}
       {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a, i) => <span class="chip"><FileBadge path={a.path} />{chip(a)}<button aria-label={`Remove ${a.path}`} onClick={() => { attachments.value = attachments.value.filter((_, n) => n !== i); }}><X size={11} /></button></span>)}</div>}
       <textarea ref={box} rows={1} value={draft.value} disabled={!workspace.value} aria-label="Message"
-        placeholder={!workspace.value ? "Open a folder to start" : mode.value === "agent" ? "Tell me what to do. Type @ to add a file" : "Ask anything. I will not change files. Type @ to add one"}
+        placeholder={!workspace.value ? "Open a folder to start" : mode.value === "agent" ? p ? `Message ${personaOf(p).name}` : "Message" : "Ask anything. Nothing will be changed"}
         onInput={(e) => {
           const el = e.currentTarget; draft.value = el.value;
           const m = /(?:^|\s)@([\w./-]*)$/.exec(el.value.slice(0, el.selectionStart));
@@ -206,12 +212,8 @@ function Composer() {
           if (e.key === "Escape" && busy.value) cancel();
         }} />
       <div class="composer-bar">
-        <div class="segmented" role="group" aria-label="Mode">
-          <button class={mode.value === "agent" ? "active" : ""} aria-pressed={mode.value === "agent"} title="Can propose edits and run commands with your approval" onClick={() => { mode.value = "agent"; }}>Agent</button>
-          <button class={mode.value === "ask" ? "active" : ""} aria-pressed={mode.value === "ask"} title="Read-only: answers questions without changing anything" onClick={() => { mode.value = "ask"; }}>Ask</button>
-        </div>
-        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
-        {mode.value === "agent" && <button class="model edits" title={auto ? "Edits are written at once, except to protected files. Click to review them first." : "You review every edit before it is written. Click to let edits be written at once."} onClick={() => void updateSettings({ editMode: auto ? "review" : "auto" })}><span>{auto ? "Writes directly" : "You review edits"}</span></button>}
+        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
+        <button class="model edits" title="What this AI may do" onClick={pickPower}><span>{power}</span><ChevronDown size={11} /></button>
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
         {busy.value ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={cancel}><Square size={11} fill="currentColor" /></button>
@@ -229,7 +231,7 @@ function Greeting() {
   const memory = settings.value?.profiles[p.id]?.memory.trim();
   return (
     <div class="chat-empty">
-      <Avatar of={persona} size={64} />
+      <Avatar of={persona} size={112} live={busy.value} />
       <h1>{persona.name}</h1>
       <p>{persona.about}</p>
       {!status.ready && <div class="setup">
@@ -237,34 +239,55 @@ function Greeting() {
         <p>{local ? `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
         <div class="row">{persona.name === "Claude" && <button class="btn small primary" onClick={() => run("claude.code")}>Use Claude Code</button>}<button class="btn small" onClick={() => run("settings.open")}>Open Settings</button>{local && <button class="btn small" onClick={() => void findLocalModels()}>Look again</button>}</div>
       </div>}
-      {status.ready && workspace.value && <div class="starters">{persona.starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}>{s}</button>)}</div>}
       {memory && <button class="link" onClick={() => run("settings.open")}>I remember {memory.split("\n").length} {memory.split("\n").length === 1 ? "thing" : "things"} about you</button>}
     </div>
   );
+}
+
+/** Ideas for a first message, under the message box. */
+function Starters() {
+  const p = activeProvider.value;
+  if (!p || !workspace.value || !statusOf(p).ready) return null;
+  return <div class="starters">{personaOf(p).starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}>{s}</button>)}</div>;
+}
+
+type ToolItem = Extract<Item, { kind: "tool" }>;
+/** Finished steps in a row fold into one line; the answer matters more than how it got there. */
+function Steps({ items: steps }: { items: ToolItem[] }) {
+  const [open, setOpen] = useState(false), failed = steps.filter((s) => s.status !== "ok").length;
+  return <div class="steps"><button onClick={() => setOpen(!open)} aria-expanded={open}>{steps.length} steps{failed > 0 && <em>{failed} did not work</em>}{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>{open && steps.map((s) => <ToolRow key={s.id} item={s} />)}</div>;
+}
+function Conversation({ list }: { list: Item[] }) {
+  const out: ComponentChildren[] = [];
+  for (let i = 0; i < list.length; i++) {
+    let end = i;
+    if (aiLayout.value) while (end < list.length && list[end]!.kind === "tool" && (list[end] as ToolItem).status !== "running") end++;
+    const steps = (list.slice(i, end) as ToolItem[]).filter((t) => t.name !== "update_plan");
+    if (steps.length > 1 && (end < list.length || !busy.value)) { out.push(<Steps key={`s${i}`} items={steps} />); i = end - 1; }
+    else out.push(<Row key={i} item={list[i]!} last={i === list.length - 1} />);
+  }
+  return <>{out}</>;
 }
 
 export function Chat() {
   const scroller = useRef<HTMLDivElement>(null), pinned = useRef(true);
   useEffect(() => { if (pinned.current) scroller.current?.scrollTo(0, 1e9); }, [items.value, plan.value, approvals.value, pending.value.length]);
   const list = items.value, p = activeProvider.value;
-  const tokens = usage.value.input + usage.value.output;
   const persona = p && personaOf(p);
   void keyStates.value;
   const switchAi = (e: MouseEvent) => openMenu(e, [
     ...(settings.value?.providers ?? []).map((x) => ({ label: `${x.id === p?.id ? "✓ " : ""}${personaOf(x).name}`, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) })),
     { label: "Claude Code", hint: "Your Claude account", run: () => run("claude.code") }]);
   return (
-    <section class="panel chat" aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
+    <section class={`panel chat ${list.length ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
       <header class="panel-head">
-        {persona && <button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={persona} size={22} live={busy.value} /><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
+        {persona && <button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={persona} live={busy.value} /><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
         {chat.value && <small class="chat-title">{chat.value.title}</small>}
         <span class="grow" />
-        {tokens > 0 && <small title={`${usage.value.input.toLocaleString()} input and ${usage.value.output.toLocaleString()} output tokens, cached input included`}>{tokens > 999 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens</small>}
-        <IconButton label="This AI's settings" onClick={() => run("settings.open")}><Settings2 size={15} /></IconButton>
-        <IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton></header>
+        {!rosterOpen.value && <IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton>}</header>
       <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
         {!list.length && <Greeting />}
-        {list.map((item, i) => <Row key={i} item={item} last={i === list.length - 1} />)}
+        <Conversation list={list} />
         {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{activity.value}</div>}
       </div>
       <div class="tray">
@@ -273,6 +296,7 @@ export function Chat() {
         {approvals.value.map((a) => <ApprovalCard key={a.id} approval={a} />)}
         <Composer />
       </div>
+      {!list.length && <Starters />}
     </section>
   );
 }
