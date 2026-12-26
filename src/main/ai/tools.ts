@@ -17,8 +17,9 @@ const str = (description: string) => ({ type: "string", description });
 const schema = (properties: JsonSchema["properties"], required: string[]): JsonSchema => ({ type: "object", properties, required });
 
 export const TOOLS: ToolDef[] = [
-  { name: "list_files", description: "List project files (git-ignored files are omitted). Use a glob to narrow the list, e.g. \"src/**/*.ts\".", schema: schema({ glob: str("Optional glob; a pattern without a slash matches file names at any depth") }, []) },
+  { name: "list_files", description: "List project files (git-ignored files are omitted). Call it without arguments to see everything.", schema: schema({ glob: str("Optional: a folder, or a glob pattern to narrow the list. Leave it out to list everything. A pattern without a slash matches file names at any depth") }, []) },
   { name: "read_file", description: "Read a text file with line numbers. Returns up to 2000 lines per call; use start_line to continue. Reflects your own pending edits.", schema: schema({ path: str("Path relative to the project root"), start_line: { type: "integer", description: "First line, from 1" }, end_line: { type: "integer", description: "Last line, inclusive" } }, ["path"]) },
+  { name: "open_file", description: "Open a file in the user's editor, so that they see it. Use it when the user asks to go to, open or show a file. It does not return the content; use read_file for that.", schema: schema({ path: str("Path relative to the project root"), line: { type: "integer", description: "Optional line to jump to" } }, ["path"]) },
   { name: "search", description: "Search file contents across the project. Returns path:line: text.", schema: schema({ query: str("Text or regular expression"), regex: { type: "boolean", description: "Treat query as a JavaScript regular expression" }, glob: str("Only search files matching this glob") }, ["query"]) },
   { name: "edit_file", description: "Replace an exact piece of text in an existing file. old_text must match the file exactly, including whitespace and without line numbers, and must be unique unless replace_all is true.", schema: schema({ path: str("Path relative to the project root"), old_text: str("Exact text to replace"), new_text: str("Replacement text"), replace_all: { type: "boolean", description: "Replace every occurrence" } }, ["path", "old_text", "new_text"]) },
   { name: "write_file", description: "Create a file, or replace the whole content of an existing one. Prefer edit_file for changes to existing files.", schema: schema({ path: str("Path relative to the project root"), content: str("Complete file content") }, ["path", "content"]) },
@@ -33,12 +34,15 @@ export interface ToolContext {
   ws: Workspace; git: Git; changes: ChangeStore;
   mode: "agent" | "ask";
   autoApply: boolean;
+  /** Where the user is, repeated with list_files because small models lose track of it. */
+  location?: string;
   signal: AbortSignal;
   /** Resolves to false when the user declines. */
   approveCommand(command: string, reason: string): Promise<boolean>;
   approveSecret(path: string): Promise<boolean>;
   onOutput(chunk: string): void;
   onPlan(steps: PlanStep[]): void;
+  onOpen(path: string, line?: number): void;
 }
 export interface ToolOutcome { status: ToolStatus; content: string; summary: string }
 
@@ -48,6 +52,7 @@ export function titleOf(call: ToolCall): string {
   switch (call.name) {
     case "list_files": return `List files${i.glob ? ` ${i.glob}` : ""}`;
     case "read_file": return `Read ${i.path ?? ""}`;
+    case "open_file": return `Open ${i.path ?? ""}`;
     case "search": return `Search "${i.query ?? ""}"`;
     case "edit_file": return `Edit ${i.path ?? ""}`;
     case "write_file": return `Write ${i.path ?? ""}`;
@@ -59,13 +64,15 @@ export function titleOf(call: ToolCall): string {
   }
 }
 
-/** Minimal check of model output against the tool's schema. Returns a problem or null. */
+/** Checks model output against the tool's schema, correcting harmless slips such as "5" for 5. Returns a problem or null. */
 export function validate(input: Record<string, unknown>, s: JsonSchema): string | null {
   for (const key of s.required) if (input[key] === undefined || input[key] === null) return `Missing required field "${key}"`;
   for (const [key, value] of Object.entries(input)) {
     const type = s.properties[key]?.type;
-    if (!type) return `Unknown field "${key}"`;
-    if (value === null) { delete input[key]; continue; }
+    if (!type) return `Unknown field "${key}". This tool accepts: ${Object.keys(s.properties).join(", ") || "no fields"}`;
+    if (value === null || (value === "" && type !== "string")) { delete input[key]; continue; }
+    if (type === "integer" && typeof value === "string" && /^\d+$/.test(value)) { input[key] = Number(value); continue; }
+    if (type === "boolean" && (value === "true" || value === "false")) { input[key] = value === "true"; continue; }
     const ok = type === "array" ? Array.isArray(value) : type === "integer" ? Number.isInteger(value) : typeof value === type;
     if (!ok) return `Field "${key}" must be ${type === "array" || type === "integer" ? "an" : "a"} ${type}`;
   }
@@ -97,11 +104,14 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
     case "list_files": {
       const names = new Set(await ctx.ws.files());
       for (const c of ctx.changes.pending()) if (c.kind === "create") names.add(c.path); else if (c.kind === "delete") names.delete(c.path);
-      const list = [...names].filter((n) => !input.glob || matchesAny(n, [input.glob])).sort();
-      return ok(list.join("\n") || "No matching files", plural(list.length, "file"));
+      // A folder name, "." or "/" is a common way to ask for a folder's files.
+      const folder = String(input.glob ?? "").replace(/^\.?\/+|\/+$/g, "").replace(/^\.$/, "");
+      const glob = [...names].some((n) => n.startsWith(`${folder}/`)) ? `${folder}/**` : folder;
+      const list = [...names].filter((n) => !glob || matchesAny(n, [glob])).sort();
+      return ok(list.length ? (ctx.location ? `Files in the project:\n${list.join("\n")}\n\n${ctx.location}` : list.join("\n")) : `No files match "${input.glob}". Call list_files without a glob to see every file.`, plural(list.length, "file"));
     }
     case "read_file": {
-      const path = ctx.ws.rel(input.path);
+      const path = await locate(ctx, input.path);
       if (isSecret(path) && !await ctx.approveSecret(path)) return { status: "denied", content: "The user did not allow reading this file because it may contain secrets.", summary: "Not allowed" };
       const text = await ctx.changes.read(path);
       if (text === null) throw new UserError(`File not found: ${path}`);
@@ -114,6 +124,13 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       const body = lines.slice(start - 1, end).map((l, i) => `${start + i}\t${l}`).join("\n");
       return ok(body + (end < lines.length ? `\n[Showing lines ${start}-${end} of ${lines.length}]` : ""), start === 1 && end === lines.length ? plural(lines.length, "line") : `Lines ${start}–${end} of ${lines.length}`);
     }
+    case "open_file": {
+      const path = await locate(ctx, input.path);
+      if (await ctx.changes.read(path) === null) throw new UserError(`File not found: ${path}`);
+      if (!(await ctx.ws.exists(path))) throw new UserError(`${path} is a proposed file that is not on disk yet, so it cannot be opened. The user can see it in the review list.`);
+      ctx.onOpen(path, input.line);
+      return ok(`Opened ${path} in the user's editor.`, "Opened");
+    }
     case "search": {
       // Searches disk; files with pending edits are reported so results are never silently stale.
       const result = await search(ctx.ws, { query: input.query, regex: input.regex, glob: input.glob }, isSecret);
@@ -123,16 +140,20 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       return ok((out.slice(0, 300).join("\n") || "No matches") + (out.length > 300 ? `\n[${out.length - 300} more matches; narrow the search]` : "") + note, `${plural(result.total, "match")} in ${plural(result.files.length, "file")}`);
     }
     case "edit_file": {
-      const text = await ctx.changes.read(input.path);
-      if (text === null) throw new UserError(`File not found: ${input.path}. Use write_file to create it.`);
+      const path = await locate(ctx, input.path);
+      const text = (await ctx.changes.read(path))!;
       if (!input.old_text) throw new UserError("old_text must not be empty");
       const crlf = text.includes("\r\n");
       const fix = (s: string) => crlf ? s.replace(/\r?\n/g, "\r\n") : s;
-      const from = fix(input.old_text), to = fix(input.new_text);
+      let from = fix(input.old_text), to = fix(input.new_text);
+      if (!text.includes(from)) {
+        const close = closeMatch(text, from, to);
+        if (close) [from, to] = close;
+      }
       const count = text.split(from).length - 1;
-      if (count === 0) throw new UserError("old_text was not found in the file. Read the file again and copy the text exactly.");
+      if (count === 0) return { status: "error", content: `old_text was not found in the file, so nothing was changed. Copy the text exactly, line by line.${text.length < 4000 && !isSecret(path) ? ` The file contains:\n${text}` : " Read the file again first."}`, summary: "Text to replace was not found" };
       if (count > 1 && !input.replace_all) throw new UserError(`old_text appears ${count} times. Include more surrounding text, or set replace_all.`);
-      return stage(ctx, input.path, input.replace_all ? text.split(from).join(to) : text.replace(from, () => to));
+      return stage(ctx, path, input.replace_all ? text.split(from).join(to) : text.replace(from, () => to));
     }
     case "write_file": return stage(ctx, input.path, input.content);
     case "delete_file": {
@@ -168,6 +189,56 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
     }
   }
   throw new UserError(`Tool "${call.name}" is not implemented`);
+}
+
+/**
+ * Corrects slips small models make when copying text: keeping the line numbers of read_file, getting indentation wrong,
+ * or joining lines together. Only used when exactly one place in the file fits. The user sees the result as a diff.
+ */
+export function closeMatch(text: string, from: string, to: string): [string, string] | null {
+  const numbered = /^\s*\d+(\t|\\t)/;
+  const strip = (s: string) => { const l = s.split("\n"); return l.every((x) => !x.trim() || numbered.test(x)) ? l.map((x) => x.replace(numbered, "")).join("\n") : s; };
+  const want = strip(from), put = strip(to);
+  if (want.trim() && text.split(want).length === 2) return [want, put];
+  return byLines(text, want, put) ?? bySpacing(text, want, put);
+}
+
+/** The same words with different spacing. Used only when the new text repeats the old, so the original layout can be kept. */
+function bySpacing(text: string, want: string, put: string): [string, string] | null {
+  const words = want.trim().split(/\s+/);
+  if (words.length < 3 || !put.includes(want.trim())) return null;
+  const found = [...text.matchAll(new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "g"))];
+  if (found.length !== 1 || text.split(found[0]![0]).length !== 2) return null;
+  return [found[0]![0], put.trim().replace(want.trim(), () => found[0]![0])];
+}
+
+function byLines(text: string, want: string, put: string): [string, string] | null {
+  const lines = text.split("\n"), target = want.replace(/^\s*\n|\n\s*$/g, "").split("\n").map((l) => l.trim());
+  if (!target.some(Boolean)) return null;
+  const at = lines.map((_, i) => i).filter((i) => target.every((t, n) => lines[i + n]?.trim() === t));
+  if (at.length !== 1) return null;
+  const found = lines.slice(at[0]!, at[0]! + target.length).join("\n");
+  if (text.split(found).length !== 2) return null;
+  const indent = (s: string) => /^[ \t]*/.exec(s.split("\n").find((l) => l.trim()) ?? "")![0];
+  const had = indent(want), has = indent(found);
+  const body = put.replace(/^\s*\n|\n\s*$/g, "");
+  return [found, had === has ? body : body.split("\n").map((l) => l.trim() ? has + (l.startsWith(had) ? l.slice(had.length) : l) : l).join("\n")];
+}
+
+/** Resolves a path the model gave. A wrong path becomes an error that names the likely file, never a silent substitution. */
+async function locate(ctx: ToolContext, given: string): Promise<string> {
+  let refused: unknown = null;
+  try {
+    const path = ctx.ws.rel(given);
+    if (await ctx.changes.read(path) !== null) return path;
+  } catch (error) { refused = error; } // outside the project (often an absolute-looking "/src/app.js"), too large, binary
+  const want = given.toLowerCase().split("/").filter((p) => p && p !== "." && p !== "..").at(-1) ?? "";
+  const stem = want.replace(/\.[^.]+$/, "");
+  const files = await ctx.ws.files(), name = (f: string) => f.toLowerCase().split("/").at(-1)!;
+  const exact = files.filter((f) => name(f) === want);
+  const near = exact.length ? exact : stem.length > 1 ? files.filter((f) => name(f).includes(stem)) : [];
+  if (refused && (!near.length || near.includes(given))) throw refused;
+  throw new UserError(`File not found: ${given}. ${near.length ? `Did you mean ${near.slice(0, 5).join(" or ")}?` : "Call list_files to see the project's files, or write_file to create it."}`);
 }
 
 /** Stages an edit, applies it in auto mode, and tells the model exactly which of the two happened. */

@@ -152,7 +152,8 @@ const scenarios = {
       calls(["read_file", { path: ".env" }]), say("I could not read it."),
       (res) => res.writeHead(400).end('{"error":{"message":"model exploded"}}'),
     ];
-    const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.url === "/v1/models") return r.end('{"data":[{"id":"mock-1"},{"id":"mock-2"}]}'); bodies.push({ auth: q.headers.authorization, ...JSON.parse(b) }); (script.shift() ?? ((s) => s.writeHead(500).end()))(r); }); }).listen(0, "127.0.0.1");
+    let loaded = "mock-1";
+    const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.method === "GET") { const v = { "/v1/models": '{"data":[{"id":"mock-1"},{"id":"mock-2"}]}', "/api/v0/models": JSON.stringify({ data: ["mock-1", "mock-2"].map((id) => ({ id, type: "llm", state: id === loaded ? "loaded" : "not-loaded" })) }) }[q.url]; return r.writeHead(v ? 200 : 404).end(v); } bodies.push({ auth: q.headers.authorization, ...JSON.parse(b) }); (script.shift() ?? ((s) => s.writeHead(500).end()))(r); }); }).listen(0, "127.0.0.1");
     await new Promise((r) => ai.once("listening", r));
     const provider = { id: "mock", name: "Mock", kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "", effort: "medium" };
     const x = await launch("assistant", dir, { providers: [provider], activeProvider: "mock" }, started), { page, menu, until, shot, data } = x;
@@ -162,7 +163,9 @@ const scenarios = {
     await page.locator(".end").getByRole("button", { name: "Open Settings" }).click();
     await page.getByPlaceholder("Paste your key").fill("sk-test-key"); await page.getByRole("button", { name: "Save key" }).click(); await page.getByText(/Key (saved, encrypted|kept until you quit)/).first().waitFor();
     for (const f of ["settings.json", "keys.json"]) if (existsSync(path.join(data, f))) assert.ok(!readFileSync(path.join(data, f), "utf8").includes("sk-test-key"));
-    await page.getByRole("button", { name: "Load models" }).click(); await page.locator(".model-list").getByText("mock-1").click(); await page.locator(".model", { hasText: "mock-1" }).waitFor(); await shot("settings");
+    // the loaded model was found and chosen without being asked for
+    await page.locator(".model", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
+    loaded = "mock-2"; await page.locator(".model").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model", { hasText: "mock-2" }).waitFor();
     await menu("ai.new");
     // coordinated edit across files, reviewed before anything is written
     await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "app.ts" }).click(); await page.locator(".view-line", { hasText: "total" }).first().waitFor();
@@ -170,7 +173,7 @@ const scenarios = {
     await ask("Rename add to sum everywhere");
     await page.getByText("Run this command?").waitFor(); await page.getByText("3 changes to review").waitFor(); await page.getByText("1 of 3").waitFor();
     await page.getByText(/3 unapplied edits are not on disk/).waitFor(); assert.ok(read("src/app.ts").includes("add(1, 2)")); assert.ok(!existsSync(path.join(dir, "src/new.ts")));
-    assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", "src/math.ts", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
+    assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", "Call list_files", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
     await page.locator(".change-name", { hasText: "src/app.ts" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("review");
     await page.getByRole("button", { name: "Reject src/new.ts" }).click(); await page.getByText("2 changes to review").waitFor();
     await page.getByRole("button", { name: "Accept edits and run" }).click(); await page.getByText("2 written to disk").waitFor();
@@ -183,6 +186,7 @@ const scenarios = {
     // secrets need permission; declining is respected
     await ask("what is my key?"); await page.getByText("Let the assistant read this file?").waitFor(); await page.getByRole("button", { name: "Don't allow" }).click(); await page.getByText("I could not read it.").waitFor(); assert.ok(!JSON.stringify(bodies).includes("TOPSECRET"));
     await ask("again"); await page.getByText("model exploded").waitFor(); await page.getByRole("button", { name: "Try again" }).waitFor();
+    script.push(calls(["open_file", { path: "src/app.ts" }]), say("Opened it.")); await ask("go to app"); await page.locator(".tab.active", { hasText: "app.ts" }).waitFor(); await page.getByText("Opened it.").waitFor();
     // AI commit message and grey inline suggestion
     const reply = (t) => (s) => s.end(JSON.stringify({ choices: [{ message: { content: t } }] }));
     script.push(reply("Rename add to sum")); await menu("view.git"); await page.getByRole("button", { name: "Write message with AI" }).click(); await until("commit message", async () => await page.getByLabel("Commit message").inputValue() === "Rename add to sum");

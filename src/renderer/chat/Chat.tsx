@@ -9,6 +9,7 @@ import { settings, updateSettings, workspace } from "../state";
 import { attempt, FileBadge, IconButton, openMenu, toastError } from "../ui/overlays";
 import { fuzzy } from "../ui/Palette";
 import { Mark } from "../editor/EditorArea";
+import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
 import { activity, approvals, attachments, busy, cancel, changes, draft, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
 
@@ -158,9 +159,19 @@ function Composer() {
     if (!await send(text)) draft.value = text;
   };
   const p = provider();
-  const pickModel = (e: MouseEvent) => openMenu(e, [
-    ...(settings.value?.providers ?? []).filter((x) => x.model).map((x) => ({ label: `${x.id === p?.id ? "✓ " : ""}${x.model}`, hint: x.name, run: () => void updateSettings({ activeProvider: x.id }) })),
-    "-", { label: "Models and API keys…", run: () => run("settings.open") }]);
+  const [looking, setLooking] = useState(false);
+  const pickModel = async (e: MouseEvent) => {
+    e.preventDefault();
+    if (looking) return;
+    setLooking(true); await findLocalModels(); setLooking(false);
+    const s = settings.value!;
+    const options = s.providers.flatMap((x) => {
+      const found = isLocal(x) ? modelLists.value[x.id]?.models ?? [] : [];
+      const list = !x.model || found.some((m) => m.id === x.model) ? found : [{ id: x.model, loaded: false }, ...found];
+      return list.slice(0, 40).map((m) => ({ label: `${x.id === s.activeProvider && m.id === x.model ? "✓ " : ""}${m.id}`, hint: m.loaded ? `${x.name} · loaded` : x.name, run: () => void chooseModel(x.id, m.id, true) }));
+    });
+    openMenu(e, [...options, ...(options.length ? ["-" as const] : []), { label: "Models and API keys…", run: () => run("settings.open") }]);
+  };
   const auto = settings.value?.editMode === "auto";
   return (
     <div class="composer">
@@ -189,7 +200,7 @@ function Composer() {
           <button class={mode.value === "agent" ? "active" : ""} aria-pressed={mode.value === "agent"} title="Can propose edits and run commands with your approval" onClick={() => { mode.value = "agent"; }}>Agent</button>
           <button class={mode.value === "ask" ? "active" : ""} aria-pressed={mode.value === "ask"} title="Read-only: answers questions without changing anything" onClick={() => { mode.value = "ask"; }}>Ask</button>
         </div>
-        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}><span>{p?.model || "Choose model"}</span><ChevronDown size={11} /></button>
+        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
         {busy.value ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={cancel}><Square size={11} fill="currentColor" /></button>

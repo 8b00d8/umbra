@@ -16,7 +16,7 @@
     "gatekeeperAssess": false,
     "minimumSystemVersion": "13.0",
     "darkModeSupport": true,
-    "files": ["!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
+    "files": ["dist/**", "package.json", "!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
     "extendInfo": { "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
   },
   "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"] }

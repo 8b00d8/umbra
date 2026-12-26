@@ -72,6 +72,11 @@ function pick(input: Record<string, any>): Partial<Settings> {
 
 export function isLoopback(url: URL): boolean { return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); }
 
+/** True for a server on this computer, such as LM Studio or Ollama. */
+export function isLocal(config: ProviderConfig): boolean {
+  try { return isLoopback(new URL(config.baseUrl)); } catch { return false; }
+}
+
 function checkBaseUrl(p: ProviderConfig) {
   if (!p.baseUrl && p.kind === "anthropic") return;
   let url: URL;

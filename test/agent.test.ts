@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import type { AgentEvent, ApprovalDecision, ProviderConfig, Settings } from "../src/shared/types";
-import { Agent } from "../src/main/ai/agent";
+import { closeMatch } from "../src/main/ai/tools";
+import { Agent, announcesStep, asksLocation } from "../src/main/ai/agent";
 import { ChangeStore, countLines } from "../src/main/ai/changes";
+import { callsInText } from "../src/main/ai/openai";
 import { createProvider, type Provider } from "../src/main/ai/provider";
 import { Git } from "../src/main/git";
 import { DEFAULTS } from "../src/main/settings";
@@ -13,13 +16,13 @@ import { anthropicTurn, fakeServer, openaiCall, openaiText, sse, tempDir } from 
 
 const config = (kind: "openai" | "anthropic", baseUrl: string): ProviderConfig => ({ id: "t", name: "Test", kind, baseUrl, model: "claude-opus-5-6", effort: "medium" });
 
-async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; decide?: ApprovalDecision; dirty?: string[]; onApproval?(c: ChangeStore): void } = {}) {
+async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; decide?: ApprovalDecision; dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
   const ws = new Workspace(tempDir(o.files ?? { "a.txt": "hello\nworld\n" }));
   const server = await fakeServer(handlers), kind = o.kind ?? "openai";
   const events: AgentEvent[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => DEFAULTS.protectedPatterns, isDirty: (p) => o.dirty?.includes(p) ?? false, trash: async (abs) => rmSync(abs), onUpdate: () => {} });
   const agent: Agent = new Agent({
-    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review" }), dirtyFiles: () => o.dirty ?? [],
+    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review" }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
     provider: () => createProvider(config(kind, server.url), "key"),
     emit: (e) => { events.push(e); if (e.type === "approval") { o.onApproval?.(changes); } if (e.type === "approval") setImmediate(() => agent.decide(e.approval.id, o.decide ?? "allow")); },
   });
@@ -156,4 +159,109 @@ test("models that send whole tool calls without an index still work", async () =
 test("line counts", () => {
   assert.deepEqual(countLines("a\nb\nc\n", "a\nx\nc\nd\n"), { additions: 2, deletions: 1 });
   assert.deepEqual(countLines("", "a\n"), { additions: 1, deletions: 0 });
+});
+const LS = (id: string, name: string, input: unknown) => openaiCall(id, name, input as any);
+test("local models are told to act, and get the project folder and open file", async () => {
+  const t = await setup([LS("1", "list_files", {}), openaiText("ok")], { local: true });
+  await t.ask("where are you?");
+  const [system, user] = t.server.requests[0]!.body.messages;
+  assert.match(system.content, /Act on your own/); assert.equal(t.server.requests[1]!.body.messages.at(-1).content, `Files in the project:\na.txt\n\nYou are in the project folder ${t.ws.root}. No file is open in the editor, so you are not inside any file.`);
+  assert.doesNotMatch(user.content, /a\.txt/); t.server.close();
+  const c = await setup([openaiText("ok")]); await c.ask("where are you?");
+  assert.doesNotMatch(c.server.requests[0]!.body.messages[0].content, /Act on your own/); c.server.close();
+});
+test("open_file opens real files and never guesses silently", async () => {
+  const t = await setup([LS("1", "open_file", { path: "app.js" }), LS("2", "open_file", { path: "src/app.js", line: "2" }), LS("3", "read_file", { path: "/etc/passwd" }), openaiText("ok")], { files: { "src/app.js": "a\nb\n" } });
+  await t.ask("go to app");
+  assert.equal(t.tool("1").status, "error"); assert.match(t.tool("1").summary, /Did you mean src\/app\.js\?/);
+  assert.deepEqual(t.events.filter((e) => e.type === "open-file"), [{ type: "open-file", path: "src/app.js", line: 2 }]);
+  assert.match(t.tool("3").summary, /outside the open folder/); t.server.close();
+});
+test("list_files accepts folder names", async () => {
+  const t = await setup([LS("1", "list_files", { glob: "src/" }), LS("2", "list_files", { glob: "." }), LS("3", "list_files", { glob: "nope" }), openaiText("ok")], { files: { "src/a.js": "", "b.js": "" } });
+  await t.ask("x");
+  const out = t.server.requests[3]!.body.messages.filter((m: any) => m.role === "tool").map((m: any) => m.content);
+  assert.deepEqual(out.slice(0, 2), ["src/a.js", "b.js\nsrc/a.js"]); assert.match(out[2], /No files match "nope"/); t.server.close();
+});
+test("a tool call written as text by a local model runs and is not shown", async () => {
+  const t = await setup([openaiText('<tool_call>\n{"name": "list_files", "arguments": {}}\n</tool_call>'), openaiText("You are here.")], { local: true });
+  await t.ask("where are you?");
+  assert.equal(t.events.filter((e) => e.type === "tool-start").length, 1);
+  assert.equal(t.events.filter((e) => e.type === "text").map((e: any) => e.delta).join(""), "You are here."); t.server.close();
+  const known = new Set(["list_files"]);
+  for (const s of ['{"name":"other","arguments":{}}', '{"a":1}', 'Use {"name":"list_files"}', "[]"]) assert.equal(callsInText(s, known), null, s);
+  assert.equal(callsInText('```json\n{"name":"list_files","parameters":{"glob":"*.js"}}\n```', known)![0]!.input.glob, "*.js");
+  const j = await setup([openaiText('{"a": 1}')]); await j.ask("json please"); // ordinary JSON still arrives
+  assert.equal(j.events.filter((e) => e.type === "text").map((e: any) => e.delta).join(""), '{"a": 1}'); j.server.close();
+});
+test("a model stuck on one call is stopped", async () => {
+  const t = await setup(Array.from({ length: 8 }, (_, i) => LS(`c${i}`, "list_files", {})));
+  await t.ask("x");
+  assert.equal(t.end().reason, "error"); assert.match(t.end().message!, /kept repeating/); assert.equal(t.server.requests.length, 5);
+  assert.equal(t.events.filter((e) => e.type === "tool-start").length, 2); t.server.close();
+});
+test("LM Studio and Ollama report which models are loaded", async () => {
+  const serve = async (routes: Record<string, unknown>) => { const s = http.createServer((q, r) => { const v = routes[q.url!]; r.writeHead(v ? 200 : 404).end(JSON.stringify(v ?? { error: "no" })); }).listen(0, "127.0.0.1"); await new Promise((r) => s.once("listening", r)); return { url: `http://127.0.0.1:${(s.address() as any).port}/v1`, close: () => { s.closeAllConnections(); s.close(); } }; };
+  const models = { data: [{ id: "a" }, { id: "b" }, { id: "embed" }] };
+  const lm = await serve({ "/v1/models": models, "/api/v0/models": { data: [{ id: "a", type: "llm", state: "not-loaded" }, { id: "b", type: "vlm", state: "loaded" }, { id: "embed", type: "embeddings", state: "loaded" }] } });
+  assert.deepEqual(await createProvider(config("openai", lm.url), null).models(), [{ id: "a", loaded: false }, { id: "b", loaded: true }]); lm.close();
+  const ol = await serve({ "/v1/models": { data: [{ id: "llama3.1:latest" }, { id: "x" }] }, "/api/ps": { models: [{ name: "llama3.1:latest", model: "llama3.1:latest" }] } });
+  assert.deepEqual(await createProvider({ ...config("openai", ol.url), id: "ollama" }, null).models(), [{ id: "llama3.1:latest", loaded: true }, { id: "x", loaded: false }]); ol.close();
+  const plain = await serve({ "/v1/models": { data: [{ id: "x" }] } });
+  assert.deepEqual(await createProvider(config("openai", plain.url), null).models(), [{ id: "x" }]); plain.close();
+});
+test("a model the server does not have is explained", async () => {
+  const t = await setup([(res) => res.writeHead(404).end('{"error":{"message":"model \'zz\' not found"}}')], { local: true });
+  await t.ask("x"); assert.match(t.end().message!, /does not have the model .* ready\. Choose one/); t.server.close();
+});
+test("a local model that repeats itself has to answer without tools", async () => {
+  const t = await setup([LS("1", "list_files", {}), LS("2", "list_files", {}), openaiText("You are here."), openaiText("ok")], { local: true });
+  await t.ask("where?");
+  assert.equal(t.end().reason, "done"); assert.deepEqual(t.server.requests.map((r) => !!r.body.tools), [true, true, false]);
+  await t.ask("next"); assert.ok(t.server.requests[3]!.body.tools); t.server.close();
+});
+test("Ollama: asks for enough context, runs tools and replays them in its own format", async () => {
+  const bodies: any[] = [], nd = (...l: unknown[]) => l.map((x) => JSON.stringify(x)).join("\n") + "\n";
+  const replies = [
+    nd({ message: { role: "assistant", thinking: "hm", content: "" } }, { message: { content: "", tool_calls: [{ function: { name: "list_files", arguments: {} } }] } }, { message: { content: "" }, done: true, done_reason: "stop", prompt_eval_count: 9, eval_count: 2 }),
+    nd({ message: { content: "Here" } }, { message: { content: "." }, done: true, done_reason: "stop" }),
+    nd({ message: { content: "cut" } }),
+  ];
+  const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => {
+    if (q.url === "/api/show") return r.end('{"model_info":{"llama.context_length":131072}}');
+    if (q.url === "/api/ps") return r.end('{"models":[]}');
+    assert.equal(q.url, "/api/chat"); bodies.push(JSON.parse(b)); r.end(replies.shift());
+  }); }).listen(0, "127.0.0.1"); await new Promise((r) => s.once("listening", r));
+  const provider = createProvider({ ...config("openai", `http://127.0.0.1:${(s.address() as any).port}/v1`), id: "ollama", name: "Ollama" }, null);
+  const t = await setup([], { local: true }); (t.agent as any).deps.provider = () => provider;
+  await t.ask("where?");
+  assert.equal(t.end().reason, "done"); assert.equal(t.events.filter((e) => e.type === "text").map((e: any) => e.delta).join(""), "Here.");
+  assert.equal(bodies[0].options.num_ctx, 16384); assert.ok(bodies[0].tools.length > 5);
+  assert.deepEqual(bodies[1].messages.slice(2).map((m: any) => [m.role, m.tool_name, m.tool_calls?.[0].function]), [["assistant", undefined, { name: "list_files", arguments: {} }], ["tool", "list_files", undefined]]);
+  await t.ask("again"); assert.equal(t.end().reason, "error"); assert.match(t.end().message!, /before the answer was complete/);
+  s.closeAllConnections(); s.close(); t.server.close();
+});
+test("a location question offers a local model only list_files, then makes it answer", async () => {
+  for (const q of ["which file are you inside?", "Where are you?", "what folder are you in right now", "wich file are you in", "where am I?"]) assert.ok(asksLocation(q), q);
+  for (const q of ["where are you defining add?", "which file are you going to edit?", "what files are here", "where are you? fix the bug", "go to app"]) assert.ok(!asksLocation(q), q);
+  const t = await setup([LS("1", "list_files", {}), openaiText("Here."), openaiText("ok")], { local: true });
+  await t.ask("where are you?"); await t.ask("fix it");
+  assert.deepEqual(t.server.requests.map((r) => r.body.tools?.length ?? 0).map((n) => Math.min(n, 2)), [1, 0, 2]); t.server.close();
+});
+test("edits copied with line numbers or wrong indentation still land, but only in one clear place", () => {
+  const file = "function a() {\n  return 1;\n}\n";
+  const run = (from: string, to: string, text = file) => { const m = closeMatch(text, from, to); return m && text.replace(m[0], () => m[1]); };
+  assert.equal(run("2\t  return 1;", "2\t  return 2;"), "function a() {\n  return 2;\n}\n");
+  assert.equal(run("function a() {\nreturn 1;\n}", "function a() {\n  return 3;\n}"), "function a() {\n  return 3;\n}\n");
+  assert.equal(run("return 1; ", "return 1;\nlog();"), "function a() {\n  return 1;\n  log();\n}\n");
+  assert.equal(run("function a() { return 1; }", "function a() { return 1; }\nfunction b() {}"), "function a() {\n  return 1;\n}\nfunction b() {}\n");
+  assert.equal(run("return 9;", "x"), null); assert.equal(run("  x ", "y", "a x\n x\n\tx\n"), null);
+});
+test("a local model that only announces an edit is told to make it, and the user is told if it does not", async () => {
+  for (const s of ["I'll use `edit_file` to make the change.", "Let me add that function now."]) assert.ok(announcesStep(s), s);
+  for (const s of ["Let me know if you want to add tests.", "The file adds two numbers.", "Done."]) assert.ok(!announcesStep(s), s);
+  const t = await setup([openaiText("I will edit a.txt now."), LS("1", "edit_file", edit("hello", "bye")), openaiText("Proposed.")], { local: true });
+  await t.ask("change it"); assert.equal(t.changes.pending().length, 1); assert.ok(!t.events.some((e) => e.type === "notice")); t.server.close();
+  const u = await setup([openaiText("I will edit a.txt now."), openaiText("I will edit a.txt now.")], { local: true });
+  await u.ask("change it"); assert.ok(u.events.some((e) => e.type === "notice" && /No file was changed/.test(e.text))); assert.equal(u.server.requests.length, 2); u.server.close();
 });

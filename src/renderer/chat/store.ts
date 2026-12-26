@@ -3,7 +3,7 @@ import type { AgentEvent, Approval, Attachment, Change, ChatMode, PlanStep, Stop
 import { call, on } from "../api";
 import { layout, refreshGit, workspace } from "../state";
 import { monaco, uriOf } from "../editor/monaco";
-import { activeTab, dirty, saveAll, selection } from "../editor/tabs";
+import { activeTab, dirty, openFile, saveAll, selection } from "../editor/tabs";
 import { choose, confirm, toast, toastError } from "../ui/overlays";
 
 export type Item =
@@ -64,6 +64,7 @@ function apply(list: Item[], e: AgentEvent): void {
       break;
     case "tool-output": patchTool(e.id, (t) => ({ output: (t.output + e.chunk).slice(-20000) })); break;
     case "tool-end": patchTool(e.id, () => ({ status: e.status, title: e.title, summary: e.summary })); activity.value = "Thinking"; break;
+    case "open-file": void openFile(e.path, e.line ? { lineNumber: e.line, column: 1 } : undefined); break;
     case "plan": plan.value = e.steps; break;
     case "approval": approvals.value = [...approvals.value, e.approval]; activity.value = "Waiting for you"; layout.chat.value = true; break;
     case "approval-closed": approvals.value = approvals.value.filter((a) => a.id !== e.id); break;

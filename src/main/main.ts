@@ -12,7 +12,7 @@ import { Git } from "./git";
 import { registerIpc } from "./ipc";
 import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
-import { KeyStore, SettingsStore } from "./settings";
+import { KeyStore, SettingsStore, isLocal } from "./settings";
 import { Terminals } from "./terminal";
 import { watchFolder } from "./watcher";
 import { Workspace } from "./workspace";
@@ -59,7 +59,7 @@ export class App {
       onUpdate: (list) => { if (this.project?.changes === changes) this.emit("changes:updated", list); },
     });
     const agent = new Agent({
-      ws, git, changes, settings: () => this.settings.get(), provider: () => this.provider(), dirtyFiles: () => this.dirty,
+      ws, git, changes, settings: () => this.settings.get(), provider: () => this.provider(), local: () => isLocal(this.settings.provider()), dirtyFiles: () => this.dirty,
       emit: (event) => { if (this.project?.agent === agent) this.emit("ai:event", event); },
     });
     const unwatch = watchFolder(ws.root, {

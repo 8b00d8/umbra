@@ -55,7 +55,7 @@ export interface Api {
   "ai:cancel"(): void;
   "ai:reset"(): void;
   "ai:approve"(id: string, decision: T.ApprovalDecision): void;
-  "ai:models"(provider: string): string[];
+  "ai:models"(provider: string): T.ModelInfo[];
   "ai:test"(provider: string): string;
   "ai:complete"(path: string, before: string, after: string): string;
   "changes:list"(): T.Change[];

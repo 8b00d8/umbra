@@ -64,6 +64,7 @@ export interface ProviderConfig {
   model: string;
   effort: Effort;
 }
+export interface ModelInfo { id: string; /** In memory and ready to answer. Only local servers report it. */ loaded?: boolean }
 export interface Settings {
   providers: ProviderConfig[];
   activeProvider: string;
@@ -122,6 +123,7 @@ export type AgentEvent =
   | { type: "tool-start"; id: string; name: string; title: string }
   | { type: "tool-output"; id: string; chunk: string }
   | { type: "tool-end"; id: string; status: ToolStatus; title: string; summary: string }
+  | { type: "open-file"; path: string; line?: number }
   | { type: "plan"; steps: PlanStep[] }
   | { type: "approval"; approval: Approval }
   | { type: "approval-closed"; id: string }

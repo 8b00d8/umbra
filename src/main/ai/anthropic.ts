@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { ProviderConfig } from "../../shared/types";
+import type { ModelInfo, ProviderConfig } from "../../shared/types";
 import { UserError } from "../errors";
 import type { Message, Provider, ToolCall, Turn, TurnHandlers, TurnRequest } from "./provider";
 
@@ -80,10 +80,10 @@ export class AnthropicProvider implements Provider {
     } catch (error) { if (signal.aborted) throw error; throw explain(error, this.config); }
   }
 
-  async models(): Promise<string[]> {
+  async models(): Promise<ModelInfo[]> {
     try {
-      const ids: string[] = [];
-      for await (const model of this.client.models.list({ limit: 100 })) ids.push(model.id);
+      const ids: ModelInfo[] = [];
+      for await (const model of this.client.models.list({ limit: 100 })) ids.push({ id: model.id });
       return ids;
     } catch (error) { throw explain(error, this.config); }
   }

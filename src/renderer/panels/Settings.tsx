@@ -3,12 +3,12 @@ import type { ComponentChildren } from "preact";
 import { KeyRound, LoaderCircle, LockKeyhole, Plus, Trash2 } from "lucide-preact";
 import type { Effort, KeyState, ProviderConfig, Settings } from "../../shared/types";
 import { call } from "../api";
+import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
 import { attempt, confirm, IconButton, toast, toastError } from "../ui/overlays";
 
 const KEY_TEXT: Record<KeyState, string> = { none: "No key saved", stored: "Key saved, encrypted", session: "Key kept until you quit", environment: "Using the key from your environment" };
 const KEY_PAGES: Record<string, string> = { anthropic: "https://platform.claude.com/settings/keys", openai: "https://platform.openai.com/api-keys", gemini: "https://aistudio.google.com/apikey", openrouter: "https://openrouter.ai/keys" };
-const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)/;
 
 function Setting({ title, detail, children }: { title: string; detail?: string; children: ComponentChildren }) {
   return <div class="setting"><div><b>{title}</b>{detail && <p>{detail}</p>}</div><div class="control">{children}</div></div>;
@@ -18,11 +18,19 @@ function Toggle({ on, label, onChange }: { on: boolean; label: string; onChange(
 }
 
 function ProviderCard({ p, active, keyState, refresh }: { p: ProviderConfig; active: boolean; keyState: KeyState; refresh(): void }) {
-  const [key, setKey] = useState(""), [models, setModels] = useState<string[]>([]), [busy, setBusy] = useState<string | null>(null);
+  const [key, setKey] = useState(""), [busy, setBusy] = useState<string | null>(null);
   const s = settings.value!;
   const change = (patch: Partial<ProviderConfig>) => updateSettings({ providers: s.providers.map((x) => x.id === p.id ? { ...x, ...patch } : x) });
   const work = async (label: string, run: () => Promise<void>) => { setBusy(label); await attempt(run); setBusy(null); };
-  const local = LOCAL.test(p.baseUrl);
+  const local = isLocal(p);
+  const { models, error } = modelLists.value[p.id] ?? { models: [] };
+  // Local apps answer at once and change while Umbra is open, so their list follows them without being asked for.
+  useEffect(() => {
+    if (!active || !local) return;
+    const look = () => void loadModels(p.id);
+    look(); addEventListener("focus", look);
+    return () => removeEventListener("focus", look);
+  }, [active, local, p.baseUrl]);
   const custom = p.id.startsWith("custom-");
   return (
     <div class={`provider ${active ? "active" : ""}`}>
@@ -38,9 +46,11 @@ function ProviderCard({ p, active, keyState, refresh }: { p: ProviderConfig; act
             {(keyState === "stored" || keyState === "session") && <button type="button" class="btn" onClick={() => void work("key", async () => { await call("keys:clear", p.id); refresh(); toast("Key removed", "ok"); })}>Remove</button>}
           </form></label>
         <label>Model
-          <div class="row"><input class="field mono" list={`models-${p.id}`} value={p.model} spellcheck={false} placeholder="Model name" onChange={(e) => void change({ model: e.currentTarget.value.trim() })} /><datalist id={`models-${p.id}`}>{models.map((m) => <option value={m} />)}</datalist>
-            <button class="btn" disabled={!!busy} onClick={() => void work("models", async () => { const list = await call("ai:models", p.id); setModels(list); toast(list.length ? `${list.length} models loaded. Choose one from the list.` : "The provider listed no models", "ok"); })}>{busy === "models" && <LoaderCircle size={13} class="spin" />}Load models</button></div>
-          {models.length > 0 && <div class="model-list">{models.slice(0, 200).map((m) => <button class={m === p.model ? "active" : ""} onClick={() => void change({ model: m })}>{m}</button>)}</div>}</label>
+          <div class="row"><input class="field mono" list={`models-${p.id}`} value={p.model} spellcheck={false} placeholder="Model name" onChange={(e) => void change({ model: e.currentTarget.value.trim() })} /><datalist id={`models-${p.id}`}>{models.map((m) => <option value={m.id} />)}</datalist>
+            <button class="btn" disabled={!!busy} onClick={() => void work("models", async () => { const list = await loadModels(p.id); if (list.error) throw new Error(list.error); toast(list.models.length ? `${list.models.length} ${list.models.length === 1 ? "model" : "models"} found` : `${p.name} listed no models`, "ok"); })}>{busy === "models" && <LoaderCircle size={13} class="spin" />}{local ? "Refresh" : "Load models"}</button></div>
+          {models.length > 0 && <div class="model-list">{models.slice(0, 200).map((m) => <button class={m.id === p.model ? "active" : ""} onClick={() => void chooseModel(p.id, m.id)}><span>{m.id}</span>{m.loaded && <small class="ok-text">Loaded</small>}</button>)}</div>}
+          {local && error && <small class="warn">{error}</small>}
+          {local && models.length > 0 && p.model && !models.some((m) => m.id === p.model) && <small class="warn">{p.name} does not have "{p.model}". Choose one from the list.</small>}</label>
         {p.kind === "anthropic" && <label>Effort<select class="field" value={p.effort} onChange={(e) => void change({ effort: e.currentTarget.value as Effort })}>{["low", "medium", "high", "xhigh", "max"].map((x) => <option value={x}>{x}</option>)}</select></label>}
         <div class="row"><button class="btn" disabled={!!busy} onClick={() => void work("test", async () => { const r = await call("ai:test", p.id); toast(`Connected. ${p.model} replied: ${r || "(empty)"}`, "ok"); })}>{busy === "test" && <LoaderCircle size={13} class="spin" />}Test connection</button>
           {KEY_PAGES[p.id] && <button class="link" onClick={() => void attempt(() => call("preview:external", KEY_PAGES[p.id]!))}>Get an API key</button>}</div>

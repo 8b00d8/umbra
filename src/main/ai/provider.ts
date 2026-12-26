@@ -1,5 +1,6 @@
-import type { ProviderConfig } from "../../shared/types";
+import type { ModelInfo, ProviderConfig } from "../../shared/types";
 import { AnthropicProvider } from "./anthropic";
+import { OllamaProvider } from "./ollama";
 import { OpenAIProvider } from "./openai";
 
 export interface JsonSchema {
@@ -46,9 +47,9 @@ export interface Provider {
   turn(request: TurnRequest, handlers: TurnHandlers): Promise<Turn>;
   /** One short, tool-free answer. */
   complete(system: string, prompt: string, signal: AbortSignal): Promise<string>;
-  models(): Promise<string[]>;
+  models(): Promise<ModelInfo[]>;
 }
 
 export function createProvider(config: ProviderConfig, key: string | null): Provider {
-  return config.kind === "anthropic" ? new AnthropicProvider(config, key) : new OpenAIProvider(config, key);
+  return config.kind === "anthropic" ? new AnthropicProvider(config, key) : config.id === "ollama" ? new OllamaProvider(config, key) : new OpenAIProvider(config, key);
 }
