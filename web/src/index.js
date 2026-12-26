@@ -1,9 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
+import { icon } from "./icon.js";
 
 const MAX_BODY = 8_000_000, MAX_WAITING = 8_000_000, PIECE = 256 * 1024, OWN = "/__umbra/";
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const digest = async (text) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+let logo;
+const MANIFEST = { id: "/", name: "Umbra", short_name: "Umbra", start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }] };
 
 export default { fetch: (request, env) => env.MAC.get(env.MAC.idFromName("mac")).fetch(request) };
 
@@ -18,6 +22,8 @@ export class Mac extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    // Drawn here and not above, where the free plan allows very little computing.
+    if (/^\/(icon|apple-touch-icon(-\d+x\d+)?(-precomposed)?)\.png$|^\/favicon\.ico$/.test(url.pathname)) return new Response(logo ??= await icon(), { headers: { "content-type": "image/png", "cache-control": "public, max-age=3600" } });
     if (url.pathname === OWN + "status") {
       const owner = await this.ctx.storage.get("owner"), key = request.headers.get("x-umbra-key") ?? "";
       return json(200, { umbra: 1, claimed: !!owner, mine: !!owner && owner === hex(await digest(key)) });
@@ -90,15 +96,17 @@ export class Mac extends DurableObject {
   webSocketError() { if (!this.mac()) this.fail(); }
 
   async absent(request) {
-    if (new URL(request.url).pathname.startsWith("/api/")) return json(503, { error: "Your Mac cannot be reached right now" });
+    const at = new URL(request.url).pathname;
+    if (at === "/app.webmanifest") return new Response(JSON.stringify(MANIFEST), { headers: { "content-type": "application/manifest+json", "cache-control": "no-store" } });
+    if (at.startsWith("/api/")) return json(503, { error: "Your Mac cannot be reached right now" });
     const owned = !!await this.ctx.storage.get("owner"), host = new URL(request.url).host.replace(/[^\w.:-]/g, "");
     const [title, text] = owned ? ["Your Mac does not answer", "It must be on and online, with Umbra open. This page tries again by itself."]
       : ["Now connect your Mac", `Open Umbra on your Mac, then Settings, iPhone, Anywhere: Cloudflare. Enter this address there:<br><code>${host}</code>`];
-    return new Response(PAGE.replaceAll("{title}", title).replace("{text}", () => text), { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+    return new Response(PAGE.replaceAll("{title}", title).replace("{text}", () => text), { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
   }
 }
 function frame(id, data) { const out = new Uint8Array(4 + data.length); new DataView(out.buffer).setUint32(0, id); out.set(data, 4); return out; }
 
-const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><meta http-equiv="refresh" content="8"><title>Umbra</title>
-<style>html{color-scheme:dark;background:#000}body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:10px;padding:28px;box-sizing:border-box;text-align:center;color:#a0a0b0;font:16px/1.55 -apple-system,system-ui,sans-serif}i{width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 68% 34%,#000 52%,#a78bfa 54%);margin-bottom:8px}h1{margin:0;color:#fff;font-size:21px}p{margin:0;max-width:34ch}code{display:inline-block;margin-top:12px;padding:8px 12px;border:1px solid #2a2a34;border-radius:8px;color:#a78bfa;font:14px ui-monospace,Menlo,monospace;user-select:all;overflow-wrap:anywhere}</style>
-<i></i><h1>{title}</h1><p>{text}</p></html>`;
+const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><meta http-equiv="refresh" content="8"><title>Umbra</title><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Umbra"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png"><link rel="manifest" href="/app.webmanifest">
+<style>html{color-scheme:dark;background:#000}body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:10px;padding:28px;box-sizing:border-box;text-align:center;color:#a0a0b0;font:16px/1.55 -apple-system,system-ui,sans-serif}img{border-radius:17px;margin-bottom:8px}h1{margin:0;color:#fff;font-size:21px}p{margin:0;max-width:34ch}code{display:inline-block;margin-top:12px;padding:8px 12px;border:1px solid #2a2a34;border-radius:8px;color:#a78bfa;font:14px ui-monospace,Menlo,monospace;user-select:all;overflow-wrap:anywhere}</style>
+<img src="/icon.png" width="76" height="76" alt=""><h1>{title}</h1><p>{text}</p></html>`;

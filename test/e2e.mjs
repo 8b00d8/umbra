@@ -575,6 +575,10 @@ scenarios.site = async (started) => {
   await page.locator(".chat-empty, .console").first().waitFor(); await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click();
   // before the Mac is connected the website says what to do
   const first = await fetch(url); assert.equal(first.status, 503); assert.match(await first.text(), /Now connect your Mac/); assert.equal((await fetch(`${url}api/hello`)).status, 503);
+  // its logo and app settings are there without the Mac, for a page that is put on the Home Screen early
+  for (const f of ["icon.png", "apple-touch-icon.png"]) { const res = await fetch(url + f); assert.equal(res.status, 200); assert.equal(res.headers.get("content-type"), "image/png"); assert.ok((await res.arrayBuffer()).byteLength > 2000); }
+  assert.equal((await (await fetch(`${url}app.webmanifest`)).json()).display, "standalone");
+  if (shots) { const b = await chromium.launch({ args: ["--no-proxy-server"] }), q = await (await b.newContext(devices["iPhone 15"])).newPage(); await q.goto(url); assert.ok(await q.evaluate(() => document.images[0].naturalWidth === 180)); await q.screenshot({ path: path.join(shots, "iphone-waiting.png") }); await b.close(); }
   await page.getByRole("tab", { name: "Anywhere: Cloudflare" }).click(); await page.getByLabel("Website address").fill(url); await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.locator(".pairing .address", { hasText: `localhost:${port + 1}` }).waitFor(); await shot("phone-cloud");
   // it now belongs to this Mac
