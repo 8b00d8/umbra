@@ -3,7 +3,7 @@ import type { GitStatus, Settings, Workspace } from "../shared/types";
 import { call } from "./api";
 import { toastError } from "./ui/overlays";
 
-export type SidebarView = "explorer" | "search" | "git";
+export type SidebarView = "chats" | "explorer" | "search" | "git";
 
 function persisted<T>(key: string, fallback: T): Signal<T> {
   let start = fallback;
@@ -18,8 +18,15 @@ export const settings = signal<Settings | null>(null);
 export const gitStatus = signal<GitStatus | null>(null);
 
 export const layout = {
-  view: persisted<SidebarView>("view", "explorer"),
-  sidebar: persisted("sidebar", true),
+  codeView: persisted<SidebarView>("view", "explorer"),
+  codeSidebar: persisted("sidebar", true),
+  aiView: persisted<SidebarView>("aiView", "chats"),
+  aiSidebar: persisted("aiSidebar", true),
+  /** AI layout: whether the workspace beside the chat is shown when it has something in it. */
+  stage: persisted("stage", true),
+  stageWidth: persisted("stageWidth", 620),
+  /** Claude Code's own screen is showing instead of the chat. */
+  claudeCode: persisted("claudeCode", false),
   chat: persisted("chat", true),
   bottom: persisted("bottom", false),
   preview: signal(false),
@@ -57,7 +64,11 @@ export async function updateSettings(patch: Partial<Settings>): Promise<boolean>
   try { settings.value = await call("settings:set", patch); return true; } catch (error) { toastError(error); return false; }
 }
 
-export const showView = (view: SidebarView) => batch(() => {
-  if (layout.sidebar.value && layout.view.value === view) layout.sidebar.value = false;
-  else { layout.view.value = view; layout.sidebar.value = true; }
-});
+export const aiLayout = computed(() => settings.value?.layout !== "code");
+/** Each layout remembers its own sidebar. */
+export const sidebar = {
+  get open() { return aiLayout.value ? layout.aiSidebar : layout.codeSidebar; },
+  get view() { return aiLayout.value ? layout.aiView : layout.codeView; },
+};
+export const openView = (view: SidebarView) => batch(() => { sidebar.view.value = view; sidebar.open.value = true; });
+export const showView = (view: SidebarView) => { if (sidebar.open.value && sidebar.view.value === view) sidebar.open.value = false; else openView(view); };

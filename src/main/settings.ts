@@ -20,6 +20,8 @@ export const DEFAULTS: Settings = {
   tabSize: 2,
   wordWrap: false,
   minimap: false,
+  layout: "ai",
+  profiles: {},
   recents: [],
 };
 
@@ -65,6 +67,10 @@ function pick(input: Record<string, any>): Partial<Settings> {
     if (typeof value === "number" && !Number.isFinite(value)) continue;
     if (key === "providers") {
       out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind));
+    } else if (key === "profiles") {
+      out[key] = Object.fromEntries(Object.entries(value).filter(([, p]: [string, any]) => typeof p?.instructions === "string" && typeof p?.memory === "string").map(([id, p]: [string, any]) => [id, { instructions: p.instructions.slice(0, 8000), memory: p.memory.slice(-8000) }]));
+    } else if (key === "layout") {
+      out[key] = value === "code" ? "code" : "ai";
     } else out[key] = value;
   }
   return out as Partial<Settings>;

@@ -6,6 +6,8 @@ export interface Api {
   "ws:open"(path: string): T.Workspace;
   "ws:current"(): T.Workspace | null;
   "ws:close"(): void;
+  /** Opens Umbra's own folder, for chatting without a project. */
+  "ws:home"(): T.Workspace;
 
   "fs:list"(dir: string): T.Entry[];
   "fs:read"(path: string): T.FileData;
@@ -17,6 +19,8 @@ export interface Api {
   "fs:import"(sources: string[], targetDir: string): string[];
   "fs:reveal"(path: string): void;
   "fs:files"(): string[];
+  /** An image as a data: URL, including one the AI has only proposed. */
+  "fs:image"(path: string): string;
   "fs:search"(options: T.SearchOptions): T.SearchResult;
   "fs:replace"(options: T.SearchOptions, replacement: string, paths: string[]): T.ReplaceResult;
 
@@ -53,11 +57,19 @@ export interface Api {
   "ai:send"(request: T.ChatRequest): void;
   "ai:continue"(): void;
   "ai:cancel"(): void;
-  "ai:reset"(): void;
   "ai:approve"(id: string, decision: T.ApprovalDecision): void;
   "ai:models"(provider: string): T.ModelInfo[];
   "ai:test"(provider: string): string;
   "ai:complete"(path: string, before: string, after: string): string;
+  "chats:list"(): T.ChatMeta[];
+  /** Switches to an AI and returns its most recent chat. */
+  "chats:enter"(provider: string): T.ChatView;
+  "chats:open"(id: string): T.ChatView;
+  "chats:new"(): T.ChatView;
+  "chats:delete"(id: string): void;
+  "ui:result"(id: string, ok: boolean, text: string): void;
+  "claude:status"(): T.ClaudeCodeStatus;
+  "claude:start"(cols: number, rows: number, resume: boolean): { id: string };
   "changes:list"(): T.Change[];
   "changes:content"(id: string): T.ChangeContent;
   "changes:apply"(ids: string[]): T.Change[];
@@ -71,14 +83,15 @@ export interface Api {
 export type Channel = keyof Api;
 
 export const CHANNELS: Channel[] = [
-  "ws:pick", "ws:open", "ws:current", "ws:close",
-  "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:search", "fs:replace",
+  "ws:pick", "ws:open", "ws:current", "ws:close", "ws:home",
+  "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:image", "fs:search", "fs:replace",
   "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
   "git:createBranch", "git:deleteBranch", "git:log", "git:sync", "git:suggestMessage",
   "term:create", "term:write", "term:resize", "term:kill",
   "preview:start", "preview:external",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
-  "ai:send", "ai:continue", "ai:cancel", "ai:reset", "ai:approve", "ai:models", "ai:test", "ai:complete",
+  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:test", "ai:complete",
+  "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];
@@ -91,6 +104,9 @@ export interface Events {
   "term:exit": { id: string; code: number };
   "ai:event": T.AgentEvent;
   "changes:updated": T.Change[];
+  "chats:changed": T.ChatMeta[];
+  "settings:changed": T.Settings;
+  "ui:action": { id: string; action: T.UiAction };
   "ws:changed": T.Workspace | null;
   "menu": string;
   "app:saveAllAndClose": null;
@@ -98,7 +114,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "settings:changed", "ui:action", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

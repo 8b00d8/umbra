@@ -1,6 +1,6 @@
 # Umbra
 
-A dark, AI-native code editor for macOS (Apple Silicon first), built with Electron, TypeScript, Preact, Monaco and xterm.js.
+A dark app for working with AI, on macOS (Apple Silicon first), built with Electron, TypeScript, Preact, Monaco and xterm.js.
 
 ## Run it
 
@@ -19,7 +19,19 @@ npm run package:mac
 
 The app is signed ad hoc, not notarized. A copy you build yourself opens normally. A copy that was downloaded is blocked by Gatekeeper until you choose **System Settings → Privacy & Security → Open Anyway**. Distributing it to other people needs an Apple Developer ID; set `mac.identity` in `electron-builder.json`, turn on `hardenedRuntime`, and add notarization.
 
-## Connect an AI provider
+## The AI is the app
+
+The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Code** at the top of the window switches to a classic editor layout (⇧⌘L).
+
+- **Every AI can operate the app.** It can open files and pictures, look at what is open, show the web preview, show or hide panels, close tabs and switch layouts. It is told what really happened, including when something did not work.
+- **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.
+- **No project needed.** Pick an AI on the first screen and Umbra uses a folder named `Umbra` in your home folder.
+
+### Claude Code
+
+Claude Code has its own screen. It is your own installed `claude` program, signed in with your own Claude account, so it needs no API key. Umbra gives it the same controls through a small MCP server that only listens on your computer and needs a token that changes on every start. Those controls are pre-approved; everything else follows your Claude Code permissions, and its edits are written directly instead of going through Umbra's review list. Umbra never reads its sign-in. If it is missing, the screen offers Anthropic's install command.
+
+## Connect the other AIs
 
 Open **Settings** (⌘,), choose a provider, and paste its key.
 
@@ -38,11 +50,13 @@ Keys are encrypted with a key in the macOS Keychain. macOS may ask for permissio
 
 ## How AI edits work
 
-1. The assistant reads and searches the project, then proposes edits. Proposals are held in memory, not on disk.
+1. The AI reads and searches the project, then proposes edits. Proposals are held in memory, not on disk.
 2. You review diffs and accept or reject each file, or all at once. An edit is refused if the file changed in the meantime or has unsaved edits, and accepted edits can be undone.
 3. Every shell command needs approval. Reading files that usually hold secrets (`.env`, keys) needs approval too.
 
-"Write immediately" mode skips step 2 except for files matching the protected patterns in Settings. Chats and unreviewed edits are not kept after you quit.
+"Write immediately" mode skips step 2 except for files matching the protected patterns in Settings. Unreviewed edits are not kept after you quit.
+
+Chats are saved as plain files in the app's own folder (`~/Library/Application Support/Umbra/chats`), readable only by your user account. Contents of files that usually hold secrets are left out, but anything else in a chat, such as command output or a key you type yourself, is stored as it is. Deleting a chat removes its file.
 
 Approved commands run with your full user permissions; there is no sandbox. Read them before you allow them.
 
@@ -59,7 +73,7 @@ npm run test:e2e
 ```
 src/shared/    Types and the typed IPC contract
 src/main/      Privileged process: files, Git, terminal, preview server, settings
-src/main/ai/   Agent loop, tools, staged changes, provider adapters
+src/main/ai/   Agent loop, tools, app controls, saved chats, staged changes, provider adapters
 src/preload/   The only bridge between the two processes (allow-listed channels)
 src/renderer/  Interface: editor, chat, panels, styles
 ```

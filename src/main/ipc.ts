@@ -1,5 +1,10 @@
 import { dialog, ipcMain, shell } from "electron";
 import { CHANNELS, type Api, type Envelope } from "../shared/ipc";
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { imageSource } from "./ai/app-tools";
+import { findClaude } from "./claude-code";
 import type { App, Project } from "./main";
 import { UserError, messageOf } from "./errors";
 import { replaceAll, search } from "./search";
@@ -25,6 +30,12 @@ export function registerIpc(app: App, origin: string): void {
     "ws:current": () => app.project?.ws.info ?? null,
     "ws:close": () => { app.closeProject(); app.window.setTitle("Umbra"); app.emit("ws:changed", null); },
 
+    "ws:home": () => {
+      const home = path.join(process.env.UMBRA_HOME ?? os.homedir(), "Umbra");
+      mkdirSync(home, { recursive: true });
+      return app.open(home).info;
+    },
+
     "fs:list": (dir) => project().ws.list(dir),
     "fs:read": (p) => project().ws.read(p),
     "fs:write": (p, content, mtime) => project().ws.write(p, content, mtime),
@@ -33,6 +44,7 @@ export function registerIpc(app: App, origin: string): void {
     "fs:trash": async (p) => { await shell.trashItem(await project().ws.resolveForDelete(p)); },
     "fs:import": (sources, dir) => project().ws.import(sources, dir),
     "fs:reveal": async (p) => { shell.showItemInFolder(await project().ws.resolve(p)); },
+    "fs:image": (p) => imageSource(project().ws, project().changes, p),
     "fs:files": () => project().ws.files(),
     "fs:search": (options) => search(project().ws, options),
     "fs:replace": (options, replacement, paths) => replaceAll(project().ws, options, replacement, paths),
@@ -73,19 +85,21 @@ export function registerIpc(app: App, origin: string): void {
     },
 
     "settings:get": () => app.settings.get(),
-    "settings:set": (patch) => app.settings.set(patch),
+    "settings:set": (patch) => {
+      if (patch.activeProvider && patch.activeProvider !== app.settings.get().activeProvider && app.project?.agent.busy) throw new UserError("The AI is still working. Stop it before switching to another one.");
+      return app.settings.set(patch);
+    },
     "keys:state": () => Object.fromEntries(app.settings.get().providers.map((p) => [p.id, app.keys.state(p)])),
     "keys:set": (id, key) => { app.settings.provider(id); return app.keys.set(id, key); },
     "keys:clear": (id) => app.keys.clear(id),
     "keys:secure": () => app.keys.secure(),
 
     "ai:send": (request) => {
-      if (project().agent.busy) throw new UserError("The assistant is still working");
-      background(project().agent.send(request));
+      if (project().agent.busy) throw new UserError("The AI is still working");
+      background(app.send(request));
     },
     "ai:continue": () => background(project().agent.continue()),
     "ai:cancel": () => project().agent.cancel(),
-    "ai:reset": () => project().agent.reset(),
     "ai:approve": (id, decision) => project().agent.decide(id, decision),
     "ai:models": (id) => app.provider(id).models(),
     "ai:test": async (id) => (await app.provider(id).complete("Reply with the single word OK.", "Connection test", AbortSignal.timeout(60000))).trim().slice(0, 100),
@@ -98,6 +112,27 @@ export function registerIpc(app: App, origin: string): void {
           `File: ${p}\n\n${before}<CURSOR>${after}`, AbortSignal.any([mine.signal, AbortSignal.timeout(20000)]));
         return text.replace(/^```[^\n]*\n/, "").replace(/\n?```\s*$/, "");
       } catch (error) { if (mine.signal.aborted) return ""; throw error; }
+    },
+    "chats:list": () => app.project?.chats.list() ?? [],
+    "chats:enter": (provider) => {
+      app.settings.provider(provider);
+      if (project().agent.busy) throw new UserError("The AI is still working. Stop it first.");
+      app.settings.set({ activeProvider: provider });
+      return app.openChat(project().chats.latest(provider)?.id ?? null);
+    },
+    "chats:open": (id) => app.openChat(id),
+    "chats:new": () => { project().agent.cancel(); project().agent.load(); return app.openChat(null); },
+    "chats:delete": (id) => {
+      const p = project();
+      if (p.chat?.meta.id === id) { p.agent.cancel(); p.agent.load(); app.openChat(null); }
+      p.chats.remove(id);
+      app.emit("chats:changed", p.chats.list());
+    },
+    "ui:result": (id, ok, text) => app.ui.settle(id, ok, text),
+    "claude:status": () => ({ path: findClaude() }),
+    "claude:start": async (cols, rows, resume) => {
+      const root = project().ws.root;
+      return { id: app.terminals.create(root, cols, rows, await app.claude.command(resume)).id };
     },
     "changes:list": () => app.project?.changes.list() ?? [],
     "changes:content": (id) => project().changes.content(id),

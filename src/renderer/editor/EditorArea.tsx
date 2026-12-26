@@ -56,7 +56,7 @@ function CodeEditor() {
     };
     editor.onDidChangeCursorSelection(report);
     editor.onDidChangeModel(report);
-    for (const [id, label, order] of [["ai.selection", "Ask Assistant About This", 1], ["ai.explain", "Explain", 2], ["ai.fix", "Fix Problems", 3], ["ai.refactor", "Refactor", 4], ["ai.improve", "Suggest Improvements", 5]] as const)
+    for (const [id, label, order] of [["ai.selection", "Ask the AI About This", 1], ["ai.explain", "Explain", 2], ["ai.fix", "Fix Problems", 3], ["ai.refactor", "Refactor", 4], ["ai.improve", "Suggest Improvements", 5]] as const)
       editor.addAction({ id, label, contextMenuGroupId: "0_ai", contextMenuOrder: order, run: () => run(id) });
     return () => { live.editor = null; cursor.value = null; editor.dispose(); };
   }, []);
@@ -149,7 +149,7 @@ function DiffView({ tab }: { tab: Extract<Tab, { kind: "git-diff" | "change" }> 
 export const diffRefresh = signal(0);
 
 function Placeholder() {
-  const rows: [string, string, string][] = [["Go to file", "Mod+P", "palette.files"], ["All commands", "Mod+Shift+P", "palette.commands"], ["Search project", "Mod+Shift+F", "view.search"], ["Ask the assistant", "Mod+K", "ai.selection"], ["Terminal", "Mod+J", "view.terminal"]];
+  const rows: [string, string, string][] = [["Go to file", "Mod+P", "palette.files"], ["All commands", "Mod+Shift+P", "palette.commands"], ["Search project", "Mod+Shift+F", "view.search"], ["Ask the AI", "Mod+K", "ai.selection"], ["Terminal", "Mod+J", "view.terminal"]];
   return <div class="placeholder"><Mark /><div class="hints">{rows.map(([label, key, id]) => <button onClick={() => run(id)}><span>{label}</span><kbd>{keys(key)}</kbd></button>)}</div></div>;
 }
 export function Mark({ size = 56 }: { size?: number }) {

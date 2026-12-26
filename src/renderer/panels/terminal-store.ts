@@ -24,11 +24,33 @@ export function newTerminal(): Promise<Session> { return creating ??= create().f
 const early = new Map<string, string>();
 
 async function create(): Promise<Session> {
+  const session = await open((cols, rows) => call("term:create", cols, rows));
+  sessions.value = [...sessions.value, session];
+  activeSession.value = session.id;
+  return session;
+}
+
+/** Claude Code's own session, shown in the AI area and not among the terminals. */
+export const claudeSession = signal<Session | null>(null);
+export async function startClaude(resume: boolean): Promise<void> {
+  stopClaude();
+  claudeSession.value = await open(async (cols, rows) => ({ ...await call("claude:start", cols, rows, resume), shell: "Claude Code" }));
+}
+export function stopClaude(): void {
+  const s = claudeSession.value;
+  if (!s) return;
+  claudeSession.value = null;
+  if (!s.exited) void call("term:kill", s.id);
+  s.exited = true; s.term.dispose(); s.element.remove();
+}
+const find = (id: string) => sessions.value.find((x) => x.id === id) ?? (claudeSession.value?.id === id ? claudeSession.value : undefined);
+
+async function open(start: (cols: number, rows: number) => Promise<{ id: string; shell: string }>): Promise<Session> {
   const term = new Terminal({ theme, fontFamily: '"JetBrains Mono Variable", Menlo, monospace', fontSize: Math.max(10, (settings.value?.fontSize ?? 13) - 1), lineHeight: 1.25, cursorBlink: true, cursorStyle: "bar", scrollback: 10000, macOptionIsMeta: false, allowProposedApi: false });
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon((_e, url) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/.test(url) ? previewUrl(url.replace("0.0.0.0", "localhost")) : void attempt(() => call("preview:external", url))));
-  const { id, shell } = await call("term:create", 80, 24);
+  const { id, shell } = await start(80, 24);
   const element = document.createElement("div");
   element.className = "term";
   const session: Session = { id, title: shell, term, fit, element, exited: false };
@@ -41,20 +63,24 @@ async function create(): Promise<Session> {
     if (!isMac && e.ctrlKey && e.shiftKey && e.code === "KeyC") { void navigator.clipboard.writeText(term.getSelection()); e.preventDefault(); return false; }
     return true;
   });
-  sessions.value = [...sessions.value, session];
-  activeSession.value = id;
   const waiting = early.get(id);
   if (waiting) { term.write(waiting); early.delete(id); }
   return session;
 }
 on("term:data", ({ id, data }) => {
-  const s = sessions.value.find((x) => x.id === id);
+  const s = find(id);
   if (s) s.term.write(data); else early.set(id, (early.get(id) ?? "") + data);
 });
 on("term:exit", ({ id, code }) => {
-  const s = sessions.value.find((x) => x.id === id);
+  const s = find(id);
   if (!s) return;
   s.exited = true;
+  if (s === claudeSession.value) {
+    if (code === 0) { stopClaude(); return; }
+    s.term.write(`\r\n\x1b[31mClaude Code stopped with code ${code}.\x1b[0m\r\n`);
+    claudeSession.value = { ...s };
+    return;
+  }
   if (code === 0) { closeTerminal(id); return; }
   s.term.write(`\r\n\x1b[31mThe shell exited with code ${code}.\x1b[0m\r\n`);
   sessions.value = [...sessions.value];
@@ -70,14 +96,17 @@ export function closeTerminal(id: string): void {
   if (!sessions.value.length) layout.bottom.value = false;
 }
 export function disposeTerminals(): void {
+  stopClaude();
   for (const s of sessions.value) { s.exited = true; s.term.dispose(); s.element.remove(); }
   sessions.value = []; activeSession.value = null; early.clear();
 }
-export async function runInTerminal(command: string): Promise<void> {
+export function showTerminal(): void { layout.bottom.value = true; layout.stage.value = true; }
+/** Types a command into the terminal and, unless told otherwise, runs it. */
+export async function runInTerminal(command: string, enter = true): Promise<void> {
   if (!workspace.value) return;
-  layout.bottom.value = true;
+  showTerminal();
   const current = sessions.value.find((s) => s.id === activeSession.value && !s.exited);
   const s = current ?? await newTerminal();
-  await call("term:write", s.id, command + "\r");
+  await call("term:write", s.id, command + (enter ? "\r" : ""));
   s.term.focus();
 }

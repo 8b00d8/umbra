@@ -3,10 +3,11 @@ import { test } from "node:test";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import type { AgentEvent, ApprovalDecision, ProviderConfig, Settings } from "../src/shared/types";
+import type { AgentEvent, ApprovalDecision, ProviderConfig, Settings, UiAction } from "../src/shared/types";
 import { closeMatch } from "../src/main/ai/tools";
-import { Agent, announcesStep, asksLocation } from "../src/main/ai/agent";
+import { Agent, announcesStep, asksLocation, obviousTool } from "../src/main/ai/agent";
 import { ChangeStore, countLines } from "../src/main/ai/changes";
+import { forDisk } from "../src/main/ai/chats";
 import { callsInText } from "../src/main/ai/openai";
 import { createProvider, type Provider } from "../src/main/ai/provider";
 import { Git } from "../src/main/git";
@@ -19,17 +20,19 @@ const config = (kind: "openai" | "anthropic", baseUrl: string): ProviderConfig =
 async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; decide?: ApprovalDecision; dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
   const ws = new Workspace(tempDir(o.files ?? { "a.txt": "hello\nworld\n" }));
   const server = await fakeServer(handlers), kind = o.kind ?? "openai";
-  const events: AgentEvent[] = [];
+  const events: AgentEvent[] = [], ui: UiAction[] = [], notes: string[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => DEFAULTS.protectedPatterns, isDirty: (p) => o.dirty?.includes(p) ?? false, trash: async (abs) => rmSync(abs), onUpdate: () => {} });
   const agent: Agent = new Agent({
     ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review" }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
+    identity: () => ({ name: "Testy", instructions: "Be brief.", memory: "- Likes tea" }), remember: (n) => { notes.push(n); },
+    ui: async (a) => { ui.push(a); if (a.type === "control" && a.target === "gone") throw new Error("No tab is open for gone"); return "Shown."; },
     provider: () => createProvider(config(kind, server.url), "key"),
     emit: (e) => { events.push(e); if (e.type === "approval") { o.onApproval?.(changes); } if (e.type === "approval") setImmediate(() => agent.decide(e.approval.id, o.decide ?? "allow")); },
   });
   const end = () => events.findLast((e) => e.type === "end") as Extract<AgentEvent, { type: "end" }>;
   const ask = (text: string, mode: "agent" | "ask" = "agent") => agent.send({ text, mode, attachments: [] });
   const disk = (f: string) => existsSync(path.join(ws.root, f)) ? readFileSync(path.join(ws.root, f), "utf8") : null;
-  return { ws, server, events, changes, agent, end, ask, disk, tool: (id: string) => events.find((e) => e.type === "tool-end" && e.id === id) as Extract<AgentEvent, { type: "tool-end" }> };
+  return { ui, notes, ws, server, events, changes, agent, end, ask, disk, tool: (id: string) => events.find((e) => e.type === "tool-end" && e.id === id) as Extract<AgentEvent, { type: "tool-end" }> };
 }
 const edit = (from: string, to: string, p = "a.txt") => ({ path: p, old_text: from, new_text: to });
 
@@ -174,7 +177,7 @@ test("open_file opens real files and never guesses silently", async () => {
   const t = await setup([LS("1", "open_file", { path: "app.js" }), LS("2", "open_file", { path: "src/app.js", line: "2" }), LS("3", "read_file", { path: "/etc/passwd" }), openaiText("ok")], { files: { "src/app.js": "a\nb\n" } });
   await t.ask("go to app");
   assert.equal(t.tool("1").status, "error"); assert.match(t.tool("1").summary, /Did you mean src\/app\.js\?/);
-  assert.deepEqual(t.events.filter((e) => e.type === "open-file"), [{ type: "open-file", path: "src/app.js", line: 2 }]);
+  assert.deepEqual(t.ui, [{ type: "open-file", path: "src/app.js", line: 2 }]);
   assert.match(t.tool("3").summary, /outside the open folder/); t.server.close();
 });
 test("list_files accepts folder names", async () => {
@@ -264,4 +267,35 @@ test("a local model that only announces an edit is told to make it, and the user
   await t.ask("change it"); assert.equal(t.changes.pending().length, 1); assert.ok(!t.events.some((e) => e.type === "notice")); t.server.close();
   const u = await setup([openaiText("I will edit a.txt now."), openaiText("I will edit a.txt now.")], { local: true });
   await u.ask("change it"); assert.ok(u.events.some((e) => e.type === "notice" && /No file was changed/.test(e.text))); assert.equal(u.server.requests.length, 2); u.server.close();
+});
+
+test("each AI knows who it is, and its instructions stay fixed for the whole chat", async () => {
+  const t = await setup([LS("1", "remember", { note: " Likes\n blue " }), openaiText("ok"), openaiText("ok")]);
+  await t.ask("hi"); await t.ask("more");
+  const [system, first] = t.server.requests[0]!.body.messages;
+  assert.match(system.content, /live[s]? inside Umbra/); for (const part of ["appear as Testy", "Be brief.", "Likes tea"]) assert.ok(first.content.includes(part), part);
+  assert.deepEqual(t.notes, ["Likes blue"]); const later = t.server.requests[2]!.body.messages;
+  assert.equal(later[1].content, first.content); assert.doesNotMatch(later.at(-1).content, /about_you/); t.server.close();
+});
+test("an AI is told when the window did not do what it asked", async () => {
+  const t = await setup([LS("1", "control_app", { action: "close_tab", target: "gone" }), LS("2", "show_image", { path: "s.svg", caption: "Sun" }), openaiText("ok")], { files: { "s.svg": "<svg/>" } });
+  await t.ask("x");
+  assert.equal(t.tool("1").status, "error"); assert.match(t.tool("1").summary, /No tab is open/);
+  assert.deepEqual(t.events.filter((e) => e.type === "image"), [{ type: "image", path: "s.svg", caption: "Sun" }]); t.server.close();
+});
+test("loading a saved chat continues it, and secrets it read are not in what is saved", async () => {
+  const t = await setup([LS("1", "read_file", { path: ".env" }), openaiText("ok"), openaiText("fresh"), openaiText("again")], { files: { ".env": "K=TOPSECRET\n" } });
+  await t.ask("read it"); assert.ok(JSON.stringify(t.server.requests[1]!.body).includes("TOPSECRET"));
+  const saved = forDisk(t.agent.messages); assert.ok(!JSON.stringify(saved).includes("TOPSECRET"));
+  t.agent.load(); await t.ask("new"); assert.equal(t.server.requests[2]!.body.messages.length, 2);
+  t.agent.load(saved); await t.ask("go on"); const m = t.server.requests[3]!.body.messages;
+  assert.deepEqual(m.map((x: any) => x.role), ["system", "user", "assistant", "tool", "assistant", "user"]); assert.match(m[3].content, /not stored/); t.server.close();
+});
+test("plain requests lead a local model to the right tool, others stay open", async () => {
+  for (const q of ["what tabs are open?", "What is open in the app right now?", "what's open", "what do you see?", "Which tabs do I have open"]) assert.equal(obviousTool(q), "control_app", q);
+  for (const q of ["remember that I like tea", "Please remember my name is Sam"]) assert.equal(obviousTool(q), "remember", q);
+  for (const q of ["what tabs are open and close them", "do you remember me?", "what is open source?", "open the file", "what do you see in app.js?"]) assert.equal(obviousTool(q), null, q);
+  assert.equal(obviousTool("where are you?"), "list_files");
+  const t = await setup([LS("1", "control_app", { action: "look" }), openaiText("a.txt is open")], { local: true }); await t.ask("what tabs are open?");
+  assert.deepEqual(t.server.requests[0]!.body.tools.map((x: any) => x.function.name), ["control_app"]); assert.equal(t.server.requests[1]!.body.tools, undefined); assert.equal(t.end().reason, "done"); t.server.close();
 });

@@ -2,11 +2,17 @@ import { app, BrowserWindow, dialog, net, protocol, safeStorage, shell, session 
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { applyEvent } from "../shared/chat";
 import type { Events, EventName } from "../shared/ipc";
+import type { AgentEvent, ChatRequest, ChatView } from "../shared/types";
 import { Agent } from "./ai/agent";
+import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
+import { ChatStore, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
-import { messageOf } from "./errors";
+import { validate } from "./ai/tools";
+import { ClaudeCodeLink } from "./claude-code";
+import { messageOf, UserError } from "./errors";
 import { loadShellPath } from "./exec";
 import { Git } from "./git";
 import { registerIpc } from "./ipc";
@@ -14,6 +20,7 @@ import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
 import { KeyStore, SettingsStore, isLocal } from "./settings";
 import { Terminals } from "./terminal";
+import { UiBridge } from "./ui-bridge";
 import { watchFolder } from "./watcher";
 import { Workspace } from "./workspace";
 
@@ -22,7 +29,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 if (process.env.UMBRA_USER_DATA) app.setPath("userData", process.env.UMBRA_USER_DATA);
 
 /** Everything that belongs to one open folder; replaced as a unit when another folder is opened. */
-export interface Project { ws: Workspace; git: Git; changes: ChangeStore; agent: Agent; preview: PreviewServer; dispose(): void }
+export interface Project { ws: Workspace; git: Git; changes: ChangeStore; agent: Agent; preview: PreviewServer; chats: ChatStore; chat: Chat | null; dispose(): void }
 
 export class App {
   window!: BrowserWindow;
@@ -40,6 +47,46 @@ export class App {
 
   emit<E extends EventName>(event: E, payload: Events[E]): void {
     if (this.window && !this.window.isDestroyed()) this.window.webContents.send(event, payload);
+  }
+
+  readonly ui = new UiBridge((request) => this.emit("ui:action", request));
+  readonly claude = new ClaudeCodeLink(app.getPath("userData"), APP_TOOLS, async (name, input) => {
+    const project = this.project, tool = APP_TOOLS.find((t) => t.name === name);
+    if (!project) throw new UserError("No folder is open");
+    if (!tool) throw new UserError(`There is no tool named "${name}"`);
+    const problem = validate(input, tool.schema);
+    if (problem) throw new UserError(problem);
+    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action) });
+  });
+
+  /** The conversation that is open, as the window shows it. */
+  view(): ChatView { const chat = this.project?.chat; return { meta: chat ? { ...chat.meta } : null, items: chat?.items ?? [] }; }
+  /** Makes a saved chat, or a new empty one, the current conversation of its AI. */
+  openChat(id: string | null): ChatView {
+    const p = this.project;
+    if (!p) throw new UserError("Open a folder first");
+    if (p.agent.busy) throw new UserError("The AI is still working. Stop it first.");
+    const chat = id ? p.chats.load(id) : null;
+    if (chat && this.settings.get().providers.some((x) => x.id === chat.meta.provider)) this.settings.set({ activeProvider: chat.meta.provider });
+    p.chat = chat;
+    p.agent.load(chat?.history);
+    return this.view();
+  }
+  async send(request: ChatRequest): Promise<void> {
+    const p = this.project!;
+    p.chat ??= p.chats.create(this.settings.get().activeProvider, request.text);
+    // The window only shows which lines were attached; their text belongs to the model's side.
+    p.chat.items.push({ kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a) });
+    await p.agent.send(request);
+  }
+  /** Keeps the saved copy in step with what the window shows. */
+  private record(p: Project, event: AgentEvent): void {
+    if (!p.chat) return;
+    applyEvent(p.chat.items, event);
+    if (event.type !== "end" && event.type !== "tool-end") return;
+    p.chat.history = p.agent.messages;
+    try { p.chats.save(p.chat); this.emit("chats:changed", p.chats.list()); }
+    catch (error) { this.emit("app:error", `This chat could not be saved: ${messageOf(error)}`); }
   }
 
   provider(id?: string) {
@@ -60,14 +107,29 @@ export class App {
     });
     const agent = new Agent({
       ws, git, changes, settings: () => this.settings.get(), provider: () => this.provider(), local: () => isLocal(this.settings.provider()), dirtyFiles: () => this.dirty,
-      emit: (event) => { if (this.project?.agent === agent) this.emit("ai:event", event); },
+      emit: (event) => {
+        if (this.project?.agent !== agent) return;
+        this.record(this.project, event);
+        this.emit("ai:event", event);
+      },
+      identity: () => {
+        const p = this.settings.provider(), profile = this.settings.get().profiles[p.id];
+        const name = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.model ? `${p.model} (through ${p.name.replace(" (local)", "")})` : p.name;
+        return { name, instructions: profile?.instructions ?? "", memory: profile?.memory ?? "" };
+      },
+      remember: (note) => {
+        const { activeProvider: id, profiles } = this.settings.get(), old = profiles[id] ?? { instructions: "", memory: "" };
+        this.settings.set({ profiles: { ...profiles, [id]: { ...old, memory: `${old.memory.trim()}\n- ${note}`.trim() } } });
+        this.emit("settings:changed", this.settings.get());
+      },
+      ui: (action) => this.ui.request(action),
     });
     const unwatch = watchFolder(ws.root, {
       onFiles: (paths, bulk) => { this.emit("fs:changed", { paths, bulk }); preview.changed(paths, bulk); },
       onGit: () => this.emit("git:changed", null),
       onError: (message) => this.emit("app:error", message),
     });
-    this.project = { ws, git, changes, agent, preview, dispose: () => { unwatch(); agent.cancel(); preview.stop(); } };
+    this.project = { ws, git, changes, agent, preview, chats: new ChatStore(path.join(app.getPath("userData"), "chats"), ws.root), chat: null, dispose: () => { unwatch(); agent.load(); preview.stop(); } };
     const recents = [ws.root, ...this.settings.get().recents.filter((r) => r !== ws.root)].slice(0, 12);
     this.settings.set({ recents });
     this.window?.setTitle(`${ws.info.name} — Umbra`);
@@ -143,7 +205,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => main?.closeProject());
+  app.on("will-quit", () => { main?.closeProject(); main?.claude.stop(); });
   void app.whenReady().then(start);
 }
 

@@ -20,12 +20,12 @@ function project(files) {
   git("init", "-q", "-b", "main"); git("config", "user.name", "T"); git("config", "user.email", "t@example.com"); git("add", "-A"); git("commit", "-qm", "Initial commit");
   return dir;
 }
-async function launch(name, dir, settings = {}, onStart) {
+async function launch(name, dir, settings = {}, onStart, env = {}) {
   const data = temp("data");
-  writeFileSync(path.join(data, "settings.json"), JSON.stringify(settings));
+  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", ...settings }));
   const app = await _electron.launch({
     executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
-    env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash" },
+    env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash", ...env },
   });
   const page = await app.firstWindow();
   const problems = [];
@@ -56,7 +56,7 @@ const scenarios = {
     // open, highlight, cross-file types
     await row("src").click(); await row("app.ts").click();
     await page.locator(".view-line .mtk1, .view-line span[class*=mtk]").first().waitFor();
-    assert.ok(await page.locator(".view-line span[class*=mtk]").evaluateAll((els) => new Set(els.map((e) => getComputedStyle(e).color)).size) > 3, "syntax colours");
+    await until("syntax colours", () => page.locator(".view-line span[class*=mtk]").evaluateAll((els) => new Set(els.map((e) => getComputedStyle(e).color)).size > 3)); // the first paint is plain
     await page.getByRole("button", { name: /^1 error/ }).waitFor(); // number is not assignable to string, found through ./math
     await shot("editor");
     // edit, dirty, auto-indent, save
@@ -152,7 +152,7 @@ const scenarios = {
       calls(["read_file", { path: ".env" }]), say("I could not read it."),
       (res) => res.writeHead(400).end('{"error":{"message":"model exploded"}}'),
     ];
-    let loaded = "mock-1";
+    let loaded = "";
     const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.method === "GET") { const v = { "/v1/models": '{"data":[{"id":"mock-1"},{"id":"mock-2"}]}', "/api/v0/models": JSON.stringify({ data: ["mock-1", "mock-2"].map((id) => ({ id, type: "llm", state: id === loaded ? "loaded" : "not-loaded" })) }) }[q.url]; return r.writeHead(v ? 200 : 404).end(v); } bodies.push({ auth: q.headers.authorization, ...JSON.parse(b) }); (script.shift() ?? ((s) => s.writeHead(500).end()))(r); }); }).listen(0, "127.0.0.1");
     await new Promise((r) => ai.once("listening", r));
     const provider = { id: "mock", name: "Mock", kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "", effort: "medium" };
@@ -160,12 +160,12 @@ const scenarios = {
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     // no model yet: an honest failure
     await ask("hi"); await page.getByText("Choose a Mock model in Settings first.").waitFor();
-    await page.locator(".end").getByRole("button", { name: "Open Settings" }).click();
+    loaded = "mock-1"; await page.locator(".end").getByRole("button", { name: "Open Settings" }).click();
     await page.getByPlaceholder("Paste your key").fill("sk-test-key"); await page.getByRole("button", { name: "Save key" }).click(); await page.getByText(/Key (saved, encrypted|kept until you quit)/).first().waitFor();
     for (const f of ["settings.json", "keys.json"]) if (existsSync(path.join(data, f))) assert.ok(!readFileSync(path.join(data, f), "utf8").includes("sk-test-key"));
     // the loaded model was found and chosen without being asked for
-    await page.locator(".model", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
-    loaded = "mock-2"; await page.locator(".model").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model", { hasText: "mock-2" }).waitFor();
+    await page.locator(".model:not(.edits)", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
+    loaded = "mock-2"; await page.locator(".model:not(.edits)").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model:not(.edits)", { hasText: "mock-2" }).waitFor();
     await menu("ai.new");
     // coordinated edit across files, reviewed before anything is written
     await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "app.ts" }).click(); await page.locator(".view-line", { hasText: "total" }).first().waitFor();
@@ -184,7 +184,7 @@ const scenarios = {
     await page.locator(".code-link, code.file-link", { hasText: "src/math.ts:1" }).click(); await page.locator(".view-line", { hasText: "function sum" }).waitFor(); await shot("chat");
     await page.getByRole("button", { name: /2 written to disk/ }).click(); await page.getByRole("button", { name: "Undo src/math.ts" }).click(); await until("undo", () => read("src/math.ts").includes("function add"));
     // secrets need permission; declining is respected
-    await ask("what is my key?"); await page.getByText("Let the assistant read this file?").waitFor(); await page.getByRole("button", { name: "Don't allow" }).click(); await page.getByText("I could not read it.").waitFor(); assert.ok(!JSON.stringify(bodies).includes("TOPSECRET"));
+    await ask("what is my key?"); await page.getByText("Let Mock read this file?").waitFor(); await page.getByRole("button", { name: "Don't allow" }).click(); await page.getByText("I could not read it.").waitFor(); assert.ok(!JSON.stringify(bodies).includes("TOPSECRET"));
     await ask("again"); await page.getByText("model exploded").waitFor(); await page.getByRole("button", { name: "Try again" }).waitFor();
     script.push(calls(["open_file", { path: "src/app.ts" }]), say("Opened it.")); await ask("go to app"); await page.locator(".tab.active", { hasText: "app.ts" }).waitFor(); await page.getByText("Opened it.").waitFor();
     // AI commit message and grey inline suggestion
@@ -197,9 +197,71 @@ const scenarios = {
     return x;
   },
 
+  // The AI-first layout: every AI has its own space, and can operate the window.
+  async ai(started) {
+    const dir = project({ ...FILES, "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><circle cx="40" cy="40" r="36" fill="orange"/></svg>' }), bodies = [];
+    const ev = (...list) => (res) => { res.writeHead(200, { "content-type": "text/event-stream" }); for (const e of list) res.write(`data: ${JSON.stringify(e)}\n\n`); res.end("data: [DONE]\n\n"); };
+    const call = (name, args) => ev({ choices: [{ delta: { tool_calls: [{ index: 0, id: `c${bodies.length}`, function: { name, arguments: JSON.stringify(args) } }] } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    const say = (t) => ev({ choices: [{ delta: { content: t } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] });
+    const script = [];
+    const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { if (q.method === "GET") return r.writeHead(q.url === "/v1/models" ? 200 : 404).end('{"data":[{"id":"mock-1"}]}'); bodies.push(JSON.parse(b)); (script.shift() ?? ((s) => s.writeHead(500).end()))(r); }); }).listen(0, "127.0.0.1");
+    await new Promise((r) => ai.once("listening", r));
+    const provider = (id, name) => ({ id, name, kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "mock-1", effort: "medium" });
+    // a stand-in for the user's Claude Code: it uses the app's tools the way the real one does
+    const bin = temp("bin");
+    writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
+const fs = require("fs"), a = process.argv.slice(2), { url, headers } = JSON.parse(fs.readFileSync(a[a.indexOf("--mcp-config") + 1], "utf8")).mcpServers.umbra;
+const use = async (name, args) => (await (await fetch(url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()).result.content[0].text;
+(async () => { console.log("fake claude in " + process.cwd()); console.log(await use("open_file", { path: "README.md" })); console.log(await use("control_app", { action: "look" })); process.stdin.on("data", () => process.exit(0)); })();
+`, { mode: 0o755 });
+    const x = await launch("ai", dir, { layout: "ai", providers: [provider("one", "First AI"), provider("two", "Second AI")], activeProvider: "one" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, menu, until, shot } = x;
+    const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
+    const roster = (n) => page.locator(".roster button", { hasText: n }), last = () => bodies.at(-1).messages.at(-1).content;
+    // the chat is the app: nothing else is open until there is something to show
+    await page.locator(".chat-empty h1", { hasText: "First AI" }).waitFor(); assert.equal(await page.locator(".center").isVisible(), false); await page.waitForTimeout(400); await shot("ai-home");
+    // the AI opens a picture, a page and closes a tab; each result is what really happened
+    script.push(call("show_image", { path: "logo.svg", caption: "The logo" }), call("control_app", { action: "open_preview", target: "index.html" }), say("Here is the logo, and the page beside it.")); await ask("Show me the logo and the page");
+    await page.getByText("and the page beside it").waitFor(); await page.locator(".shot img").waitFor(); await page.locator(".tab.active", { hasText: "logo.svg" }).waitFor(); await page.locator(".checker img").waitFor();
+    assert.ok(await page.locator(".shot img").evaluate((i) => i.decode().then(() => i.naturalWidth === 80))); await page.frameLocator(".frame-host iframe").getByText("Preview one").waitFor(); await shot("ai-stage");
+    script.push(call("control_app", { action: "look" }), call("control_app", { action: "close_tab", target: "nothing.txt" }), call("control_app", { action: "close_tab", target: "logo" }), call("open_file", { path: "README.md" }), call("control_app", { action: "close_all_tabs" }), call("control_app", { action: "hide", target: "preview" }), say("All tidy.")); await ask("Tidy up"); await page.getByText("All tidy.").waitFor();
+    const results = bodies.at(-1).messages.filter((m) => m.role === "tool").map((m) => m.content).slice(-6);
+    assert.match(results[0], /Open tabs: logo\.svg \(picture\)[^]*Web preview: showing index\.html/); assert.match(results[1], /No tab is open for "nothing\.txt"/); assert.match(results[2], /Closed logo\.svg/); assert.match(results[4], /Closed 1 tab/); assert.match(results[5], /hidden now/);
+    assert.equal(await page.locator(".center").isVisible(), false);
+    script.push(call("remember", { note: "Likes orange" }), say("Noted.")); await ask("Remember I like orange"); await page.getByText("Noted.").waitFor();
+    script.push(call("control_app", { action: "show", target: "terminal" }), say("There.")); await ask("terminal please"); await page.getByText("There.", { exact: true }).waitFor(); await page.locator(".term .xterm-rows").waitFor();
+    await menu("view.terminal"); await until("terminal hidden", async () => !(await page.locator(".center").isVisible()));
+    // the other AI has a separate space
+    await roster("Second AI").click(); await page.locator(".chat-empty h1", { hasText: "Second AI" }).waitFor(); assert.equal(await page.locator(".chat-list li").count(), 0);
+    script.push(say("I am the second.")); await ask("Who are you?"); await page.getByText("I am the second.").waitFor(); assert.ok(!JSON.stringify(bodies.at(-1)).includes("orange"));
+    // coming back finds the chat, and it continues with its history
+    await roster("First AI").click(); await page.getByText("All tidy.").waitFor(); await page.locator(".chat-list li", { hasText: "Show me the logo" }).waitFor();
+    script.push(say("Still here.")); await ask("Are you there?"); await page.getByText("Still here.").waitFor(); assert.ok(bodies.at(-1).messages.some((m) => m.content?.includes?.("Show me the logo")));
+    // a new chat starts with what it was asked to remember
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByText("I remember 1 thing about you").waitFor();
+    script.push(say("Orange!")); await ask("My colour?"); await page.getByText("Orange!").waitFor(); assert.match(last(), /Likes orange/); await until("two chats", async () => await page.locator(".chat-list li").count() === 2); await shot("ai-chats");
+    await page.locator(".chat-list li", { hasText: "My colour?" }).hover(); await page.getByRole("button", { name: "Delete chat My colour?" }).click(); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list li").count() === 1);
+    // switching layouts keeps what is open
+    await page.locator(".roster .active").waitFor(); await menu("view.layout"); await page.locator(".body.code .editor").waitFor(); await menu("view.layout"); await page.locator(".body.ai").waitFor();
+    // Claude Code runs in its own screen and operates the same window
+    await roster("Claude Code").click(); await page.getByRole("button", { name: "Start Claude Code" }).click(); await page.locator(".tab.active", { hasText: "README.md" }).waitFor();
+    const term = () => page.locator(".claude-code .xterm-rows").innerText(); await until("claude output", async () => { const t = await term(); return t.includes("fake claude in") && t.includes("Opened README.md") && t.includes("Open tabs: README.md"); }); await shot("claude-code");
+    // leaving its screen does not stop it; when it ends, the start screen returns
+    await roster("First AI").click(); await page.locator(".composer").waitFor(); await roster("Claude Code").click(); await until("still running", async () => (await term()).includes("Opened README.md"));
+    await page.locator(".claude-code .term textarea, .claude-code textarea").first().focus(); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Continue last session" }).waitFor();
+    // everything is still there after a restart of the window
+    await page.reload(); await page.locator(".claude-code h1").waitFor(); await roster("First AI").click(); await page.locator(".chat-empty, .user").first().waitFor(); await page.locator(".chat-list li").click(); await page.getByText("Still here.").waitFor(); await page.locator(".shot img").waitFor();
+    await menu("settings.open"); await page.getByLabel(/What First AI remembers/).waitFor(); await page.waitForTimeout(300); await shot("ai-settings");
+    x.problems = x.problems.filter((p) => !/undefinedFn/.test(p));
+    ai.closeAllConnections(); ai.close();
+    return x;
+  },
+
   async welcome(started) {
-    const x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started), { page, app, shot } = x;
+    const home = temp("home"), x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started, { UMBRA_HOME: home }), { page, app, shot } = x;
     await page.getByRole("button", { name: /Open Folder/ }).waitFor(); await page.waitForTimeout(500); await shot("welcome");
+    // picking an AI is enough to start: it opens Umbra's own folder
+    await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".chat h2", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
+    await page.evaluate(() => window.umbra.invoke("ws:close", [])); await page.getByRole("button", { name: /Open Folder/ }).waitFor();
     const target = project({ "opened.txt": "yes" });
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, target);
     await page.getByRole("button", { name: /Open Folder/ }).click(); await page.locator(".tree-row", { hasText: "opened.txt" }).click(); await page.locator(".view-line", { hasText: "yes" }).waitFor();

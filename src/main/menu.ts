@@ -23,11 +23,11 @@ export function buildMenu(app: App): void {
       cmd("Command Palette…", "palette.commands", "CmdOrCtrl+Shift+P"), cmd("Go to File…", "palette.files", "CmdOrCtrl+P"), sep,
       cmd("Explorer", "view.explorer", "CmdOrCtrl+Shift+E"), cmd("Source Control", "view.git", "CmdOrCtrl+Shift+G"),
       cmd("Toggle Sidebar", "view.sidebar", "CmdOrCtrl+B"), cmd("Toggle Terminal", "view.terminal", "CmdOrCtrl+J"),
-      cmd("Toggle Preview", "view.preview", "CmdOrCtrl+Shift+V"), cmd("Toggle Assistant", "view.chat", "CmdOrCtrl+L"), sep,
+      cmd("Toggle Preview", "view.preview", "CmdOrCtrl+Shift+V"), cmd("Go to the AI", "view.chat", "CmdOrCtrl+L"), cmd("Switch AI / Code Layout", "view.layout", "CmdOrCtrl+Shift+L"), cmd("AIs and Chats", "view.chats"), cmd("Show or Hide the Workspace", "view.stage", "CmdOrCtrl+\\"), cmd("Claude Code", "claude.code"), sep,
       cmd("Zoom In Editor", "editor.zoomIn", "CmdOrCtrl+="), cmd("Zoom Out Editor", "editor.zoomOut", "CmdOrCtrl+-"),
       { role: "togglefullscreen" }, { role: "toggleDevTools" },
     ] },
-    { label: "Assistant", submenu: [
+    { label: "AI", submenu: [
       cmd("Ask About Selection", "ai.selection", "CmdOrCtrl+K"), cmd("New Chat", "ai.new", "CmdOrCtrl+Shift+N"), sep,
       cmd("Explain", "ai.explain"), cmd("Fix Problems", "ai.fix"), cmd("Refactor", "ai.refactor"), cmd("Suggest Improvements", "ai.improve"), sep,
       cmd("Accept All Changes", "ai.acceptAll"), cmd("Reject All Changes", "ai.rejectAll"),

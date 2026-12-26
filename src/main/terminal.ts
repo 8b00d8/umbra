@@ -8,15 +8,16 @@ export class Terminals {
   private all = new Map<string, pty.IPty>();
   constructor(private onData: (id: string, data: string) => void, private onExit: (id: string, code: number) => void) {}
 
-  create(cwd: string, cols: number, rows: number): { id: string; shell: string } {
-    const shell = userShell();
+  /** Starts the user's shell, or another program in its place. */
+  create(cwd: string, cols: number, rows: number, program?: { file: string; args: string[] }): { id: string; shell: string } {
+    const shell = program?.file ?? userShell();
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("ELECTRON_")) env[k] = v;
     Object.assign(env, { TERM_PROGRAM: "Umbra", COLORTERM: "truecolor" });
     if (!env.LANG) env.LANG = "en_US.UTF-8"; // Finder launches have no locale
     let term: pty.IPty;
     try {
-      term = pty.spawn(shell, process.platform === "darwin" ? ["-l"] : [], { name: "xterm-256color", cwd, cols: clamp(cols), rows: clamp(rows), env });
+      term = pty.spawn(shell, program?.args ?? (process.platform === "darwin" ? ["-l"] : []), { name: "xterm-256color", cwd, cols: clamp(cols), rows: clamp(rows), env });
     } catch (error) { throw new UserError(`Could not start ${shell}: ${(error as Error).message}`); }
     const id = randomUUID();
     this.all.set(id, term);

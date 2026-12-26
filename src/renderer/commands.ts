@@ -1,11 +1,10 @@
-import { batch } from "@preact/signals";
 import { call, isMac } from "./api";
-import { layout, settings, showView, updateSettings, workspace } from "./state";
+import { aiLayout, layout, openView, settings, showView, sidebar, updateSettings, workspace } from "./state";
 import { attempt, confirm, prompt, toast } from "./ui/overlays";
-import { activeTab, closeAll, closeTab, live, openFile, save, saveActive, saveAll, selection, show, activeId } from "./editor/tabs";
-import { pending, resolveChanges, newChat, askAbout } from "./chat/store";
+import { activeTab, closeAll, closeTab, hasStage, live, openFile, save, saveActive, saveAll, selection, show, activeId } from "./editor/tabs";
+import { focusRequest, pending, resolveChanges, newChat, askAbout } from "./chat/store";
 import { palette } from "./ui/palette-state";
-import { runInTerminal, newTerminal } from "./panels/terminal-store";
+import { runInTerminal, newTerminal, showTerminal } from "./panels/terminal-store";
 import { previewFile } from "./panels/preview-store";
 import { focusSearch } from "./panels/search-store";
 
@@ -17,16 +16,24 @@ const editorAction = (id: string) => { live.editor?.focus(); return live.editor?
 /** Asks about anything that leaving the project would lose. */
 async function leaveProject(): Promise<boolean> {
   const n = pending.value.length;
-  if (n && !await confirm(`Discard ${n} unreviewed ${n === 1 ? "change" : "changes"}?`, "The assistant's edits that you have not accepted are lost when you leave this folder.", "Discard", true)) return false;
+  if (n && !await confirm(`Discard ${n} unreviewed ${n === 1 ? "change" : "changes"}?`, "The AI's edits that you have not accepted are lost when you leave this folder.", "Discard", true)) return false;
   return closeAll();
 }
 export async function openFolder(path?: string): Promise<void> {
   if (!await leaveProject()) return;
   await attempt(() => path ? call("ws:open", path) : call("ws:pick"));
 }
-const toggle = (s: { value: boolean }) => () => { s.value = !s.value; };
+
+/** Umbra's own folder in the user's home, for chatting without choosing a project first. */
+export async function openHome(): Promise<void> {
+  if (await leaveProject()) await attempt(() => call("ws:home"));
+}
 
 export const COMMANDS: Command[] = [
+  { id: "folder.home", label: "Open the Umbra Folder", run: openHome },
+  { id: "view.stage", label: "Show or Hide the Workspace", key: "Mod+\\", when: () => hasWs() && aiLayout.value, run: () => {
+    if (hasStage.value) layout.stage.value = !layout.stage.value; else palette.value = "files";
+  } },
   { id: "folder.open", label: "Open Folder…", key: "Mod+O", run: () => openFolder() },
   { id: "folder.close", label: "Close Folder", when: hasWs, run: async () => { if (await leaveProject()) await call("ws:close"); } },
   { id: "file.new", label: "New File…", key: "Mod+N", when: hasWs, run: async () => {
@@ -47,31 +54,37 @@ export const COMMANDS: Command[] = [
   { id: "editor.zoomOut", label: "Decrease Font Size", key: "Mod+-", run: () => updateSettings({ fontSize: (settings.value?.fontSize ?? 13) - 1 }) },
   { id: "palette.commands", label: "Show All Commands", key: "Mod+Shift+P", run: () => { palette.value = "commands"; } },
   { id: "palette.files", label: "Go to File…", key: "Mod+P", when: hasWs, run: () => { palette.value = "files"; } },
-  { id: "view.explorer", label: "Show Explorer", key: "Mod+Shift+E", when: hasWs, run: () => batch(() => { layout.sidebar.value = true; layout.view.value = "explorer"; }) },
-  { id: "view.search", label: "Search Project", key: "Mod+Shift+F", when: hasWs, run: () => { layout.sidebar.value = true; layout.view.value = "search"; focusSearch(selection()?.text); } },
+  { id: "view.explorer", label: "Show Explorer", key: "Mod+Shift+E", when: hasWs, run: () => openView("explorer") },
+  { id: "view.search", label: "Search Project", key: "Mod+Shift+F", when: hasWs, run: () => { openView("search"); focusSearch(selection()?.text); } },
   { id: "view.git", label: "Show Source Control", key: "Mod+Shift+G", when: hasWs, run: () => showView("git") },
-  { id: "view.sidebar", label: "Toggle Sidebar", key: "Mod+B", run: toggle(layout.sidebar) },
-  { id: "view.terminal", label: "Toggle Terminal", key: "Mod+J", when: hasWs, run: toggle(layout.bottom) },
+  { id: "view.sidebar", label: "Toggle Sidebar", key: "Mod+B", run: () => { sidebar.open.value = !sidebar.open.value; } },
+  { id: "view.terminal", label: "Toggle Terminal", key: "Mod+J", when: hasWs, run: () => { if (layout.bottom.value && (!aiLayout.value || layout.stage.value)) layout.bottom.value = false; else showTerminal(); } },
   { id: "view.preview", label: "Toggle Preview", key: "Mod+Shift+V", when: hasWs, run: async () => {
-    if (layout.preview.value) layout.preview.value = false; else await previewFile(activeTab.value?.path);
+    if (layout.preview.value && (!aiLayout.value || layout.stage.value)) layout.preview.value = false; else await previewFile(activeTab.value?.path);
   } },
-  { id: "view.chat", label: "Toggle Assistant", key: "Mod+L", run: toggle(layout.chat) },
+  { id: "view.chat", label: "Go to the AI", key: "Mod+L", when: hasWs, run: () => {
+    if (!aiLayout.value && layout.chat.value) { layout.chat.value = false; return; }
+    layout.chat.value = true; layout.claudeCode.value = false; focusRequest.value++;
+  } },
+  { id: "view.layout", label: "Switch Between AI and Code Layout", key: "Mod+Shift+L", run: () => updateSettings({ layout: aiLayout.value ? "code" : "ai" }) },
+  { id: "view.chats", label: "Show AIs and Chats", when: hasWs, run: () => openView("chats") },
+  { id: "claude.code", label: "Open Claude Code", when: hasWs, run: () => { layout.claudeCode.value = true; layout.chat.value = true; } },
   { id: "run.file", label: "Run Current File", key: "Mod+R", when: hasFile, run: async () => {
     const path = activeTab.value!.path;
     if (!await save(path)) return;
     if (/\.html?$/i.test(path)) return previewFile(path);
     await runInTerminal(await call("app:runCommand", path));
   } },
-  { id: "terminal.new", label: "New Terminal", when: hasWs, run: async () => { layout.bottom.value = true; await newTerminal(); } },
-  { id: "settings.open", label: "Settings", key: "Mod+,", run: () => show({ id: "settings", kind: "settings", path: "Settings" }) },
+  { id: "terminal.new", label: "New Terminal", when: hasWs, run: async () => { showTerminal(); await newTerminal(); } },
+  { id: "settings.open", label: "Settings", key: "Mod+,", run: () => { layout.stage.value = true; show({ id: "settings", kind: "settings", path: "Settings" }); } },
   { id: "ai.new", label: "New Chat", key: "Mod+Shift+N", when: hasWs, run: newChat },
-  { id: "ai.selection", label: "Ask Assistant About Selection", key: "Mod+K", when: hasWs, run: () => askAbout() },
-  { id: "ai.explain", label: "Assistant: Explain", when: hasFile, run: () => askAbout("Explain this code: what it does, how it fits into the project, and anything surprising.", "ask") },
-  { id: "ai.fix", label: "Assistant: Fix Problems", when: hasFile, run: () => askAbout("Find and fix the bugs in this code. Explain the cause of each one briefly.", "agent") },
-  { id: "ai.refactor", label: "Assistant: Refactor", when: hasFile, run: () => askAbout("Refactor this code to be clearer and simpler without changing its behaviour. Update other files if they are affected.", "agent") },
-  { id: "ai.improve", label: "Assistant: Suggest Improvements", when: hasFile, run: () => askAbout("Suggest improvements to this code, most valuable first. Do not change anything yet.", "ask") },
-  { id: "ai.acceptAll", label: "Assistant: Accept All Changes", when: () => pending.value.length > 0, run: () => resolveChanges("apply", pending.value.map((c) => c.id)) },
-  { id: "ai.rejectAll", label: "Assistant: Reject All Changes", when: () => pending.value.length > 0, run: () => resolveChanges("reject", pending.value.map((c) => c.id)) },
+  { id: "ai.selection", label: "Ask the AI About Selection", key: "Mod+K", when: hasWs, run: () => askAbout() },
+  { id: "ai.explain", label: "AI: Explain", when: hasFile, run: () => askAbout("Explain this code: what it does, how it fits into the project, and anything surprising.", "ask") },
+  { id: "ai.fix", label: "AI: Fix Problems", when: hasFile, run: () => askAbout("Find and fix the bugs in this code. Explain the cause of each one briefly.", "agent") },
+  { id: "ai.refactor", label: "AI: Refactor", when: hasFile, run: () => askAbout("Refactor this code to be clearer and simpler without changing its behaviour. Update other files if they are affected.", "agent") },
+  { id: "ai.improve", label: "AI: Suggest Improvements", when: hasFile, run: () => askAbout("Suggest improvements to this code, most valuable first. Do not change anything yet.", "ask") },
+  { id: "ai.acceptAll", label: "AI: Accept All Changes", when: () => pending.value.length > 0, run: () => resolveChanges("apply", pending.value.map((c) => c.id)) },
+  { id: "ai.rejectAll", label: "AI: Reject All Changes", when: () => pending.value.length > 0, run: () => resolveChanges("reject", pending.value.map((c) => c.id)) },
 ];
 
 export function run(id: string): void {

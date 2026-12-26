@@ -19,11 +19,12 @@ export interface ToolCall {
   /** Vendor data that must be echoed back (Gemini thought signatures). */
   extra?: unknown;
 }
-export interface ToolResult { id: string; name: string; content: string; isError: boolean }
+/** `saved` replaces the content in the chat file on disk, for contents that must not be stored. */
+export interface ToolResult { id: string; name: string; content: string; isError: boolean; saved?: string }
 
 /** Provider-neutral history. It is only ever appended to, never edited. */
 export type Message =
-  | { role: "user"; text: string }
+  | { role: "user"; text: string; saved?: string }
   | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
   | { role: "tool"; results: ToolResult[] };
 

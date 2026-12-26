@@ -1,7 +1,9 @@
 import { signal } from "@preact/signals";
 import type { ModelInfo, ProviderConfig } from "../../shared/types";
 import { call } from "../api";
+import { attempt } from "../ui/overlays";
 import { settings, updateSettings } from "../state";
+import { enterAi } from "./store";
 
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/;
 export const isLocal = (p: ProviderConfig) => LOCAL.test(p.baseUrl);
@@ -32,5 +34,8 @@ export const findLocalModels = () => Promise.all((settings.value?.providers ?? [
 // One at a time: each change rewrites the provider list, so overlapping ones would undo each other.
 let last: Promise<unknown> = Promise.resolve();
 export function chooseModel(id: string, model: string, activate = false) {
-  return last = last.then(() => updateSettings({ providers: settings.value!.providers.map((p) => p.id === id ? { ...p, model } : p), ...(activate && { activeProvider: id }) }));
+  return last = last.catch(() => {}).then(async () => {
+    await updateSettings({ providers: settings.value!.providers.map((p) => p.id === id ? { ...p, model } : p) });
+    if (activate) await attempt(() => enterAi(id));
+  });
 }

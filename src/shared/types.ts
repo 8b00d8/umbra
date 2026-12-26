@@ -64,6 +64,7 @@ export interface ProviderConfig {
   model: string;
   effort: Effort;
 }
+export interface AiProfile { instructions: string; memory: string }
 export interface ModelInfo { id: string; /** In memory and ready to answer. Only local servers report it. */ loaded?: boolean }
 export interface Settings {
   providers: ProviderConfig[];
@@ -76,6 +77,10 @@ export interface Settings {
   tabSize: number;
   wordWrap: boolean;
   minimap: boolean;
+  /** "ai": the chat is the main view. "code": the editor is. */
+  layout: "ai" | "code";
+  /** What each AI has been told about how to behave, and what it noted for later chats. By provider id. */
+  profiles: Record<string, AiProfile>;
   recents: string[];
 }
 export type KeyState = "none" | "stored" | "session" | "environment";
@@ -123,11 +128,30 @@ export type AgentEvent =
   | { type: "tool-start"; id: string; name: string; title: string }
   | { type: "tool-output"; id: string; chunk: string }
   | { type: "tool-end"; id: string; status: ToolStatus; title: string; summary: string }
-  | { type: "open-file"; path: string; line?: number }
+  | { type: "image"; path: string; caption?: string }
   | { type: "plan"; steps: PlanStep[] }
   | { type: "approval"; approval: Approval }
   | { type: "approval-closed"; id: string }
   | { type: "usage"; input: number; output: number }
   | { type: "end"; reason: StopReason; message?: string };
+
+/** One entry of a visible conversation. */
+export type ChatItem =
+  | { kind: "user"; text: string; attachments: Attachment[] }
+  | { kind: "text"; text: string }
+  | { kind: "thinking"; text: string }
+  | { kind: "notice"; text: string }
+  | { kind: "image"; path: string; caption?: string }
+  | { kind: "tool"; id: string; name: string; title: string; status: ToolStatus; summary: string; output: string }
+  | { kind: "end"; reason: Exclude<StopReason, "done">; message?: string };
+export interface ChatMeta { id: string; /** The AI this chat belongs to. */ provider: string; title: string; updated: number }
+export interface ChatView { meta: ChatMeta | null; items: ChatItem[] }
+
+/** Something an AI asks the window to do. */
+export type UiAction =
+  | { type: "open-file"; path: string; line?: number }
+  | { type: "show-image"; path: string }
+  | { type: "control"; action: string; target?: string };
+export interface ClaudeCodeStatus { path: string | null }
 
 export interface PreviewMessage { level: "error" | "warn" | "log"; text: string }

@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, FileText, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Settings2, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
-import { activeTab, openChange } from "../editor/tabs";
+import { activeProvider, keyStates, personaOf, statusOf } from "../ais";
+import { activeTab, openChange, openImage } from "../editor/tabs";
 import { settings, updateSettings, workspace } from "../state";
 import { attempt, FileBadge, IconButton, openMenu, toastError } from "../ui/overlays";
 import { fuzzy } from "../ui/Palette";
-import { Mark } from "../editor/EditorArea";
+import { Avatar } from "../ui/Avatar";
 import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
-import { activity, approvals, attachments, busy, cancel, changes, draft, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
+import { activity, approvals, attachments, busy, cancel, changes, chat, draft, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
 
-const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks } as Record<string, typeof FileText>;
+const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
 function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
@@ -58,6 +59,14 @@ function EndRow({ item }: { item: Extract<Item, { kind: "end" }> }) {
   );
 }
 
+/** Pictures are read from the folder each time, so the saved chat stays small and shows the current version. */
+function ImageCard({ path, caption }: { path: string; caption?: string }) {
+  const [src, setSrc] = useState<string | null>(null), [error, setError] = useState("");
+  useEffect(() => { let live = true; call("fs:image", path).then((s) => live && setSrc(s), (e) => live && setError((e as Error).message)); return () => { live = false; }; }, [path]);
+  if (error) return <div class="notice"><CircleAlert size={13} />{error}</div>;
+  return <figure class="shot"><button aria-label={`Open ${path}`} onClick={() => void attempt(() => openImage(path))}>{src && <img src={src} alt={caption || path} />}</button><figcaption>{caption || path}</figcaption></figure>;
+}
+
 const chip = (a: Attachment) => a.path.split("/").pop() + (a.startLine ? `:${a.startLine}${a.endLine !== a.startLine ? `–${a.endLine}` : ""}` : "");
 
 function Row({ item, last }: { item: Item; last: boolean }) {
@@ -65,6 +74,7 @@ function Row({ item, last }: { item: Item; last: boolean }) {
     case "user": return <div class="user">{item.attachments.length > 0 && <div class="chips">{item.attachments.map((a) => <span class="chip"><FileBadge path={a.path} />{chip(a)}</span>)}</div>}<p>{item.text}</p></div>;
     case "text": return <Markdown text={item.text} />;
     case "thinking": return <Thinking text={item.text} live={last && busy.value} />;
+    case "image": return <ImageCard path={item.path} caption={item.caption} />;
     case "notice": return <div class="notice"><CircleAlert size={13} />{item.text}</div>;
     case "tool": return item.name === "update_plan" && item.status !== "error" ? null : <ToolRow item={item} />;
     case "end": return <EndRow item={item} />;
@@ -121,7 +131,7 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
   const n = a.kind === "command" ? pending.value.length : 0; // live: edits can be resolved while this is open
   return (
     <div class="approval" role="alertdialog" aria-label="Approval needed">
-      <div class="approval-title">{a.kind === "command" ? <Terminal size={14} /> : <KeyRound size={14} />}<b>{a.kind === "command" ? "Run this command?" : "Let the assistant read this file?"}</b></div>
+      <div class="approval-title">{a.kind === "command" ? <Terminal size={14} /> : <KeyRound size={14} />}<b>{a.kind === "command" ? "Run this command?" : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b></div>
       {a.reason && <p>{a.reason}</p>}
       <pre>{a.detail}</pre>
       {a.kind === "read-secret" && <p>It may contain passwords or keys. Its contents will be sent to {provider()?.name ?? "your AI provider"}.</p>}
@@ -135,7 +145,7 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
     </div>
   );
 }
-const provider = () => settings.value?.providers.find((p) => p.id === settings.value!.activeProvider);
+const provider = () => activeProvider.value;
 
 function Composer() {
   const box = useRef<HTMLTextAreaElement>(null);
@@ -178,7 +188,7 @@ function Composer() {
       {mention && matches.length > 0 && <div class="mentions" role="listbox">{matches.map((f, i) => <button role="option" aria-selected={i === index} class={i === index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); attach(f); }}><FileBadge path={f} /><span>{f}</span></button>)}</div>}
       {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a, i) => <span class="chip"><FileBadge path={a.path} />{chip(a)}<button aria-label={`Remove ${a.path}`} onClick={() => { attachments.value = attachments.value.filter((_, n) => n !== i); }}><X size={11} /></button></span>)}</div>}
       <textarea ref={box} rows={1} value={draft.value} disabled={!workspace.value} aria-label="Message"
-        placeholder={!workspace.value ? "Open a folder to start" : mode.value === "agent" ? "Describe a change. Type @ to add a file" : "Ask about the project. Type @ to add a file"}
+        placeholder={!workspace.value ? "Open a folder to start" : mode.value === "agent" ? "Tell me what to do. Type @ to add a file" : "Ask anything. I will not change files. Type @ to add one"}
         onInput={(e) => {
           const el = e.currentTarget; draft.value = el.value;
           const m = /(?:^|\s)@([\w./-]*)$/.exec(el.value.slice(0, el.selectionStart));
@@ -201,31 +211,59 @@ function Composer() {
           <button class={mode.value === "ask" ? "active" : ""} aria-pressed={mode.value === "ask"} title="Read-only: answers questions without changing anything" onClick={() => { mode.value = "ask"; }}>Ask</button>
         </div>
         <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
+        {mode.value === "agent" && <button class="model edits" title={auto ? "Edits are written at once, except to protected files. Click to review them first." : "You review every edit before it is written. Click to let edits be written at once."} onClick={() => void updateSettings({ editMode: auto ? "review" : "auto" })}><span>{auto ? "Writes directly" : "You review edits"}</span></button>}
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
         {busy.value ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={cancel}><Square size={11} fill="currentColor" /></button>
           : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!draft.value.trim()} onClick={() => void submit()}><ArrowUp size={15} /></button>}
       </div>
-      {mode.value === "agent" && auto && <p class="composer-note">Edits are written without review, except protected files. <button class="link" onClick={() => void updateSettings({ editMode: "review" })}>Review edits first</button></p>}
     </div>
   );
 }
 
-const STARTERS = ["Explain how this project is structured", "Find likely bugs and list them by severity", "Write tests for the least covered module"];
+/** What an AI's space looks like before the first message. */
+function Greeting() {
+  const p = activeProvider.value;
+  if (!p) return null;
+  const persona = personaOf(p), status = statusOf(p), local = isLocal(p);
+  const memory = settings.value?.profiles[p.id]?.memory.trim();
+  return (
+    <div class="chat-empty">
+      <Avatar of={persona} size={64} />
+      <h1>{persona.name}</h1>
+      <p>{persona.about}</p>
+      {!status.ready && <div class="setup">
+        <b>{status.text}</b>
+        <p>{local ? `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
+        <div class="row">{persona.name === "Claude" && <button class="btn small primary" onClick={() => run("claude.code")}>Use Claude Code</button>}<button class="btn small" onClick={() => run("settings.open")}>Open Settings</button>{local && <button class="btn small" onClick={() => void findLocalModels()}>Look again</button>}</div>
+      </div>}
+      {status.ready && workspace.value && <div class="starters">{persona.starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}>{s}</button>)}</div>}
+      {memory && <button class="link" onClick={() => run("settings.open")}>I remember {memory.split("\n").length} {memory.split("\n").length === 1 ? "thing" : "things"} about you</button>}
+    </div>
+  );
+}
 
 export function Chat() {
   const scroller = useRef<HTMLDivElement>(null), pinned = useRef(true);
   useEffect(() => { if (pinned.current) scroller.current?.scrollTo(0, 1e9); }, [items.value, plan.value, approvals.value, pending.value.length]);
-  const list = items.value;
+  const list = items.value, p = activeProvider.value;
   const tokens = usage.value.input + usage.value.output;
+  const persona = p && personaOf(p);
+  void keyStates.value;
+  const switchAi = (e: MouseEvent) => openMenu(e, [
+    ...(settings.value?.providers ?? []).map((x) => ({ label: `${x.id === p?.id ? "✓ " : ""}${personaOf(x).name}`, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) })),
+    { label: "Claude Code", hint: "Your Claude account", run: () => run("claude.code") }]);
   return (
-    <section class="panel chat" aria-label="Assistant">
-      <header class="panel-head"><h2>Assistant</h2>
+    <section class="panel chat" aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined}>
+      <header class="panel-head">
+        {persona && <button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={persona} size={22} live={busy.value} /><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
+        {chat.value && <small class="chat-title">{chat.value.title}</small>}
+        <span class="grow" />
         {tokens > 0 && <small title={`${usage.value.input.toLocaleString()} input and ${usage.value.output.toLocaleString()} output tokens, cached input included`}>{tokens > 999 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens</small>}
-        <span class="grow" /><IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton></header>
+        <IconButton label="This AI's settings" onClick={() => run("settings.open")}><Settings2 size={15} /></IconButton>
+        <IconButton label="New chat" disabled={!list.length} onClick={() => void attempt(newChat)}><MessageSquarePlus size={15} /></IconButton></header>
       <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-        {!list.length && <div class="chat-empty"><Mark size={36} /><p>I can read the whole project, propose edits across files, and run commands when you allow it.</p>
-          {workspace.value && <div class="starters">{STARTERS.map((s) => <button onClick={() => void send(s, s.startsWith("Write") ? "agent" : "ask")}>{s}</button>)}</div>}</div>}
+        {!list.length && <Greeting />}
         {list.map((item, i) => <Row key={i} item={item} last={i === list.length - 1} />)}
         {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{activity.value}</div>}
       </div>

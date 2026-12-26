@@ -4,13 +4,12 @@ import { UserError, messageOf } from "../errors";
 import { runShell } from "../exec";
 import type { Git } from "../git";
 import { search } from "../search";
-import type { Workspace } from "../workspace";
-import type { ChangeStore } from "./changes";
+import { APP_TOOLS, locate, runAppTool, type AppToolContext } from "./app-tools";
 import type { JsonSchema, ToolCall, ToolDef } from "./provider";
 
 /** Files whose contents may be credentials: the AI needs permission to read them. */
 export const SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "credentials*", "secrets*"];
-const isSecret = (path: string) => matchesAny(path, SECRET_FILES) && !/\.(example|sample|template)$/i.test(path);
+export const isSecret = (path: string) => matchesAny(path, SECRET_FILES) && !/\.(example|sample|template)$/i.test(path);
 
 const MAX_OUTPUT = 60000;
 const str = (description: string) => ({ type: "string", description });
@@ -19,19 +18,20 @@ const schema = (properties: JsonSchema["properties"], required: string[]): JsonS
 export const TOOLS: ToolDef[] = [
   { name: "list_files", description: "List project files (git-ignored files are omitted). Call it without arguments to see everything.", schema: schema({ glob: str("Optional: a folder, or a glob pattern to narrow the list. Leave it out to list everything. A pattern without a slash matches file names at any depth") }, []) },
   { name: "read_file", description: "Read a text file with line numbers. Returns up to 2000 lines per call; use start_line to continue. Reflects your own pending edits.", schema: schema({ path: str("Path relative to the project root"), start_line: { type: "integer", description: "First line, from 1" }, end_line: { type: "integer", description: "Last line, inclusive" } }, ["path"]) },
-  { name: "open_file", description: "Open a file in the user's editor, so that they see it. Use it when the user asks to go to, open or show a file. It does not return the content; use read_file for that.", schema: schema({ path: str("Path relative to the project root"), line: { type: "integer", description: "Optional line to jump to" } }, ["path"]) },
+  ...APP_TOOLS,
   { name: "search", description: "Search file contents across the project. Returns path:line: text.", schema: schema({ query: str("Text or regular expression"), regex: { type: "boolean", description: "Treat query as a JavaScript regular expression" }, glob: str("Only search files matching this glob") }, ["query"]) },
   { name: "edit_file", description: "Replace an exact piece of text in an existing file. old_text must match the file exactly, including whitespace and without line numbers, and must be unique unless replace_all is true.", schema: schema({ path: str("Path relative to the project root"), old_text: str("Exact text to replace"), new_text: str("Replacement text"), replace_all: { type: "boolean", description: "Replace every occurrence" } }, ["path", "old_text", "new_text"]) },
   { name: "write_file", description: "Create a file, or replace the whole content of an existing one. Prefer edit_file for changes to existing files.", schema: schema({ path: str("Path relative to the project root"), content: str("Complete file content") }, ["path", "content"]) },
   { name: "delete_file", description: "Delete a file.", schema: schema({ path: str("Path relative to the project root") }, ["path"]) },
   { name: "run_command", description: "Run a shell command in the project root, such as tests, builds or linters. The user must approve it. Do not start servers or other programs that never exit, and do not edit files with it.", schema: schema({ command: str("Shell command"), reason: str("One short sentence telling the user why this is needed"), timeout_seconds: { type: "integer", description: "Default 120, maximum 600" } }, ["command", "reason"]) },
   { name: "git_diff", description: "Show git status and the uncommitted diff on disk.", schema: schema({}, []) },
+  { name: "remember", description: "Save a short note for your own future chats with this user, such as a preference they stated. Use it only when the user asks you to remember something or states a lasting preference. Never store passwords or keys.", schema: schema({ note: str("One short sentence") }, ["note"]) },
   { name: "update_plan", description: "Show the user your task list. Use it for work with several steps: call it once at the start and again whenever a step's status changes. Exactly one step should be in_progress while you work.", schema: schema({ steps: { type: "array", description: "Every step, in order", items: { type: "object", properties: { title: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, required: ["title", "status"] } } }, ["steps"]) },
 ];
 const WRITES = new Set(["edit_file", "write_file", "delete_file", "run_command"]);
 
-export interface ToolContext {
-  ws: Workspace; git: Git; changes: ChangeStore;
+export interface ToolContext extends AppToolContext {
+  git: Git;
   mode: "agent" | "ask";
   autoApply: boolean;
   /** Where the user is, repeated with list_files because small models lose track of it. */
@@ -42,9 +42,10 @@ export interface ToolContext {
   approveSecret(path: string): Promise<boolean>;
   onOutput(chunk: string): void;
   onPlan(steps: PlanStep[]): void;
-  onOpen(path: string, line?: number): void;
+  onImage(path: string, caption?: string): void;
+  onRemember(note: string): void;
 }
-export interface ToolOutcome { status: ToolStatus; content: string; summary: string }
+export interface ToolOutcome { status: ToolStatus; content: string; summary: string; /** See ToolResult. */ saved?: string }
 
 /** Heading for a tool call in the chat, e.g. "Edit src/app.ts". */
 export function titleOf(call: ToolCall): string {
@@ -53,6 +54,9 @@ export function titleOf(call: ToolCall): string {
     case "list_files": return `List files${i.glob ? ` ${i.glob}` : ""}`;
     case "read_file": return `Read ${i.path ?? ""}`;
     case "open_file": return `Open ${i.path ?? ""}`;
+    case "show_image": return `Show ${i.path ?? "image"}`;
+    case "control_app": return ({ look: "Look at the app", show: `Show ${i.target}`, hide: `Hide ${i.target}`, open_preview: `Preview ${i.target}`, switch_tab: `Switch to ${i.target}`, close_tab: `Close ${i.target}`, close_all_tabs: "Close all tabs", layout: `Switch to ${i.target === "code" ? "Code" : "AI"} layout` } as Record<string, string>)[i.action ?? ""] ?? "Control the app";
+    case "remember": return `Remember: ${i.note ?? ""}`;
     case "search": return `Search "${i.query ?? ""}"`;
     case "edit_file": return `Edit ${i.path ?? ""}`;
     case "write_file": return `Write ${i.path ?? ""}`;
@@ -75,6 +79,8 @@ export function validate(input: Record<string, unknown>, s: JsonSchema): string 
     if (type === "boolean" && (value === "true" || value === "false")) { input[key] = value === "true"; continue; }
     const ok = type === "array" ? Array.isArray(value) : type === "integer" ? Number.isInteger(value) : typeof value === type;
     if (!ok) return `Field "${key}" must be ${type === "array" || type === "integer" ? "an" : "a"} ${type}`;
+    const allowed = s.properties[key]!.enum;
+    if (allowed && !allowed.includes(value as string)) return `Field "${key}" must be one of: ${allowed.join(", ")}`;
   }
   return null;
 }
@@ -115,6 +121,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       if (isSecret(path) && !await ctx.approveSecret(path)) return { status: "denied", content: "The user did not allow reading this file because it may contain secrets.", summary: "Not allowed" };
       const text = await ctx.changes.read(path);
       if (text === null) throw new UserError(`File not found: ${path}`);
+      const keep = (o: ToolOutcome): ToolOutcome => isSecret(path) ? { ...o, saved: "(contents not stored in the saved chat because this file may contain secrets)" } : o;
       if (text === "") return ok("(the file is empty)", "Empty file");
       const lines = text.split("\n");
       if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // the final newline is not a line
@@ -122,14 +129,17 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       if (start > lines.length) throw new UserError(`The file has only ${lines.length} lines`);
       const end = Math.min(lines.length, input.end_line ?? lines.length, start + 1999);
       const body = lines.slice(start - 1, end).map((l, i) => `${start + i}\t${l}`).join("\n");
-      return ok(body + (end < lines.length ? `\n[Showing lines ${start}-${end} of ${lines.length}]` : ""), start === 1 && end === lines.length ? plural(lines.length, "line") : `Lines ${start}–${end} of ${lines.length}`);
+      return keep(ok(body + (end < lines.length ? `\n[Showing lines ${start}-${end} of ${lines.length}]` : ""), start === 1 && end === lines.length ? plural(lines.length, "line") : `Lines ${start}–${end} of ${lines.length}`));
     }
-    case "open_file": {
-      const path = await locate(ctx, input.path);
-      if (await ctx.changes.read(path) === null) throw new UserError(`File not found: ${path}`);
-      if (!(await ctx.ws.exists(path))) throw new UserError(`${path} is a proposed file that is not on disk yet, so it cannot be opened. The user can see it in the review list.`);
-      ctx.onOpen(path, input.line);
-      return ok(`Opened ${path} in the user's editor.`, "Opened");
+    case "open_file": case "show_image": case "control_app": {
+      const result = await runAppTool(call.name, input, ctx);
+      if (call.name === "show_image") ctx.onImage(ctx.ws.rel(input.path), input.caption);
+      return ok(result, call.name === "control_app" && input.action === "look" ? "Looked at the app" : "Done");
+    }
+    case "remember": {
+      if (!input.note.trim()) throw new UserError("The note is empty");
+      ctx.onRemember(input.note.trim().replace(/\s+/g, " ").slice(0, 500));
+      return ok("Saved. You will see this note at the start of your future chats.", "Saved for later chats");
     }
     case "search": {
       // Searches disk; files with pending edits are reported so results are never silently stale.
@@ -141,7 +151,8 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
     }
     case "edit_file": {
       const path = await locate(ctx, input.path);
-      const text = (await ctx.changes.read(path))!;
+      const text = await ctx.changes.read(path);
+      if (text === null) throw new UserError(`${path} is marked for deletion, so it cannot be edited`);
       if (!input.old_text) throw new UserError("old_text must not be empty");
       const crlf = text.includes("\r\n");
       const fix = (s: string) => crlf ? s.replace(/\r?\n/g, "\r\n") : s;
@@ -223,22 +234,6 @@ function byLines(text: string, want: string, put: string): [string, string] | nu
   const had = indent(want), has = indent(found);
   const body = put.replace(/^\s*\n|\n\s*$/g, "");
   return [found, had === has ? body : body.split("\n").map((l) => l.trim() ? has + (l.startsWith(had) ? l.slice(had.length) : l) : l).join("\n")];
-}
-
-/** Resolves a path the model gave. A wrong path becomes an error that names the likely file, never a silent substitution. */
-async function locate(ctx: ToolContext, given: string): Promise<string> {
-  let refused: unknown = null;
-  try {
-    const path = ctx.ws.rel(given);
-    if (await ctx.changes.read(path) !== null) return path;
-  } catch (error) { refused = error; } // outside the project (often an absolute-looking "/src/app.js"), too large, binary
-  const want = given.toLowerCase().split("/").filter((p) => p && p !== "." && p !== "..").at(-1) ?? "";
-  const stem = want.replace(/\.[^.]+$/, "");
-  const files = await ctx.ws.files(), name = (f: string) => f.toLowerCase().split("/").at(-1)!;
-  const exact = files.filter((f) => name(f) === want);
-  const near = exact.length ? exact : stem.length > 1 ? files.filter((f) => name(f).includes(stem)) : [];
-  if (refused && (!near.length || near.includes(given))) throw refused;
-  throw new UserError(`File not found: ${given}. ${near.length ? `Did you mean ${near.slice(0, 5).join(" or ")}?` : "Call list_files to see the project's files, or write_file to create it."}`);
 }
 
 /** Stages an edit, applies it in auto mode, and tells the model exactly which of the two happened. */
