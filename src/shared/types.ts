@@ -75,6 +75,8 @@ export interface Settings {
   editMode: "review" | "auto";
   /** Harmless commands run without asking. The rest always asks. */
   smartCommands: boolean;
+  /** Local AIs tell what they have done and what comes next while they work. */
+  narrate: boolean;
   /** AIs may search the internet and read web pages. */
   web: boolean;
   /** Folders that are open, each with the AI last used in it. */

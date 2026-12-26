@@ -20,6 +20,8 @@ export const plan = signal<PlanStep[]>([]);
 export const approvals = signal<Approval[]>([]);
 export const changes = signal<Change[]>([]);
 export const pending = computed(() => changes.value.filter((c) => c.state === "pending"));
+/** Written while the AI was busy. They are sent one after the other. */
+export const queued = signal<string[]>([]);
 export const usage = signal({ input: 0, output: 0 });
 export const mode = signal<ChatMode>("agent");
 export const attachments = signal<Attachment[]>([]);
@@ -55,10 +57,29 @@ function apply(list: Item[], e: AgentEvent): void {
     case "approval": approvals.value = [...approvals.value, e.approval]; activity.value = "Waiting for you"; layout.chat.value = true; break;
     case "approval-closed": approvals.value = approvals.value.filter((a) => a.id !== e.id); break;
     case "usage": usage.value = { input: usage.value.input + e.input, output: usage.value.output + e.output }; break;
-    case "end": busy.value = false; activity.value = ""; approvals.value = []; refreshGit(); break;
+    case "end":
+      // What waited is sent now. After a stop or an error it goes back to the message box instead.
+      if (queued.value.length) {
+        const [next, ...rest] = queued.value;
+        if (e.reason === "done") { queued.value = rest; setTimeout(() => void send(next!), 0); }
+        else { draft.value = [...queued.value, draft.value].filter(Boolean).join("\n"); queued.value = []; }
+      }
+      busy.value = false; activity.value = ""; approvals.value = []; refreshGit(); break;
   }
 }
 on("ai:event", enqueue);
+// Sent from a phone: this window follows. What it sent itself is already here.
+on("chat:started", ({ item }) => {
+  if (item?.kind === "user" && item.turn && items.value.some((i) => i.kind === "user" && i.turn === item.turn)) return;
+  if (!item && busy.value) return;
+  flush();
+  batch(() => { items.value = item ? [...items.value, item] : items.value.filter((i, n, all) => !(i.kind === "end" && n === all.length - 1)); if (item) plan.value = []; busy.value = true; activity.value = "Thinking"; });
+});
+on("chat:opened", ({ view, ai }) => {
+  const { chat: shown, screen } = layout, was = [shown.value, screen.value] as const;
+  entered = ai; display(view); shown.value = was[0]; screen.value = was[1];
+  void call("settings:get").then((s) => { settings.value = s; });
+});
 on("changes:updated", (list) => { changes.value = list; });
 
 function problemsFor(path: string): string[] {
@@ -77,7 +98,7 @@ export async function send(text: string, as: ChatMode = mode.value, extra: Attac
   batch(() => {
     items.value = [...items.value, { kind: "user", text, attachments: extra, turn }];
     busy.value = true; activity.value = "Thinking"; attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
-    if (plan.value.every((s) => s.status === "completed")) plan.value = [];
+    plan.value = [];
   });
   try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn }); return true; }
   catch (error) { batch(() => { busy.value = false; activity.value = ""; items.value = [...items.value, { kind: "end", reason: "error", message: (error as Error).message }]; }); return true; }
@@ -153,7 +174,7 @@ on("chats:changed", (list) => {
 });
 export function clearChat(): void {
   queue = [];
-  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; });
+  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; queued.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; });
 }
 
 export async function resolveChanges(action: "apply" | "reject" | "undo", ids: string[]): Promise<void> {

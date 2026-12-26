@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, Approval, ApprovalDecision, ChatRequest, Settings, StopReason, UiAction } from "../../shared/types";
+import type { AgentEvent, Approval, ApprovalDecision, ChatRequest, PlanStep, Settings, StopReason, UiAction } from "../../shared/types";
 import { UserError, messageOf } from "../errors";
 import type { Git } from "../git";
 import type { Workspace } from "../workspace";
@@ -89,6 +89,18 @@ export function announcesStep(text: string): boolean {
     || /\b(i'll|i will|i am going to|i'm going to|let me|let's|now i)\b(?! know)[^.!?\n]{0,80}\b(add|edit|change|create|update|fix|write|insert|replace|rename|run|open|read)\b/i.test(end);
 }
 
+/** Asked of local models when the user wants to follow along. */
+const NARRATE = "\n\nKeep the user informed while you work. Whenever you call tools, first write one short sentence saying what you just finished and what you do now, such as \"The theme is done. Now I start on the backend.\" Say only what tool results show, and make the tool call in the same message. For work with several steps, keep update_plan current as well.";
+const REMIND = "\n\n[The user has not heard from you for a while. With your next tool call, say in one short sentence what you have done and what you do now.]";
+
+/** Whether an answer ends by saying that more is about to happen, such as "Now I start on the backend." */
+export function goesOn(text: string): boolean {
+  const end = text.trim().split(/(?<=[.!?:])\s+|\n+/).at(-1)?.toLowerCase() ?? "";
+  if (/\?$|\b(if you|let me know|would you|you can|when you|whenever)\b/.test(end)) return false;
+  return /^(ok(ay)?,? |great,? |and )?(now|next(?! time)|then|after that|moving on|starting|continuing|let me|let's|i'll|i will|i'm (now )?(going|starting|moving)|i am (now )?(going|starting|moving))\b/.test(end)
+    && /\b(start|begin|work|move|moving|go|going|add|edit|change|create|update|fix|write|build|make|implement|continue|check|test|run|read|look|set)/.test(end);
+}
+
 /** Whether an answer leaves the work to the user, such as "open the terminal and type …". */
 export function handsOver(text: string): boolean {
   const t = text.toLowerCase();
@@ -148,6 +160,9 @@ export class Agent {
   private only: ReturnType<typeof obviousTool> = null;
   private pace: Pace = "work";
   private web = new Web();
+  private plan: PlanStep[] = [];
+  /** Whether the model said something with the calls that run now. */
+  private spoke = false;
   private request: ChatRequest | null = null;
   constructor(private deps: AgentDeps) {}
 
@@ -206,10 +221,11 @@ export class Agent {
     let reason: StopReason = "done", message: string | undefined;
     try {
       const provider = this.deps.provider();
-      const local = this.deps.local(), full = this.deps.readOnly ? TEAM + (local ? TEAM_LOCAL : "") : local ? `${LOCAL_SYSTEM}\n\nToday is ${today()}.` : SYSTEM;
-      const online = this.deps.settings().web;
+      const local = this.deps.local(), full = this.deps.readOnly ? TEAM + (local ? TEAM_LOCAL : "") : local ? `${LOCAL_SYSTEM}${this.deps.settings().narrate ? NARRATE : ""}\n\nToday is ${today()}.` : SYSTEM;
+      const { web: online, narrate } = this.deps.settings(), follow = local && narrate && !this.deps.readOnly;
       const tools = (this.deps.readOnly ? READ_TOOLS : TOOLS.filter((t) => t.name !== "ask_ai" || this.another)).filter((t) => online || !WEB_TOOLS.includes(t.name));
-      let truncated = 0, repeats = 0, lastCalls = "", acted = false, nudged = false, delegated = false, did = false;
+      let truncated = 0, repeats = 0, lastCalls = "", acted = false, nudged = false, delegated = false, did = false, silent = 0, pushed = 0, pushes = 0;
+      this.plan = [];
       steps: for (let step = 0; ; step++) {
         if (step >= MAX_STEPS) { reason = "step-limit"; message = `Paused after ${MAX_STEPS} steps.`; break; }
         // A local model that asks for the same thing twice gets a turn without tools, so that it has to answer.
@@ -242,6 +258,7 @@ export class Agent {
         if (turn.stop === "refusal") { reason = "refused"; message = turn.detail || "The model declined to answer this request."; break; }
         history.push(turn.message);
         const { calls } = turn.message;
+        this.spoke = !!turn.message.text.trim();
         if (turn.stop === "tools") {
           truncated = 0;
           acted ||= calls.some((c) => ["edit_file", "write_file", "delete_file", "run_command"].includes(c.name));
@@ -251,6 +268,13 @@ export class Agent {
           repeats = same === lastCalls ? repeats + 1 : 0; lastCalls = same;
           if (repeats >= 2) history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: "Not run again: you have made this exact call several times. Use the result you already have and answer the user, or try something different." })) });
           else history.push({ role: "tool", results: await this.runAll(calls, signal, emit) });
+          pushed = 0;
+          silent = turn.message.text.trim() ? 0 : silent + 1;
+          if (follow && silent >= 3) { // the reminder is for the model only
+            silent = 0;
+            const results = (history.at(-1) as Extract<Message, { role: "tool" }>).results, end = results.at(-1)!;
+            end.content += REMIND;
+          }
           if (repeats >= 4) { reason = "error"; message = "The model kept repeating the same step, so it was stopped. A larger model may do better."; break; }
           if (signal.aborted) throw new Error("aborted");
           continue;
@@ -267,14 +291,24 @@ export class Agent {
             if (local && !quick && this.mode === "agent" && !delegated && !did && handsOver(turn.message.text) && isOrder(this.request?.text ?? "") && !asksHow(this.request?.text ?? "")) {
               delegated = true; repeats = 0; lastCalls = ""; this.only = null;
               emit({ type: "notice", text: "It explained instead of doing it, so Umbra told it to do the work itself." });
-              history.push({ role: "user", text: "Do not tell me what to type or do. Do it yourself now with your tools: run_command for commands, control_app for the app, the terminal and other apps. If no tool can do it, say so in one sentence." });
+              history.push({ role: "user", own: true, text: "Do not tell me what to type or do. Do it yourself now with your tools: run_command for commands, control_app for the app, the terminal and other apps. If no tool can do it, say so in one sentence." });
               continue;
+            }
+            // Telling the user what comes next must not be the end of the work.
+            if (local && !quick && this.mode === "agent" && !answerOnly && pushed < 1 && pushes < 8) {
+              const open = this.plan.filter((s) => s.status !== "completed").map((s) => s.title);
+              if ((did && goesOn(turn.message.text)) || (open.length && !/\?\s*$/.test(turn.message.text))) {
+                pushed++; pushes++;
+                if (turn.message.text.trim()) emit({ type: "text", delta: "\n\n" });
+                history.push({ role: "user", own: true, text: open.length ? `These steps of your plan are not marked as completed: ${open.join("; ")}. Go on with them now, using your tools. If they are already done, mark them with update_plan. If one is not possible, say why.` : "Go on with it now, using your tools." });
+                continue;
+              }
             }
             // Small models may say "I'll edit the file" and stop, which reads as if it had been done.
             if (local && !quick && this.mode === "agent" && !answerOnly && !acted && announcesStep(turn.message.text)) {
               if (!nudged) {
                 nudged = true;
-                history.push({ role: "user", text: "You described a step but did not take it: no tool was called and nothing has changed. Call the tool now." });
+                history.push({ role: "user", own: true, text: "You described a step but did not take it: no tool was called and nothing has changed. Call the tool now." });
                 continue;
               }
               emit({ type: "notice", text: "The model described a change but did not make it. No file was changed." });
@@ -305,7 +339,13 @@ export class Agent {
           said: this.request?.text, web: this.web, pageLimit: this.deps.local() ? 7000 : 20000,
           approveSecret: (path) => this.approveSecret(path),
           onOutput: (chunk) => emit({ type: "tool-output", id: call.id, chunk }),
-          onPlan: (steps) => emit({ type: "plan", steps }),
+          onPlan: (steps) => {
+            // A model that works without a word still lets the user follow: its own plan says what is done.
+            const done = steps.filter((s) => s.status === "completed" && this.plan.some((p) => p.title === s.title && p.status !== "completed")), now = steps.find((s) => s.status === "in_progress");
+            this.plan = steps;
+            emit({ type: "plan", steps });
+            if (this.deps.local() && this.deps.settings().narrate && !this.spoke && done.length) emit({ type: "notice", text: `Done: ${done.map((s) => s.title).join(", ")}.${now ? ` Now: ${now.title}.` : ""}` });
+          },
           ui: (action) => this.deps.ui(action),
           onImage: (path, caption) => emit({ type: "image", path, caption }),
           askAi: (name, question, onText) => this.askAi(name, question, signal, onText),

@@ -1,3 +1,4 @@
+import type { RemoteStatus, Started } from "./phone";
 import type * as T from "./types";
 
 /** Request/response channels. The preload script only forwards names listed in CHANNELS. */
@@ -97,6 +98,11 @@ export interface Api {
   "changes:reject"(ids: string[]): T.Change[];
   "changes:undo"(id: string): T.Change;
 
+  "remote:status"(): RemoteStatus;
+  "remote:set"(patch: { on?: boolean; awake?: boolean }): RemoteStatus;
+  "remote:code"(): RemoteStatus;
+  "remote:remove"(id: string): RemoteStatus;
+
   "app:dirty"(paths: string[]): void;
   "app:closeReady"(): void;
   "app:runCommand"(path: string): string;
@@ -114,6 +120,7 @@ export const CHANNELS: Channel[] = [
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
+  "remote:status", "remote:set", "remote:code", "remote:remove",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];
 
@@ -129,9 +136,19 @@ export interface Events {
   "group:updated": T.GroupView;
   "settings:changed": T.Settings;
   "ui:action": { id: string; action: T.UiAction };
+  /** A question was answered on a phone, so its dialog goes away. */
+  "ui:answered": { id: string };
   "projects:changed": T.ProjectTab[];
   /** Another project finished or needs the user. */
   "projects:news": { root: string; name: string; state: "waiting" | "done" };
+  /** A message was sent, perhaps from a phone. */
+  "chat:started": Started;
+  /** Another screen opened a chat of this project. */
+  "chat:opened": { view: T.ChatView; ai: string };
+  "term:opened": { id: string; title: string; claude: boolean };
+  /** A phone took over the size of a terminal, or gave it back. */
+  "term:held": { id: string; cols: number; rows: number } | { id: string; cols: null };
+  "remote:changed": RemoteStatus;
   "ws:changed": T.Workspace | null;
   "menu": string;
   "app:saveAllAndClose": null;
@@ -139,7 +156,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "projects:changed", "projects:news", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

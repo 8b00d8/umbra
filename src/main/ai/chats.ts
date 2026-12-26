@@ -12,7 +12,7 @@ const tidy = (title: string) => { const t = title.replace(/\s+/g, " ").trim(); r
 /** What may be written to disk: contents of secret files are replaced, and vendor blocks that only work in their own session are left out. */
 export function forDisk(history: Message[]): Message[] {
   return history.map((m): Message => {
-    if (m.role === "user") return { role: "user", text: m.saved ?? m.text };
+    if (m.role === "user") return { role: "user", text: m.saved ?? m.text, ...(m.own && { own: true as const }) };
     if (m.role === "tool") return { role: "tool", results: m.results.map(({ saved, ...r }) => ({ ...r, content: saved ?? r.content })) };
     return { role: "assistant", text: m.text, calls: m.calls };
   });

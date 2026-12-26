@@ -23,6 +23,10 @@ if (process.argv.includes("--tests")) {
       alias: { react: "preact/compat", "react-dom": "preact/compat" },
     }),
     build({
+      ...common, sourcemap: false, entryPoints: { app: "src/phone/main.tsx" }, outdir: "dist/phone", format: "esm", target: "safari16.4",
+      jsx: "automatic", jsxImportSource: "preact", loader: { ".woff2": "file" }, assetNames: "assets/[name]-[hash]",
+    }),
+    build({
       ...common, sourcemap: false, minify: true, outdir: "dist/ui/workers", format: "iife", target: "chrome140",
       entryPoints: {
         editor: `${monaco}/editor/editor.worker.js`, json: `${monaco}/language/json/json.worker.js`, css: `${monaco}/language/css/css.worker.js`,
@@ -30,5 +34,6 @@ if (process.argv.includes("--tests")) {
       },
     }),
   ]);
+  for (const f of ["index.html", "icon.png", "app.webmanifest"]) copyFileSync(join(root, "src/phone", f), join(root, "dist/phone", f));
   copyFileSync(join(root, "src/renderer/index.html"), join(root, "dist/ui/index.html"));
 }

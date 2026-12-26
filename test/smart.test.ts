@@ -129,3 +129,20 @@ test("settings from an older version move to Smart, and a choice made since is k
   s.set({ editMode: "review", smartCommands: false }); s.set({ openProjects: [{ root: "/x", ai: "ollama" }] });
   const again = new SettingsStore(file).get(); assert.deepEqual([again.editMode, again.smartCommands, again.openProjects], ["review", false, [{ root: "/x", ai: "ollama" }]]);
 });
+
+test("a local model tells what it did and goes on with what it announced", async () => {
+  const plan = (a: string, b: string) => ({ steps: [{ title: "Theme", status: a }, { title: "Backend", status: b }] });
+  const t = await local([openaiCall("1", "update_plan", plan("in_progress", "pending")), openaiCall("2", "write_file", { path: "theme.css", content: "a{}" }), openaiCall("3", "update_plan", plan("completed", "in_progress")),
+    openaiText("The theme is done. Now I start on the backend."), openaiCall("4", "write_file", { path: "server.js", content: "1" }), openaiCall("5", "update_plan", plan("completed", "completed")), openaiText("Both are done.")]);
+  await t.ask("build the theme and the backend");
+  assert.match(t.said(), /Now I start on the backend\.[\s\S]*Both are done\./); assert.ok(await t.ws.exists("server.js"));
+  assert.ok(t.events.some((e) => e.type === "notice" && e.text === "Done: Theme. Now: Backend.")); // it had not said anything itself
+  assert.match(JSON.stringify(t.bodies()[0].messages[0]), /Keep the user informed/); assert.match(JSON.stringify(t.bodies()[3].messages), /has not heard from you/);
+  t.server.close();
+});
+test("a finished answer is not pushed on, and an open plan only once", async () => {
+  const t = await local([openaiCall("1", "write_file", { path: "b.txt", content: "x" }), openaiText("The file is ready.")]);
+  await t.ask("make b.txt"); assert.equal(t.bodies().length, 2); t.server.close();
+  const o = await local([openaiCall("1", "update_plan", { steps: [{ title: "One", status: "in_progress" }] }), openaiText("I could not do it."), openaiText("It is not possible.")]);
+  await o.ask("build the first step"); assert.equal(o.bodies().length, 3); assert.equal(paceOf("why?", o.agent.messages), "work"); // what Umbra adds does not hide the work o.server.close();
+});

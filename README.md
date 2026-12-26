@@ -42,6 +42,8 @@ Open projects come back the next time you start Umbra. A project is only loaded 
 
 The chat of an AI on your computer looks like a console. Umbra sends it only what a message needs: a greeting or a general question goes without tools, project files or long rules, so the answer starts quickly. It gets everything when the message is about your files, the app or the internet. **Fast** under the message box answers right away; click it for **Thinks first**, which is slower and better for hard work. If a local AI explains what you could type instead of doing it, Umbra tells it to do the work itself.
 
+While it works you see every step as it happens: what it read, ran and searched, each edit with its changed lines, a checklist for longer work, and in its own words what is finished and what comes next. Settings, Permissions, **Updates while working** turns the spoken updates off. If it stops after only announcing the next step, Umbra tells it to go on. Write while it works and your message is sent when it is done. `/` lists commands, `@` attaches a file, `↑` brings back earlier messages, `Shift+Tab` changes what it may do, `Esc` stops it. When it needs your permission, the question takes the place of the message box and you answer with a number.
+
 ### Internet
 
 AIs can search the web and read pages. No key is needed: searches go to DuckDuckGo, or to Wikipedia when DuckDuckGo does not answer. A page is opened without asking when you named it or it came from a search or another page. An address that the AI made up is shown to you first, because it could carry your data to a stranger. Addresses on your computer or in your home network are never read this way. Turn all of this off in Settings → Permissions.
@@ -63,6 +65,16 @@ An AI can also ask another one while it works. If the question would leave this 
 ### Claude Code
 
 Claude Code has its own screen. It is your own installed `claude` program, signed in with your own Claude account, so it needs no API key. Umbra gives it the same controls through a small MCP server that only listens on your computer and needs a token that changes on every start. Those controls are pre-approved, but Umbra still asks before anything risky is typed into the terminal or an app is quit; everything else follows your Claude Code permissions, and its edits are written directly instead of going through Umbra's review list. Umbra never reads its sign-in. If it is missing, the screen offers Anthropic's install command.
+
+### On your iPhone
+
+Settings, **iPhone** turns it on and shows a code to scan. The iPhone then has every project, all AIs, Claude Code, files, edits and the terminal, and both screens show the same chat. The work is done by the Mac, which must be on with Umbra open.
+
+- **At home**: both in the same Wi-Fi. It works without internet, because the page comes from the Mac.
+- **Anywhere**: install [Tailscale](https://tailscale.com/download) on both and sign in with the same account. Umbra finds its address and shows a second code. Nothing is opened to the public internet.
+- In Safari, Share, **Add to Home Screen** makes it look like an app. It may ask for a new code there once.
+
+It is off by default. A code lets in one phone, for ten minutes at most, and a few wrong tries replace it. The phone then holds a secret of which the Mac keeps only a fingerprint; remove a phone in Settings and it is out at once. API keys and the full settings never reach the phone. In the home network the connection is not encrypted, so use it in networks you trust.
 
 ## Connect the other AIs
 
@@ -122,3 +134,4 @@ To add an AI provider with its own protocol, implement `Provider` in `src/main/a
 - Files must be UTF-8 and at most 5 MB to be edited.
 - One window. Every open project that you have looked at uses memory of its own.
 - Quitting apps works on macOS only.
+- The iPhone page shows notices only while it is open. The web page preview stays on the Mac.

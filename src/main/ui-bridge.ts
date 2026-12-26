@@ -7,8 +7,7 @@ export class UiBridge {
   private waiting = new Map<string, { resolve(text: string): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   constructor(private send: (request: { id: string; action: UiAction }) => void) {}
 
-  request(action: UiAction, timeoutMs = 120000): Promise<string> { // long, because closing a tab may ask the user to save
-    const id = randomUUID();
+  request(action: UiAction, timeoutMs = 120000, id: string = randomUUID()): Promise<string> { // long, because closing a tab may ask the user to save
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.waiting.delete(id); reject(new UserError("The app did not respond, so this may not have happened")); }, timeoutMs);
       this.waiting.set(id, { resolve, reject, timer });

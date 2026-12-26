@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ChevronDown, Square } from "lucide-preact";
 import { call } from "../api";
 import { CLAUDE_CODE, personaOf, statusOf } from "../ais";
-import { claudeSession, runInTerminal, startClaude, stopClaude } from "../panels/terminal-store";
+import { claudeSession, held, runInTerminal, startClaude, stopClaude } from "../panels/terminal-store";
 import { rosterOpen, settings } from "../state";
 import { Avatar } from "../ui/Avatar";
 import { attempt, IconButton, openMenu, toastError } from "../ui/overlays";
@@ -14,7 +14,7 @@ const INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
 export function ClaudeCode() {
   const host = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<boolean | null>(null), [starting, setStarting] = useState(false);
-  const session = claudeSession.value, running = !!session && !session.exited;
+  const session = claudeSession.value, running = !!session && !session.exited, away = !!session && held.value.has(session.id);
   useEffect(() => {
     const look = () => { call("claude:status").then((s) => setInstalled(!!s.path), toastError); };
     look(); addEventListener("focus", look);
@@ -25,18 +25,19 @@ export function ClaudeCode() {
     if (!session || !el) return;
     el.replaceChildren(session.element);
     if (!session.term.element) session.term.open(session.element);
-    const fit = () => { if (el.clientWidth > 40 && el.clientHeight > 20) session.fit.fit(); };
+    const fit = () => { if (!away && el.clientWidth > 40 && el.clientHeight > 20) session.fit.fit(); };
     fit(); session.term.focus();
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [session?.id]);
+  }, [session?.id, away]);
   const start = async (resume: boolean) => { setStarting(true); await attempt(() => startClaude(resume)); setStarting(false); };
   const switchAi = (e: MouseEvent) => openMenu(e, [{ label: "✓ Claude Code", hint: "Your Claude account", run: () => {} }, ...(settings.value?.providers ?? []).map((x) => ({ label: personaOf(x).name, hint: statusOf(x).text, run: () => void attempt(() => enterAi(x.id)) }))]);
   return (
     <section class={`panel chat claude-code ${session ? "" : "fresh"} ${rosterOpen.value ? "named" : ""}`} aria-label="Claude Code" style={{ "--ai": CLAUDE_CODE.color }}>
       <header class="panel-head"><button class="who" onClick={switchAi} title="Switch to another AI"><Avatar of={CLAUDE_CODE} live={running} /><h2>Claude Code</h2><ChevronDown size={12} /></button>{rosterOpen.value && session && <span class="chat-title">Claude Code</span>}<span class="grow" />
         {session && <IconButton label="End Claude Code" onClick={stopClaude}><Square size={13} /></IconButton>}</header>
+      {away && <p class="held">Claude Code is open on your phone, so it has the phone's size.</p>}
       {session ? <div class="term-host" ref={host} /> : (
         <div class="messages"><div class="chat-empty">
           <div class="intro"><Avatar of={CLAUDE_CODE} size={34} /><div><h1>Claude Code</h1><p>{CLAUDE_CODE.about}</p></div></div>

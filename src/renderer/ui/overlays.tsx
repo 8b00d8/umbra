@@ -22,7 +22,7 @@ export async function attempt(run: () => unknown): Promise<boolean> { try { awai
 
 // ---- dialogs ---------------------------------------------------------------
 interface DialogState {
-  title: string; detail?: string; input?: { value: string; placeholder?: string };
+  id?: string; title: string; detail?: string; input?: { value: string; placeholder?: string };
   buttons: { label: string; value: string; kind?: "primary" | "danger" }[];
   resolve(result: { button: string; text: string } | null): void;
 }
@@ -31,8 +31,10 @@ function open(state: Omit<DialogState, "resolve">) {
   dialog.value?.resolve(null);
   return new Promise<{ button: string; text: string } | null>((resolve) => { dialog.value = { ...state, resolve: (r) => { dialog.value = null; resolve(r); } }; });
 }
-export const choose = async (title: string, detail: string, buttons: DialogState["buttons"]) => (await open({ title, detail, buttons }))?.button ?? null;
-export const confirm = async (title: string, detail: string, label: string, danger = false) => await choose(title, detail, [{ label, value: "yes", kind: danger ? "danger" : "primary" }]) === "yes";
+/** Closes a question that was answered elsewhere. */
+export const closeDialog = (id: string): void => { if (id && dialog.value?.id === id) dialog.value.resolve(null); };
+export const choose = async (title: string, detail: string, buttons: DialogState["buttons"], id?: string) => (await open({ id, title, detail, buttons }))?.button ?? null;
+export const confirm = async (title: string, detail: string, label: string, danger = false, id?: string) => await choose(title, detail, [{ label, value: "yes", kind: danger ? "danger" : "primary" }], id) === "yes";
 export const prompt = async (title: string, options: { value?: string; placeholder?: string; label?: string; detail?: string } = {}) =>
   (await open({ title, detail: options.detail, input: { value: options.value ?? "", placeholder: options.placeholder }, buttons: [{ label: options.label ?? "OK", value: "ok", kind: "primary" }] }))?.text.trim() || null;
 

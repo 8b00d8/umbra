@@ -35,7 +35,7 @@ export function paceOf(text: string, history: Message[], openFile = false): Pace
   // With a file open, "explain this" is about that file.
   if (openFile && t.length < 200 && /\b(this|it|that)\b/.test(t) && !WORDS.test(t)) return "work";
   // A follow-up to work ("why?", "and the other one?") is about the same work.
-  const last = history.findLastIndex((m) => m.role === "user");
+  const last = history.findLastIndex((m) => m.role === "user" && !m.own);
   if (last >= 0 && history.slice(last).some((m) => m.role === "tool") && t.length < 200) return "work";
   return "quick";
 }

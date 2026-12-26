@@ -1,3 +1,4 @@
+import { settingsPage } from "./panels/Settings";
 import { call, isMac } from "./api";
 import { aiLayout, layout, openView, settings, showView, sidebar, updateSettings, workspace } from "./state";
 import { attempt, confirm, prompt, toast } from "./ui/overlays";
@@ -81,6 +82,7 @@ export const COMMANDS: Command[] = [
     await runInTerminal(await call("app:runCommand", path));
   } },
   { id: "terminal.new", label: "New Terminal", when: hasWs, run: async () => { showTerminal(); await newTerminal(); } },
+  { id: "phone.open", label: "Use on iPhone…", run: async () => { settingsPage.value = "iPhone"; await run("settings.open"); } },
   { id: "settings.open", label: "Settings", key: "Mod+,", run: () => { layout.stage.value = true; show({ id: "settings", kind: "settings", path: "Settings" }); } },
   { id: "ai.new", label: "New Chat", key: "Mod+Shift+N", when: hasWs, run: () => layout.screen.value === "together" ? newGroup() : newChat() },
   { id: "ai.focus", label: "Write to the AI", when: hasWs, run: () => { layout.chat.value = true; focusRequest.value++; } },

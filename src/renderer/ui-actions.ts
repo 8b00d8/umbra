@@ -4,7 +4,7 @@ import { messages, ownOrigin, previewFile, previewUrl, url } from "./panels/prev
 import { claudeSession, runInTerminal, sessions, stopClaude, showTerminal, terminalText } from "./panels/terminal-store";
 import { COMMANDS, run } from "./commands";
 import { cursor } from "./editor/EditorArea";
-import { confirm } from "./ui/overlays";
+import { closeDialog, confirm } from "./ui/overlays";
 import { monaco, pathOf } from "./editor/monaco";
 import { projects } from "./projects";
 import { activeTab, closeAll, closeTab, dirty, docs, selection, activeId, openFileOrFail, openImage, pageInFront, tabs } from "./editor/tabs";
@@ -44,13 +44,13 @@ function describe(): string {
 const ALLOWED = ["terminal.new", "file.save", "file.saveAll", "palette.files", "editor.find", "editor.format", "view.search", "view.git", "view.explorer", "view.sidebar", "view.stage", "view.terminal", "view.preview", "view.chats"];
 
 /** Does what an AI asked and says what happened. Throws when it did not work. */
-export async function perform(action: UiAction): Promise<string> {
+export async function perform(action: UiAction, id = ""): Promise<string> {
   if (action.type === "open-file") {
     await openFileOrFail(action.path, action.line ? { lineNumber: action.line, column: 1 } : undefined);
     return `Opened ${action.path} in a tab. The user can see it now.`;
   }
   if (action.type === "show-image") { await openImage(action.path); return `The user can see ${action.path} now.`; }
-  if (action.type === "confirm") { if (!await confirm("Run this command?", action.command, "Run")) throw new Error("The user declined"); return "yes"; }
+  if (action.type === "confirm") { if (!await confirm("Run this command?", action.command, "Run", false, id)) throw new Error("The user declined"); return "yes"; }
   const target = (action.target ?? "").trim(), key = target.toLowerCase();
   switch (action.action) {
     case "look": return describe();
@@ -123,6 +123,7 @@ export async function perform(action: UiAction): Promise<string> {
   throw new Error(`Unknown action "${action.action}"`);
 }
 
+on("ui:answered", ({ id }) => closeDialog(id));
 on("ui:action", ({ id, action }) => {
-  void perform(action).then((text) => call("ui:result", id, true, text), (error) => call("ui:result", id, false, (error as Error).message));
+  void perform(action, id).then((text) => call("ui:result", id, true, text), (error) => call("ui:result", id, false, (error as Error).message));
 });

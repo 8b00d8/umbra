@@ -10,6 +10,7 @@ import { keyStates, personaOf, refreshKeys, statusOf } from "../ais";
 import { enterAi } from "../chat/store";
 import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
+import { PhonePage } from "./PhonePage";
 import { Avatar } from "../ui/Avatar";
 import { attempt, confirm, IconButton, toast, toastError } from "../ui/overlays";
 
@@ -72,8 +73,8 @@ function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: Provi
   );
 }
 
-const PAGES = ["AI providers", "Prompts", "Permissions", "Editor", "About"] as const;
-const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
+const PAGES = ["AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
+export const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
 
 export function SettingsView() {
   const s = settings.value;
@@ -102,6 +103,7 @@ export function SettingsView() {
         <button class="btn" onClick={() => void attempt(() => savePrompt())}><Plus size={13} />Add prompt</button></>}
       {page === "Permissions" && <>
         <Setting title="Smart commands" detail="Harmless commands, such as listing files or making a folder in the project, run without asking. Everything else still asks."><Toggle label="Smart commands" on={s.smartCommands} onChange={(v) => set({ smartCommands: v })} /></Setting>
+        <Setting title="Updates while working" detail="Local AIs tell you what they have finished and what they start next, in the middle of longer work."><Toggle label="Updates while working" on={s.narrate} onChange={(v) => set({ narrate: v })} /></Setting>
         <Setting title="Internet" detail="AIs can search the web and read pages. What they search for is sent to DuckDuckGo or Wikipedia."><Toggle label="Internet" on={s.web} onChange={(v) => set({ web: v })} /></Setting>
         <Setting title="File edits" detail="Edits written at once can be undone from the chat."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
         <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={8} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting></>}
@@ -112,6 +114,7 @@ export function SettingsView() {
         <Setting title="Word wrap"><Toggle label="Word wrap" on={s.wordWrap} onChange={(v) => set({ wordWrap: v })} /></Setting>
         <Setting title="Minimap"><Toggle label="Minimap" on={s.minimap} onChange={(v) => set({ minimap: v })} /></Setting>
         <Setting title="AI suggestions while typing" detail="Tab accepts. Sends code near the cursor to the AI after each pause, which uses tokens."><Toggle label="Suggestions while typing" on={s.inlineCompletions} onChange={(v) => set({ inlineCompletions: v })} /></Setting></>}
+      {page === "iPhone" && <PhonePage />}
       {page === "About" && <>
         <Setting title="Quick key" detail={`${quick?.key ?? "A key"} brings Umbra forward from any app, and puts it away again.${s.quickKey && quick && !quick.active ? " It does not work right now, probably because another app uses the same key." : ""}`}><Toggle label="Quick key" on={s.quickKey} onChange={(v) => set({ quickKey: v })} /></Setting>
         <Setting title="Umbra" detail={`Version ${version}`}><button class="btn" onClick={() => void attempt(() => call("preview:external", "https://github.com/8b00d8/umbra"))}>View source</button></Setting>

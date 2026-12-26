@@ -16,6 +16,7 @@ export const DEFAULTS: Settings = {
   editMode: "auto",
   smartCommands: true,
   web: true,
+  narrate: true,
   openProjects: [],
   protectedPatterns: [".env*", "*.pem", "*.key", "package.json", "*lock*", "Package.swift", "*.xcodeproj/**", "Dockerfile", ".github/**", "tsconfig*.json", "pyproject.toml", "Cargo.toml"],
   inlineCompletions: false,

@@ -1,4 +1,4 @@
-import type { AgentEvent, ChatItem, GroupRound } from "./types";
+import type { AgentEvent, Change, ChatItem, GroupRound } from "./types";
 
 /** Adds one agent event to the visible conversation. Shared, so what is saved is exactly what was shown. */
 export function applyEvent(list: ChatItem[], e: AgentEvent): void {
@@ -44,4 +44,29 @@ export function toMarkdown(title: string, ai: string, items: ChatItem[]): string
     else out.push(`> ${i.message ?? (i.reason === "cancelled" ? "Stopped" : i.reason)}`);
   }
   return out.filter(Boolean).join("\n\n").replace(/(^- .*)\n\n(?=- )/gm, "$1\n") + "\n";
+}
+
+type ToolItem = Extract<ChatItem, { kind: "tool" }>;
+export const isEdit = (item: ToolItem): boolean => ["edit_file", "write_file", "delete_file"].includes(item.name);
+/** A step as a call: what was done, and with what. "Edit src/app.ts" is ["Edit", "src/app.ts"]. */
+export function callOf({ name, title }: { name: string; title: string }): [string, string] {
+  if (name === "run_command") return ["Run", title];
+  if (name === "web_search") return ["Search web", title.replace(/^Search the web: /, "")];
+  if (name === "search") return ["Search", title.replace(/^Search "?|"$/g, "")];
+  const named = /^(\w+): ([\s\S]+)$/.exec(title) ?? (/^(read_file|read_page|open_file|show_image|edit_file|write_file|delete_file|ask_ai)$/.test(name) ? /^(\w+) ([\s\S]+)$/.exec(title) : name === "list_files" ? /^(List files) ([\s\S]+)$/.exec(title) : name === "control_app" ? /^(Open|Quit|Show|Hide|Preview|Set) ([\s\S]+)$/.exec(title) : null);
+  return named ? [named[1]!, named[2]!] : [title, ""];
+}
+/** The edit that a step made. Several steps can edit the same file, so they are matched in their order. */
+export function changeOf(item: ToolItem, items: ChatItem[], changes: Change[]): Change | undefined {
+  if (!isEdit(item) || item.status !== "ok") return undefined;
+  const path = item.title.replace(/^\w+ /, ""), at = items.indexOf(item), start = items.findLastIndex((i, n) => n < at && i.kind === "user"), next = items.findIndex((i, n) => n > at && i.kind === "user");
+  const user = items[start], turn = user?.kind === "user" ? user.turn : undefined;
+  const steps = items.slice(start + 1, next < 0 ? undefined : next).filter((i): i is ToolItem => i.kind === "tool" && isEdit(i) && i.status === "ok" && i.title.replace(/^\w+ /, "") === path);
+  const made = changes.filter((c) => c.path === path && c.turn === turn), n = steps.indexOf(item);
+  return made.length === steps.length ? made[n] : n === steps.length - 1 ? made.at(-1) : undefined;
+}
+/** "Added 3 lines, removed 1" */
+export function sizeOf(c: Change): string {
+  const lines = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`, parts = [c.additions && `added ${lines(c.additions)}`, c.deletions && `removed ${c.additions ? c.deletions : lines(c.deletions)}`].filter(Boolean).join(", ");
+  return (c.kind === "delete" ? "deleted the file" : parts || "no lines changed").replace(/^./, (x) => x.toUpperCase()) + (c.state === "pending" ? ". Waits for you" : c.state === "applied" ? "" : `. ${c.state === "rejected" ? "You rejected it" : "Undone"}`);
 }

@@ -77,6 +77,22 @@ on("term:data", ({ id, data }) => {
   const s = find(id);
   if (s) s.term.write(data); else early.set(id, (early.get(id) ?? "") + data);
 });
+/** Terminals that are open on a phone, with its size. */
+export const held = signal<Set<string>>(new Set());
+on("term:held", (h) => {
+  const next = new Set(held.value), s = find(h.id);
+  if (h.cols === null) next.delete(h.id); else { next.add(h.id); s?.term.resize(h.cols, h.rows); }
+  held.value = next;
+});
+// Started on a phone: it is the same terminal, so it appears here too.
+on("term:opened", ({ id, title, claude }) => void attempt(async () => {
+  const old = claude ? claudeSession.value : null;
+  const session = await open(async () => ({ id, shell: title }));
+  if (!claude) { sessions.value = [...sessions.value, session]; activeSession.value ??= id; return; }
+  if (old) { old.exited = true; old.term.dispose(); old.element.remove(); }
+  session.term.options.theme = { ...theme, background: "#000000", cursorAccent: "#000000" };
+  claudeSession.value = session;
+}));
 on("term:exit", ({ id, code }) => {
   const s = find(id);
   if (!s) return;

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const { _electron } = require("playwright");
+const { _electron, chromium, devices } = require("playwright");
 const root = path.join(import.meta.dirname, "..");
 const shots = process.env.SHOTS;
 const temp = (n) => realpathSync(mkdtempSync(path.join(os.tmpdir(), `umbra-${n}-`)));
@@ -20,8 +20,9 @@ function project(files) {
   git("init", "-q", "-b", "main"); git("config", "user.name", "T"); git("config", "user.email", "t@example.com"); git("add", "-A"); git("commit", "-qm", "Initial commit");
   return dir;
 }
-async function launch(name, dir, settings = {}, onStart, env = {}) {
+async function launch(name, dir, settings = {}, onStart, env = {}, files = {}) {
   const data = temp("data");
+  for (const [f, text] of Object.entries(files)) writeFileSync(path.join(data, f), text);
   writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, ...settings }));
   const app = await _electron.launch({
     executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
@@ -148,7 +149,7 @@ const scenarios = {
       calls(plan("in_progress", "pending", "pending"), ["read_file", { path: "src/math.ts" }], ["search", { query: "add" }]),
       calls(plan("completed", "in_progress", "pending"), ["edit_file", { path: "src/math.ts", old_text: "function add", new_text: "function sum" }], ["edit_file", { path: "src/app.ts", old_text: "add", new_text: "sum", replace_all: true }], ["write_file", { path: "src/new.ts", content: "export const n = 1;\n" }]),
       calls(["run_command", { command: "grep -c sum src/app.ts", reason: "Check that the rename reached app.ts" }]),
-      say("Renamed `add` to `sum` in `src/math.ts:1` and `src/app.ts`.\n\n1. **Two files** changed\n2. One added\n\n```ts\nsum(1, 2);\n```\n<img src=x onerror=alert(1)>"),
+      say("Renamed `add` to `sum` in `src/math.ts:1` and `src/app.ts`.\n\n1. **Two files** changed\n2. One added\n\n```ts\nsum(1, 2);\n```\n<img src=x onerror=alert(1)>"), say("The check is done."),
       calls(["read_file", { path: ".env" }]), say("I could not read it."),
       (res) => res.writeHead(400).end('{"error":{"message":"model exploded"}}'),
     ];
@@ -171,15 +172,15 @@ const scenarios = {
     await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "app.ts" }).click(); await page.locator(".view-line", { hasText: "total" }).first().waitFor();
     await page.keyboard.press("Control+Home"); await page.keyboard.press("Shift+End"); await menu("ai.selection"); await page.locator(".composer .chip", { hasText: "app.ts:1" }).waitFor();
     await ask("Rename add to sum everywhere");
-    await page.getByText("Run this command?").waitFor(); await page.getByText("3 changes to review").waitFor(); await page.getByText("1 of 3").waitFor();
+    await page.getByText("Run this command?").waitFor(); await page.getByText("3 changes to review").waitFor(); await page.locator(".todo .completed").waitFor();
     await page.getByText(/3 unapplied edits are not on disk/).waitFor(); assert.ok(read("src/app.ts").includes("add(1, 2)")); assert.ok(!existsSync(path.join(dir, "src/new.ts")));
     assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
     await page.locator(".change-name", { hasText: "src/app.ts" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("review");
     await page.getByRole("button", { name: "Reject src/new.ts" }).click(); await page.getByText("2 changes to review").waitFor();
     await page.getByRole("button", { name: "Accept edits and run" }).click(); await page.getByText("2 written to disk").waitFor();
     assert.ok(read("src/app.ts").includes("sum(1, 2)") && read("src/math.ts").includes("function sum") && !existsSync(path.join(dir, "src/new.ts")));
-    await page.locator(".tool-head", { hasText: "Exit code 0" }).waitFor(); await page.locator(".codeblock").waitFor(); assert.equal(await page.locator(".md img").count(), 0);
-    assert.match(bodies[3].messages.at(-1).content, /Exit code 0\n2/);
+    await page.locator(".tool .result pre").first().waitFor(); await page.locator(".codeblock").waitFor(); assert.equal(await page.locator(".md img").count(), 0);
+    assert.match(bodies[3].messages.at(-1).content, /Exit code 0\n2/); await page.getByText("The check is done.").waitFor();
     // the open editor follows the file, and undo restores it
     await page.locator(".code-link, code.file-link", { hasText: "src/math.ts:1" }).click(); await page.locator(".view-line", { hasText: "function sum" }).waitFor(); await shot("chat");
     await page.getByRole("button", { name: /2 written to disk/ }).click(); await page.getByRole("button", { name: "Undo src/math.ts" }).click(); await until("undo", () => read("src/math.ts").includes("function add"));
@@ -247,11 +248,11 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     await options("Colours", "Delete…"); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list .saved").count() === 1);
     // reviewing edits and a command, in a small window
     await page.setViewportSize({ width: 1080, height: 720 });
-    script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "cat index.html > /dev/null", reason: "See if it can be read" }), say("Changed the heading."));
+    script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "cat index.html > /dev/null", reason: "See if it can be read" }), say("Changed the heading."), say("It can be read too."));
     await ask("Change the heading"); await page.getByText("Run this command?").waitFor(); await page.locator(".change-name", { hasText: "index.html" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("ai-review");
-    for (const el of [page.getByRole("button", { name: "Accept edits and run" }).or(page.getByRole("button", { name: "Accept edit and run" })), page.getByLabel("Message", { exact: true })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
+    for (const el of [page.getByRole("button", { name: "Accept edits and run" }).or(page.getByRole("button", { name: "Accept edit and run" })), page.getByRole("button", { name: "Don't allow" })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
     assert.ok((await page.locator(".chat").boundingBox()).width >= 360, "the chat keeps its width");
-    await page.getByRole("button", { name: "Accept edit and run" }).click(); await page.getByText("Changed the heading.").waitFor(); assert.ok(readFileSync(path.join(dir, "index.html"), "utf8").includes("Hello there")); await page.locator(".steps", { hasText: "2 steps" }).waitFor();
+    await page.getByRole("button", { name: "Accept edit and run" }).click(); await page.getByText("Changed the heading.").waitFor(); assert.ok(readFileSync(path.join(dir, "index.html"), "utf8").includes("Hello there")); await page.locator(".tool", { hasText: "Edit(index.html)" }).waitFor();
     await menu("tab.close"); await page.locator(".ai-row.more").click(); await page.locator(".ai-row", { has: page.getByText("Claude", { exact: true }) }).click(); await page.getByRole("button", { name: "Use Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("ai-setup");
     await page.getByRole("button", { name: "Use Claude Code" }).click(); await page.getByRole("button", { name: "Start Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("claude-start"); await roster("First AI").click(); await page.setViewportSize({ width: 1440, height: 900 });
     // switching layouts keeps what is open
@@ -318,7 +319,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     await answer("Llama").getByRole("button", { name: "Continue with Llama" }).click(); await page.locator(".chat:not(.together) .user", { hasText: "Short question" }).waitFor(); await box.fill("Go on"); await page.keyboard.press("Enter"); await until("continued", () => JSON.stringify(bodies.at(-1).messages).includes("Short question") && JSON.stringify(bodies.at(-1).messages).includes("Go on"));
     await roster("Together").click(); await answer("Claude Code").getByRole("button", { name: "Continue with Claude Code" }).click(); await until("claude resumed", async () => (await page.locator(".claude-code .xterm-rows").innerText().catch(() => "")).includes("claude session 11111111-2222"));
     // an AI asks another one by itself
-    await roster("Qwen").click(); await box.fill("ask Llama if add is right"); await page.keyboard.press("Enter"); await page.getByText("Llama agrees with me.").waitFor(); await page.locator(".tool", { hasText: "Ask Llama" }).waitFor(); await shot("together-ask");
+    await roster("Qwen").click(); await box.fill("ask Llama if add is right"); await page.keyboard.press("Enter"); await page.getByText("Llama agrees with me.").waitFor(); await page.locator(".tool", { hasText: "Ask(Llama" }).waitFor(); await shot("together-ask");
     await page.getByRole("button", { name: "New chat", exact: true }).click(); await box.fill("ask Claude Code to check"); await page.keyboard.press("Enter"); await page.getByText("Ask Claude Code?").waitFor(); await page.getByText("Is the type error real?").waitFor(); await page.waitForTimeout(200); await shot("ask-approval"); await page.getByRole("button", { name: "Ask", exact: true }).click(); await page.getByText("Claude Code confirmed it.").waitFor(); assert.match(JSON.stringify(bodies.at(-1).messages), /nothing else can be checked/);
     ai.closeAllConnections(); ai.close();
     return x;
@@ -444,7 +445,12 @@ scenarios.restore = async (started) => {
 // A local AI: looks like a console, uses the terminal and the app by itself, and asks only when it matters.
 scenarios.local = async (started) => {
   const dir = project(FILES); let seen = "", web = "";
-  const ai = await mock((text, last) => {
+  let go, step = 0; const going = new Promise((r) => { go = r; });
+  const plan = (a, b) => ["update_plan", { steps: [{ title: "Find the bug", status: a }, { title: "Fix it", status: b }] }];
+  const fix = [[["read_file", { path: "src/math.ts" }]], [plan("completed", "in_progress"), ["edit_file", { path: "src/math.ts", old_text: "return a + b", new_text: "return a - b" }], ["run_command", { command: "ls -1 /usr", reason: "Look" }]]];
+  const ai = await mock(async (text, last) => {
+    if (step && step <= 2 && last.role === "tool") { if (step === 2) { step++; await going; return [plan("completed", "completed")]; } return fix[step++]; }
+    if (text?.includes("fix the bug")) { step = 1; return [plan("in_progress", "pending"), fix[0][0]]; }
     if (last.role === "tool") { if (/Typed into/.test(last.content)) seen = last.content; else web = last.content; return "All done."; }
     if (text.includes("go into src")) return [["control_app", { action: "run_in_terminal", target: "cd src" }]];
     if (text.includes("what is open")) return [["control_app", { action: "look" }]];
@@ -463,11 +469,87 @@ scenarios.local = async (started) => {
   await ask("what is open?", 4); assert.match(web, /Git: branch main/); assert.match(web, /End of the terminal:[\s\S]*cd src/);
   await ask("make the text bigger", 5); await until("font", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.fontSize === 17);
   await shot("console");
-  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().click(); await until("6", async () => await page.locator(".reply .actions").count() === 6); assert.ok(existsSync(path.join(dir, "README.md")));
+  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.equal(await page.locator(".composer").count(), 0); await page.keyboard.press("1"); await page.waitForTimeout(200); assert.equal(await page.locator(".approval").count(), 1, "typing on does not answer"); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().waitFor(); await page.waitForTimeout(700); await page.keyboard.press("3"); await until("6", async () => await page.locator(".reply .actions").count() === 6); assert.ok(existsSync(path.join(dir, "README.md")));
+  // each step stays readable: the call, its result, and an edit with its lines
+  await until("idle", async () => await page.getByRole("button", { name: "Send" }).count() === 1); await ask("fix the bug in the code"); await page.locator(".todo .completed", { hasText: "Find the bug" }).waitFor(); await page.locator(".activity", { hasText: /Fix it….*esc to stop/ }).waitFor();
+  await page.locator(".tool", { hasText: "Read(src/math.ts)" }).waitFor(); await page.locator(".edited .add", { hasText: "return a - b" }).waitFor(); await page.locator(".outcome", { hasText: "Added 1 line, removed 1" }).waitFor(); await page.locator(".result", { hasText: /bin[\s\S]*more lines/ }).waitFor();
+  // written while it works: waits, then goes by itself
+  await page.getByLabel("Message", { exact: true }).fill("hello after that"); await page.keyboard.press("Enter"); await page.locator(".queued", { hasText: "hello after that" }).waitFor(); await shot("console-steps"); go(); await page.locator(".user", { hasText: "hello after that" }).waitFor(); await page.locator(".queued").waitFor({ state: "detached" }); await until("answered", async () => (await page.locator(".reply").last().innerText()).includes("Hello!")); await shot("console-after");
+  const box = page.getByLabel("Message", { exact: true }); await box.focus(); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "hello after that"); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "fix the bug in the code"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); assert.equal(await box.inputValue(), "");
+  await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Asks first" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Read only" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Smart" }).waitFor();
+  await box.fill("/"); await page.getByRole("option", { name: /iphone/ }).waitFor(); await shot("console-slash"); await box.fill("/perm"); await page.keyboard.press("Enter"); await page.getByRole("menuitem", { name: /Read only/ }).waitFor(); await page.keyboard.press("Escape");
   // thinking is off until the user wants it
   await page.getByRole("button", { name: "Fast" }).click(); await page.getByRole("button", { name: "Thinks first" }).waitFor();
   await page.setViewportSize({ width: 900, height: 560 }).catch(() => {}); await page.waitForTimeout(300); await shot("console-small");
   ai.close(); return x;
+};
+// The app on an iPhone, next to the same app on the Mac.
+scenarios.phone = async (started) => {
+  const dir = project(FILES), two = project({ "two.txt": "second" }), bin = temp("bin"), name = path.basename(dir);
+  writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
+const fs = require("fs"), a = process.argv.slice(2), { url, headers } = JSON.parse(fs.readFileSync(a[a.indexOf("--mcp-config") + 1], "utf8")).mcpServers.umbra;
+console.log("fake claude in " + process.cwd()); process.stdin.setRawMode(true); let line = "";
+process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\r") { console.log("you said " + line); if (line === "ask") { const r = await (await fetch(url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "control_app", arguments: { action: "run_in_terminal", target: "rm two.txt" } } }) })).json(); console.log("result " + JSON.stringify(r).slice(0, 60)); } line = ""; } else line += c; });
+`, { mode: 0o755 });
+  let release; const gate = new Promise((r) => { release = r; });
+  let asked = "";
+  const ai = await mock(async (text, last) => {
+    if (last.role === "tool") { if (asked.includes("slowly")) await gate; return "All **done**. See `src/math.ts`."; }
+    asked = text;
+    if (text.includes("slowly")) return [["update_plan", { steps: [{ title: "Make the theme", status: "completed" }, { title: "Start on the backend", status: "in_progress" }] }]];
+    if (text.includes("delete")) return [["run_command", { command: "rm README.md", reason: "You asked for it" }]];
+    if (text.includes("edit")) return [["write_file", { path: "package.json", content: '{ "name": "phone" }\n' }]];
+    if (text.includes("not marked")) return "The backend is done too.";
+    return "Hello from your Mac.";
+  });
+  const port = 20000 + Math.floor(Math.random() * 30000);
+  const x = await launch("phone", dir, { layout: "ai", recents: [two], providers: [ai.provider, { ...ai.provider, id: "other", name: "Other" }], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }, { "phones.json": JSON.stringify({ port }) }), { page, menu, until, shot } = x;
+  await page.locator(".chat-empty, .console").first().waitFor();
+  // turned on in Settings, which shows the code
+  await menu("phone.open"); await page.getByText("Allow my iPhone").waitFor(); assert.equal(await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false), false);
+  await page.getByRole("switch", { name: "Allow my iPhone" }).click(); await page.locator(".pairing svg path").waitFor(); const code = (await page.locator(".pairing .code").innerText()).trim(); await shot("phone-settings");
+  await page.getByRole("tab", { name: "Anywhere" }).click(); await page.getByText("Connect the two with Tailscale").waitFor(); await shot("phone-away"); await page.getByRole("tab", { name: "At home" }).click();
+  const browser = await chromium.launch(); x.browser = browser;
+  const context = await browser.newContext({ ...devices["iPhone 15"] }), p = await context.newPage(), url = `http://127.0.0.1:${port}/`; p.setDefaultTimeout(12000); x.phone = p;
+  p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
+  const snap = async (n, q = p) => { if (shots) { await q.waitForTimeout(260); await q.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
+  const say = async (t) => { await p.getByLabel("Message", { exact: true }).fill(t); await p.getByRole("button", { name: "Send" }).click(); };
+  await p.goto(url); await p.getByText("Connect to your Mac").waitFor(); await snap("pair");
+  await p.getByLabel("Code").fill("ABCDEFGH"); await p.getByRole("button", { name: "Connect" }).click(); await p.getByText("This code is not right").waitFor();
+  await p.getByLabel("Code").fill(code); await p.getByRole("button", { name: "Connect" }).click(); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); await snap("home");
+  await page.locator(".device.online", { hasText: "iPhone" }).waitFor(); await shot("phone-connected");
+  // both show the same conversation, whoever writes
+  await say("hello"); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor(); await page.locator(".reply", { hasText: "Hello from your Mac." }).waitFor({ state: "attached" });
+  await page.evaluate(() => window.umbra.invoke("ai:send", [{ text: "hello again", mode: "agent", turn: "mac1", attachments: [] }])); await p.locator(".user", { hasText: "hello again" }).waitFor(); await until("two replies", async () => await p.locator(".reply").count() === 2);
+  // a plan, live updates, and a phone that joins in the middle
+  await say("build it slowly"); await p.locator(".plan", { hasText: "Start on the backend" }).waitFor(); await p.locator(".activity").waitFor(); await snap("working");
+  await p.reload(); await p.locator(".plan", { hasText: "Start on the backend" }).waitFor(); await p.getByRole("button", { name: "Stop" }).waitFor(); release(); await p.locator(".reply", { hasText: "The backend is done too." }).waitFor();
+  // a question is answered on the phone, and goes away on the Mac
+  await say("delete the file README.md"); await p.getByText("Run this?").waitFor(); await page.locator(".approval").first().waitFor({ state: "attached" }); await snap("question"); await p.getByRole("button", { name: "Don't allow" }).click(); await until("answered", async () => !(await page.locator(".approval").count())); assert.ok(existsSync(path.join(dir, "README.md")));
+  await until("idle", async () => await p.getByRole("button", { name: "Send" }).count() === 1);
+  // an edit to a protected file waits; it is read and accepted on the phone
+  await say("edit the package"); await p.locator(".review").click(); await p.locator(".change", { hasText: "package.json" }).getByRole("button").first().click(); await p.locator(".diff .add", { hasText: "phone" }).waitFor(); await snap("edits");
+  await p.getByRole("button", { name: "Accept" }).click(); await until("written", () => readFileSync(path.join(dir, "package.json"), "utf8").includes("phone")); await p.getByRole("button", { name: "Undo" }).click(); await until("undone", () => readFileSync(path.join(dir, "package.json"), "utf8").includes("demo"));
+  // files
+  await p.getByRole("button", { name: "Files" }).click(); await p.locator(".line-row", { hasText: "src" }).click(); await p.locator(".line-row", { hasText: "math.ts" }).click(); await p.locator(".code", { hasText: "export function add" }).waitFor(); await snap("file"); await p.getByRole("button", { name: "Ask" }).click(); await p.locator(".chips", { hasText: "math.ts" }).click();
+  // a real terminal, which the Mac shows too
+  await p.getByRole("button", { name: "Terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("echo phone$((20+1)); tput cols"); await p.keyboard.press("Enter");
+  await until("output", async () => /phone21/.test(await p.locator(".xterm-rows").innerText())); await snap("terminal"); assert.ok((await page.evaluate(() => window.umbra.invoke("remote:status", []))).value.on);
+  // Claude Code, with its question
+  await p.getByRole("button", { name: "AIs" }).click(); await snap("ais"); await p.locator(".line-row", { hasText: "Claude Code" }).click(); await p.locator(".hello").getByRole("button", { name: "Start" }).click();
+  const screen = () => p.locator(".xterm-rows").innerText(); await until("claude", async () => /fake claude/.test(await screen()));
+  await p.getByLabel("Message Claude Code").fill("ask"); await p.keyboard.press("Enter"); await p.getByText("Claude Code wants to do this").waitFor(); await snap("claude"); await p.getByRole("button", { name: "Don't allow" }).click(); await until("claude told", async () => /result/.test(await screen())); await until("no dialog left on the Mac", async () => !(await page.locator(".dialog").count()));
+  // another project opens for the phone only; the Mac stays where it is
+  await p.getByRole("button", { name: "Projects" }).click(); await snap("projects"); await p.locator(".line-row", { hasText: path.basename(two) }).click(); await p.locator(".where", { hasText: path.basename(two) }).waitFor();
+  assert.ok((await x.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].getTitle())).startsWith(name));
+  await p.getByRole("button", { name: "Files" }).click(); await p.locator(".line-row", { hasText: "two.txt" }).waitFor();
+  // Together, on the smallest iPhone, and after the network was gone
+  await p.getByRole("button", { name: "AIs" }).click(); await p.locator(".line-row", { hasText: "Together" }).click(); await p.setViewportSize({ width: 320, height: 568 }); await snap("small");
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector("nav").getBoundingClientRect().bottom <= innerHeight + 1));
+  await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: false }])); await p.getByText("Reconnecting to your Mac").waitFor(); await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: true }])); await p.getByText("Reconnecting to your Mac").waitFor({ state: "detached" });
+  // removed: out at once
+  const { devices: [d] } = (await page.evaluate(() => window.umbra.invoke("remote:status", []))).value; await page.evaluate((id) => window.umbra.invoke("remote:remove", [id]), d.id); await p.getByText("Connect to your Mac").waitFor();
+  await context.close(); await browser.close(); ai.close(); return x;
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(scenarios);
@@ -478,7 +560,7 @@ const results = await Promise.all(wanted.map(async (name) => {
     await scenarios[name]((v) => x = v);
     if (x.problems.length) throw new Error(x.problems.join("\n"));
     console.log(`ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)}s)`); return true;
-  } catch (error) { if (shots) await x?.page.screenshot({ path: path.join(shots, `FAIL-${name}.png`) }).catch(() => {}); console.log(`FAIL ${name}: ${error.stack}`); return false; }
-  finally { clearTimeout(guard); await Promise.race([x?.app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); }
+  } catch (error) { if (shots) { await x?.page.screenshot({ path: path.join(shots, `FAIL-${name}.png`) }).catch(() => {}); await x?.phone?.screenshot({ path: path.join(shots, `FAIL-${name}-iphone.png`) }).catch(() => {}); } console.log(`FAIL ${name}: ${error.stack}`); return false; }
+  finally { clearTimeout(guard); await x?.browser?.close().catch(() => {}); await Promise.race([x?.app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); }
 }));
 process.exit(results.every(Boolean) ? 0 : 1);

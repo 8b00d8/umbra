@@ -1,10 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { app, BaseWindow, dialog, globalShortcut, net, Notification, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
-import { existsSync, statSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEvent } from "../shared/chat";
 import type { Events, EventName } from "../shared/ipc";
-import type { AgentEvent, ChatRequest, ChatView, GroupView, ProjectTab, Settings } from "../shared/types";
+import type { AgentEvent, Approval, ApprovalDecision, ChatItem, ChatRequest, PlanStep, ChatView, GroupView, ProjectTab, Settings } from "../shared/types";
 import { Agent } from "./ai/agent";
 import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
@@ -17,7 +19,8 @@ import { ClaudeCodeLink, findClaude } from "./claude-code";
 import { messageOf, UserError } from "./errors";
 import { loadShellPath } from "./exec";
 import { Git } from "./git";
-import { registerIpc } from "./ipc";
+import { Remote } from "./remote";
+import { handlersFor, registerIpc, type Handlers } from "./ipc";
 import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
 import { KeyStore, SettingsStore, isLocal } from "./settings";
@@ -49,6 +52,7 @@ export class Main {
   tabs: { root: string | null; space: App | null }[] = [];
   active: App | null = null;
   private saving = new Set<App>();
+  readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this);
   readonly settings = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), {
     // On Linux without a keyring Electron falls back to a fixed password, which is not real protection.
@@ -68,19 +72,23 @@ export class Main {
     const list = this.list(), now = JSON.stringify(list);
     if (now === this.told) return;
     this.told = now;
-    for (const { space } of this.tabs) space?.emit("projects:changed", list);
+    for (const { space } of this.tabs) space?.tell("projects:changed", list);
+    this.remote.announce("projects:changed", list);
   }
   remember(): void {
     const old = this.settings.get().openProjects;
     this.settings.set({ openProjects: this.tabs.filter((t) => t.root).map((t) => ({ root: t.root!, ai: t.space?.ai ?? old.find((o) => o.root === t.root)?.ai ?? this.settings.get().activeProvider })) });
   }
   /** Settings changed in one project; the others show them too. */
-  share(from: App): void { for (const { space } of this.tabs) if (space && space !== from) space.emit("settings:changed", space.settings.get()); }
+  share(from: App): void {
+    for (const { space } of this.tabs) if (space) this.remote.sync(space);
+    for (const { space } of this.tabs) if (space && space !== from) space.emit("settings:changed", space.settings.get()); }
   news(space: App, state: "waiting" | "done"): void {
     const root = space.project?.ws.root;
     if (!root) return;
     const name = path.basename(root);
-    if (space !== this.active) this.active?.emit("projects:news", { root, name, state });
+    if (space !== this.active) this.active?.tell("projects:news", { root, name, state });
+    this.remote.announce("projects:news", { root, name, state });
     if (this.window && !this.window.isFocused() && Notification.isSupported()) {
       const n = new Notification({ title: name, body: state === "waiting" ? "The AI needs your answer" : "The AI is done", silent: state === "done" });
       n.on("click", () => { this.show(space); this.window?.show(); });
@@ -91,9 +99,9 @@ export class Main {
   byContents(contents: WebContents): App | null { return this.tabs.find((t) => t.space?.contents === contents)?.space ?? null; }
 
   /** Opens a folder, or goes to it when it is open already. */
-  openFolder(folder: string, from: App | null = this.active): Workspace {
+  openFolder(folder: string, from: App | null = this.active, show = true): Workspace {
     const ws = new Workspace(folder), tab = this.tabs.find((t) => t.root === ws.root);
-    if (tab) { if (!tab.space) this.wake(tab); this.show(tab.space!); return tab.space!.project!.ws; }
+    if (tab) { if (!tab.space) this.wake(tab); if (show) this.show(tab.space!); return tab.space!.project!.ws; }
     if (from && !from.project) { // the first screen turns into the project
       const mine = this.tabs.find((t) => t.space === from)!;
       from.open(folder); mine.root = ws.root;
@@ -103,7 +111,8 @@ export class Main {
     const next = { root: ws.root, space: null as App | null };
     this.tabs.push(next);
     try { this.wake(next); } catch (error) { this.tabs = this.tabs.filter((t) => t !== next); throw error; }
-    this.opened(ws.root); this.show(next.space!);
+    this.opened(ws.root);
+    if (show) this.show(next.space!); else this.refresh();
     return next.space!.project!.ws;
   }
   private opened(root: string): void {
@@ -180,6 +189,21 @@ export class Main {
     this.active?.emit("menu", "ai.focus");
   }
 
+  /** Umbra's own folder, for chatting without a project. */
+  home(show = true, from: App | null = this.active): Workspace {
+    const home = path.join(process.env.UMBRA_HOME ?? os.homedir(), "Umbra");
+    mkdirSync(home, { recursive: true });
+    return this.openFolder(home, from, show);
+  }
+  /** The project a phone wants to see. It opens behind the one on the Mac's screen, which stays where it is. */
+  spaceOf(root: string | null): App | null {
+    if (!root) return this.active?.project ? this.active : null;
+    let real: string;
+    try { real = new Workspace(root).root; } catch { return null; }
+    if (!this.tabs.some((t) => t.root === real && t.space)) this.openFolder(real, this.active, false);
+    return this.tabs.find((t) => t.root === real)?.space ?? null;
+  }
+
   createWindow(folder: string | null = null): void {
     this.closing = false; this.saving.clear();
     const window = this.window = new BaseWindow({
@@ -202,6 +226,8 @@ export class Main {
     first.contents.once("did-finish-load", () => { if (!window.isDestroyed()) window.show(); if (failed) setTimeout(() => first.emit("app:error", failed), 500); });
     window.on("close", (event) => {
       if (this.closing) return;
+      // The red button only puts the window away while phones may be using the app.
+      if (process.platform === "darwin" && this.remote.status().on && !quitting) { event.preventDefault(); window.hide(); return; }
       const spaces = this.tabs.flatMap((t) => t.space ?? []), unreviewed = spaces.reduce((n, s) => n + (s.project?.changes.pending().length ?? 0), 0);
       if (unreviewed && dialog.showMessageBoxSync(window, {
         type: "warning", buttons: ["Close", "Cancel"], defaultId: 1, cancelId: 1,
@@ -231,7 +257,14 @@ export class App {
   project: Project | null = null;
   dirty: string[] = [];
   state: ProjectTab["state"] = "idle";
-  private asking = new Set<string>();
+  /** Questions that wait for the user, with those of Claude Code, which are not in the chat. */
+  readonly asking = new Map<string, Approval>();
+  private asked = new Map<string, (yes: boolean) => void>();
+  plan: PlanStep[] = [];
+  readonly handlers: Handlers = handlersFor(this);
+  /** Settled when the window has opened its chat, so that a phone does not get in its way. */
+  markReady!: () => void;
+  readonly ready = new Promise<void>((resolve) => { this.markReady = resolve; setTimeout(resolve, 8000); });
   readonly settings: ProjectSettings;
   readonly pane: WebContentsView;
   readonly contents: WebContents;
@@ -265,11 +298,35 @@ export class App {
 
   readonly terminals = new Terminals((id, data) => this.emit("term:data", { id, data }), (id, code) => this.emit("term:exit", { id, code }));
 
+  /** Tells the window, and phones that look at this project. */
   emit<E extends EventName>(event: E, payload: Events[E]): void {
+    this.main.remote.publish(this, event, payload);
+    this.tell(event, payload);
+  }
+  /** Tells only the window. */
+  tell<E extends EventName>(event: E, payload: Events[E]): void {
     if (!this.contents.isDestroyed()) this.contents.send(event, payload);
   }
 
-  readonly ui = new UiBridge((request) => this.emit("ui:action", request));
+  /** Asks on every screen; the first answer counts. */
+  private confirm(command: string): Promise<boolean> {
+    const id = randomUUID(), approval: Approval = { id, kind: "command", detail: command, reason: "Claude Code wants to do this" };
+    return new Promise((resolve) => {
+      const done = (yes: boolean) => {
+        if (!this.asked.delete(id)) return;
+        this.asking.delete(id); this.main.remote.publish(this, "ai:event", { type: "approval-closed", id }); this.main.refresh(); resolve(yes);
+      };
+      this.asked.set(id, done); this.asking.set(id, approval);
+      this.main.remote.publish(this, "ai:event", { type: "approval", approval }); this.main.refresh();
+      this.ui.request({ type: "confirm", command }, 15 * 60000, id).then(() => done(true), () => done(false));
+    });
+  }
+  decide(id: string, decision: ApprovalDecision): void {
+    const own = this.asked.get(id);
+    if (own) { own(decision !== "deny"); this.tell("ui:answered", { id }); } else this.project?.agent.decide(id, decision);
+  }
+
+  readonly ui = new UiBridge((request) => this.tell("ui:action", request));
   readonly claude = new ClaudeCodeLink(path.join(app.getPath("userData"), "claude-code"), [...APP_TOOLS, ASK_AI], async (name, input) => {
     const project = this.project, tool = [...APP_TOOLS, ASK_AI].find((t) => t.name === name);
     if (!project) throw new UserError("No folder is open");
@@ -283,7 +340,7 @@ export class App {
     return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action),
       approveCommand: async (command, _why, terminal) => { // Claude Code has no approval card in the chat, so the window asks
         const { smartCommands, protectedPatterns } = this.settings.get();
-        return (smartCommands && await isSafe(command, project.ws, protectedPatterns, terminal)) || this.ui.request({ type: "confirm", command }).then(() => true, () => false);
+        return (smartCommands && await isSafe(command, project.ws, protectedPatterns, terminal)) || this.confirm(command);
       } });
   });
 
@@ -297,7 +354,7 @@ export class App {
     if (p.agent.busy) throw new UserError("The AI is still working. Stop it first.");
     const chat = id ? p.chats.load(id) : null;
     if (chat && this.settings.get().providers.some((x) => x.id === chat.meta.provider)) this.settings.set({ activeProvider: chat.meta.provider });
-    p.chat = chat;
+    p.chat = chat; this.plan = [];
     p.agent.load(chat?.history);
     return this.view();
   }
@@ -305,7 +362,10 @@ export class App {
     const p = this.project!;
     p.chat ??= p.chats.create(this.settings.get().activeProvider, request.text);
     // The window only shows which lines were attached; their text belongs to the model's side.
-    p.chat.items.push({ kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn });
+    const item: ChatItem = { kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn };
+    p.chat.items.push(item);
+    this.plan = [];
+    this.emit("chat:started", { item });
     p.changes.turn = request.turn;
     const run = p.agent.send(request);
     this.main.refresh();
@@ -358,9 +418,10 @@ export class App {
         if (this.project?.agent !== agent) return;
         this.record(this.project, event);
         this.emit("ai:event", event);
-        if (event.type === "approval") this.asking.add(event.approval.id);
+        if (event.type === "approval") this.asking.set(event.approval.id, event.approval);
+        if (event.type === "plan") this.plan = event.steps;
         if (event.type === "approval-closed") this.asking.delete(event.id);
-        if (event.type === "end") this.asking.clear();
+        if (event.type === "end") for (const id of this.asking.keys()) if (!this.asked.has(id)) this.asking.delete(id);
         if (["approval", "approval-closed", "end"].includes(event.type)) this.main.refresh();
       },
       identity,
@@ -407,7 +468,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { globalShortcut.unregisterAll(); main?.dispose(); });
+  app.on("will-quit", () => { main?.remote.stop(); globalShortcut.unregisterAll(); main?.dispose(); });
   void app.whenReady().then(start);
 }
 
@@ -430,5 +491,6 @@ async function start(): Promise<void> {
   if (initialFolder || main.settings.get().openProjects.length) await pathReady;
   main.createWindow(initialFolder && path.resolve(initialFolder));
   main.updateQuickKey();
-  app.on("activate", () => { if (!main.window) main.createWindow(); });
+  void main.remote.start();
+  app.on("activate", () => { if (!main.window) main.createWindow(); else if (!main.window.isVisible()) main.window.show(); });
 }

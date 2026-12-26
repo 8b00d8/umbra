@@ -1,6 +1,5 @@
 import { dialog, ipcMain, shell } from "electron";
 import { CHANNELS, type Api, type Envelope } from "../shared/ipc";
-import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,9 +12,9 @@ import { UserError, messageOf } from "./errors";
 import { replaceAll, search } from "./search";
 import { runCommandFor } from "./terminal";
 
-type Handlers = { [K in keyof Api]: (...args: Parameters<Api[K]>) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>> };
+export type Handlers = { [K in keyof Api]: (...args: Parameters<Api[K]>) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>> };
 
-function handlersFor(app: App): Handlers {
+export function handlersFor(app: App): Handlers {
   const project = (): Project => {
     if (!app.project) throw new UserError("Open a folder first");
     return app.project;
@@ -36,11 +35,7 @@ function handlersFor(app: App): Handlers {
     "ws:current": () => app.project?.ws.info ?? null,
     "ws:close": () => app.main.close(app),
 
-    "ws:home": () => {
-      const home = path.join(process.env.UMBRA_HOME ?? os.homedir(), "Umbra");
-      mkdirSync(home, { recursive: true });
-      return app.main.openFolder(home, app).info;
-    },
+    "ws:home": () => app.main.home(true, app).info,
 
     "fs:list": (dir) => project().ws.list(dir),
     "fs:read": (p) => project().ws.read(p),
@@ -81,7 +76,7 @@ function handlersFor(app: App): Handlers {
 
     "term:create": (cols, rows) => app.terminals.create(project().ws.root, cols, rows),
     "term:write": (id, data) => app.terminals.write(id, data),
-    "term:resize": (id, cols, rows) => app.terminals.resize(id, cols, rows),
+    "term:resize": (id, cols, rows) => { if (!app.terminals.held.has(id)) app.terminals.resize(id, cols, rows); },
     "term:kill": (id) => app.terminals.kill(id),
 
     "preview:start": () => project().preview.start(),
@@ -107,9 +102,12 @@ function handlersFor(app: App): Handlers {
       if (project().agent.busy) throw new UserError("The AI is still working");
       background(app.send(request));
     },
-    "ai:continue": () => background(project().agent.continue()),
+    "ai:continue": () => {
+      if (project().agent.busy) throw new UserError("The AI is still working");
+      app.emit("chat:started", { item: null }); background(project().agent.continue());
+    },
     "ai:cancel": () => project().agent.cancel(),
-    "ai:approve": (id, decision) => project().agent.decide(id, decision),
+    "ai:approve": (id, decision) => app.decide(id, decision),
     "ai:models": (id) => app.provider(id).models(),
     "ai:test": async (id) => (await app.provider(id).complete("Reply with the single word OK.", "Connection test", AbortSignal.timeout(60000))).trim().slice(0, 100),
     "ai:complete": async (p, before, after) => {
@@ -165,13 +163,18 @@ function handlersFor(app: App): Handlers {
     "claude:status": () => ({ path: findClaude() }),
     "claude:start": async (cols, rows, resume) => {
       const root = project().ws.root;
-      return { id: app.terminals.create(root, cols, rows, await app.claude.command(resume)).id };
+      return { id: app.terminals.create(root, cols, rows, await app.claude.command(resume), "claude").id };
     },
     "changes:list": () => app.project?.changes.list() ?? [],
     "changes:content": (id) => project().changes.content(id),
     "changes:apply": (ids) => project().changes.apply(ids),
     "changes:reject": (ids) => project().changes.reject(ids),
     "changes:undo": (id) => project().changes.undo(id),
+
+    "remote:status": () => app.main.remote.status(),
+    "remote:set": (patch) => app.main.remote.set(patch),
+    "remote:code": () => app.main.remote.newCode(),
+    "remote:remove": (id) => app.main.remote.remove(id),
 
     "app:dirty": (paths) => { app.dirty = paths; app.main.updateEdited(); },
     "app:closeReady": () => app.main.saved(app),
@@ -180,17 +183,22 @@ function handlersFor(app: App): Handlers {
 
 }
 
+/** Calls after which another screen of the same project has to look again. */
+const VISIBLE = new Set<string>(["chats:enter", "chats:open", "chats:new", "chats:delete", "settings:set", "keys:set", "keys:clear", "term:create", "claude:start"]);
+
 export function registerIpc(main: Main, origin: string): void {
-  const made = new WeakMap<App, Handlers>();
   for (const channel of CHANNELS) {
     ipcMain.handle(channel, async (event, ...args): Promise<Envelope> => {
       // Only the app's own top frame may call in; a page shown in the preview never can.
       if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame?.url.startsWith(origin + "/")) return { ok: false, error: "Not allowed" };
       const app = main.byContents(event.sender);
       if (!app) return { ok: false, error: "This project is closed" };
-      if (!made.has(app)) made.set(app, handlersFor(app));
-      const handlers = made.get(app)!;
-      try { return { ok: true, value: await (handlers[channel] as (...a: unknown[]) => unknown)(...args) }; }
+      try {
+        const value = await (app.handlers[channel] as (...a: unknown[]) => unknown)(...args);
+        if (channel === "chats:enter") app.markReady();
+        if (VISIBLE.has(channel)) main.remote.sync(app); // phones show it too
+        return { ok: true, value };
+      }
       catch (error) { return { ok: false, error: messageOf(error), code: error instanceof UserError ? error.code : undefined }; }
     });
   }

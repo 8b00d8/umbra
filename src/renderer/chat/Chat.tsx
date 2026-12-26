@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Globe, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { callOf, changeOf, sizeOf } from "../../shared/chat";
+import { diff, type Row as DiffRow } from "../../shared/diff";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Globe, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
@@ -16,10 +18,11 @@ import { Avatar } from "../ui/Avatar";
 import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
 import { CLAUDE, memberOf } from "./group";
-import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
+import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, queued, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
 
 const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, ask_ai: MessagesSquare, web_search: Globe, read_page: Globe, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
+type ToolItem = Extract<Item, { kind: "tool" }>;
 function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const Icon = ICONS[item.name] ?? FileText;
@@ -40,6 +43,33 @@ function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
       {expanded && <pre ref={output}>{item.output || item.summary}</pre>}
     </div>
   );
+}
+
+/** How many lines of a long result are shown at first. */
+const SHORT = 4, LONG = 16;
+function Lines({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(false), all = text.replace(/\n+$/, "").split("\n"), more = all.length - SHORT;
+  const shown = open || more <= 1 ? all : live ? all.slice(-SHORT) : all.slice(0, SHORT);
+  return <div class="result"><pre>{shown.join("\n")}</pre>{more > 1 && <button onClick={() => setOpen(!open)}>{open ? "Show less" : `… ${more} more lines`}</button>}</div>;
+}
+function Edited({ change }: { change: Change }) {
+  const [rows, setRows] = useState<DiffRow[]>([]), [open, setOpen] = useState(false);
+  useEffect(() => { let on = true; call("changes:content", change.id).then((c) => { if (on) setRows(diff(c.before, c.after)); }, () => {}); return () => { on = false; }; }, [change.id, change.additions, change.deletions]);
+  const more = rows.length - LONG, width = String(rows.at(-1)?.line ?? 1).length;
+  if (change.kind === "delete" || !rows.length) return null;
+  return <div class="result"><div class="edited">{(open || more <= 2 ? rows : rows.slice(0, LONG)).map((r, i) => <div key={i} class={r.kind}><i>{r.kind === "gap" ? "" : String(r.line).padStart(width)}</i><b>{r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}</b><span>{r.kind === "gap" ? "⋯" : r.text}</span></div>)}</div>
+    {more > 2 && <button onClick={() => setOpen(!open)}>{open ? "Show less" : `… ${more} more lines`}</button>}</div>;
+}
+/** A step in a local AI's chat: the call, and under it what came of it. */
+function CallRow({ item }: { item: ToolItem }) {
+  const [what, given] = callOf(item), change = changeOf(item, items.value, changes.value), command = item.name === "run_command";
+  const text = change ? sizeOf(change) : item.status === "running" || item.summary === "Done" || (command && item.output && item.summary === "Exit code 0") ? "" : item.summary;
+  return <div class={`tool ${item.status}`}>
+    <button class="tool-head" disabled={!change} onClick={() => change && openChange(change.id, change.path)} title={change ? `Review ${change.path}` : undefined}><span class="title">{what}{given && <em>({given})</em>}</span></button>
+    {text && <small class="outcome">{text}</small>}
+    {change && <Edited change={change} />}
+    {command && item.output && <Lines text={item.output} live={item.status === "running"} />}
+  </div>;
 }
 
 function Thinking({ text, live }: { text: string; live: boolean }) {
@@ -87,8 +117,8 @@ function Row({ item, last }: { item: Item; last: boolean }) {
     case "text": return <div class="reply"><Markdown text={item.text} />{!(last && busy.value) && <ReplyActions text={item.text} />}</div>;
     case "thinking": return <Thinking text={item.text} live={last && busy.value} />;
     case "image": return <ImageCard path={item.path} caption={item.caption} />;
-    case "notice": return <div class="notice"><CircleAlert size={13} />{item.text}</div>;
-    case "tool": return item.name === "update_plan" && item.status !== "error" ? null : <ToolRow item={item} />;
+    case "notice": return isConsole() && item.text.startsWith("Done: ") ? <div class="reply"><div class="md">{item.text}</div></div> : <div class="notice"><CircleAlert size={13} />{item.text}</div>;
+    case "tool": return item.name === "update_plan" && item.status !== "error" ? null : isConsole() ? <CallRow item={item} /> : <ToolRow item={item} />;
     case "end": return <EndRow item={item} />;
   }
 }
@@ -138,27 +168,42 @@ function ChangesView() {
   );
 }
 
+/** A question from the AI. It takes the place of the message box and is answered with a number, arrows or a click. */
 function ApprovalCard({ approval: a }: { approval: Approval }) {
-  const decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d));
   const n = a.kind === "command" ? pending.value.length : 0; // live: edits can be resolved while this is open
+  const el = useRef<HTMLDivElement>(null), [at, setAt] = useState(0), calm = useRef(Date.now());
+  const options: [string, ApprovalDecision][] = [
+    ...(n ? [[`Accept ${n === 1 ? "edit" : "edits"} and run`, "apply-and-allow"], ["Run anyway", "allow"]] as [string, ApprovalDecision][] : [[a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : "Allow", "allow"]] as [string, ApprovalDecision][]),
+    ...(a.kind === "command" && !n ? [["Always in this chat", "allow-session"]] as [string, ApprovalDecision][] : []), ["Don't allow", "deny"]];
+  const decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d));
+  useEffect(() => { if (!document.activeElement || document.activeElement === document.body) el.current?.focus(); }, []);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Someone who was still typing when the question appeared must not answer it by accident.
+    const early = Date.now() - calm.current < 700; if (early) { calm.current = Date.now(); if (e.key !== "Tab") e.preventDefault(); return; }
+    const number = Number(e.key);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") setAt((at + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
+    else if (e.key === "Enter" && e.target === el.current) decide(options[Math.min(at, options.length - 1)]![1]);
+    else if (e.key === "Escape") decide("deny");
+    else if (number >= 1 && number <= options.length) decide(options[number - 1]![1]);
+    else return;
+    e.preventDefault();
+  };
   return (
-    <div class="approval" role="alertdialog" aria-label="Approval needed">
-      <div class="approval-title">{a.kind === "command" ? <Terminal size={14} /> : a.kind === "ask-ai" ? <MessagesSquare size={14} /> : <KeyRound size={14} />}<b>{a.kind === "command" ? "Run this command?" : a.kind === "ask-ai" ? `Ask ${memberOf(a.target!).name}?` : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b></div>
-      {a.reason && <p>{a.reason}</p>}
+    <div class="approval" role="alertdialog" aria-label="Approval needed" tabIndex={-1} ref={el} onKeyDown={onKey}>
+      <b>{a.kind === "command" ? "Run this command?" : a.kind === "ask-ai" ? `Ask ${memberOf(a.target!).name}?` : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b>
       <pre>{a.detail}</pre>
+      {a.reason && <p>{a.reason}</p>}
       {a.kind === "read-secret" && <p>It may contain passwords or keys. Its contents will be sent to {provider()?.name ?? "your AI provider"}.</p>}
       {a.kind === "ask-ai" && <p>{a.target === CLAUDE ? "This is sent to your own Claude Code and counts toward your Claude plan." : `This question is sent to ${memberOf(a.target!).name}, with any files it reads to answer.`}</p>}
       {n > 0 && <p class="warn">{n} unapplied {n === 1 ? "edit is" : "edits are"} not on disk, so the command will not see {n === 1 ? "it" : "them"} unless you accept first.</p>}
-      <div class="row">
-        <button class="btn small" onClick={() => decide("deny")}>Don't allow</button>
-        {a.kind === "command" && !n && <button class="btn small" onClick={() => decide("allow-session")}>Always in this chat</button>}
-        {n > 0 ? <><button class="btn small" onClick={() => decide("allow")}>Run anyway</button><button class="btn small primary" onClick={() => decide("apply-and-allow")}>Accept {n === 1 ? "edit" : "edits"} and run</button></>
-          : <button class="btn small primary" onClick={() => decide("allow")}>{a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : "Allow"}</button>}
-      </div>
+      <div class="ask-list">{options.map(([label, d], i) => <button key={d} class={i === at ? "at" : ""} onMouseEnter={() => setAt(i)} onClick={() => decide(d)}><i aria-hidden="true">{i === at ? "›" : " "} {i + 1}.</i>{label}</button>)}</div>
+      <small>Enter to choose · Esc to refuse</small>
     </div>
   );
 }
 const provider = () => activeProvider.value;
+const isConsole = () => !!provider() && isLocal(provider()!);
 
 function Composer() {
   const box = useRef<HTMLTextAreaElement>(null);
@@ -178,8 +223,9 @@ function Composer() {
   };
   const submit = async () => {
     const text = draft.value.trim();
-    if (!text || busy.value) return;
-    draft.value = "";
+    if (!text) return;
+    draft.value = ""; back.current = 0;
+    if (busy.value) { queued.value = [...queued.value, text]; return; }
     if (!await send(text)) draft.value = text;
   };
   const p = provider(), used = usage.value.input + usage.value.output;
@@ -202,12 +248,13 @@ function Composer() {
   // The model is loaded while the user types, so that the first answer does not wait for it.
   const warmed = useRef("");
   useEffect(() => { const key = `${p?.id}:${p?.model}`; if (local && draft.value && !busy.value && warmed.current !== key) { warmed.current = key; void call("ai:warm").catch(() => {}); } }, [draft.value !== "", p?.id, p?.model]);
+  const back = useRef(0), setPower = (to: "ask" | "review" | "auto") => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to, smartCommands: to === "auto" }); };
   const pickPower = (e: MouseEvent) => {
-    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to, smartCommands: to === "auto" }); } });
+    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => setPower(to) });
     openMenu(e, [option("Smart", "Asks only when it matters", "auto"), option("Asks first", "You accept everything", "review"), option("Read only", "Changes nothing", "ask")]);
   };
   return (
-    <div class="composer">
+    <div class="writer"><div class="composer">
       {slash.menu}
       {mention && matches.length > 0 && <div class="mentions" role="listbox">{matches.map((f, i) => <button role="option" aria-selected={i === index} class={i === index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); attach(f); }}><FileBadge path={f} /><span>{f}</span></button>)}</div>}
       {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a, i) => <span class="chip"><FileBadge path={a.path} />{chip(a)}<button aria-label={`Remove ${a.path}`} onClick={() => { attachments.value = attachments.value.filter((_, n) => n !== i); }}><X size={11} /></button></span>)}</div>}
@@ -228,15 +275,21 @@ function Composer() {
           }
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(); }
           if (e.key === "Escape" && busy.value) cancel();
+          if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); setPower(power === "Smart" ? "review" : power === "Asks first" ? "ask" : "auto"); }
+          // Up and down go through what was written before, as in a terminal.
+          const said = items.value.flatMap((i) => i.kind === "user" ? [i.text] : []), n = back.current + (e.key === "ArrowUp" ? 1 : -1);
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && (!draft.value || (back.current > 0 && draft.value === said.at(-back.current))) && n >= 0 && n <= said.length && n !== back.current) { e.preventDefault(); back.current = n; draft.value = n ? said.at(-n)! : ""; }
         }} />
-      <div class="composer-bar">
-        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
-        {local && <button class="model think" aria-pressed={thinks} title={thinks ? "Thinks before it answers: better on hard work, much slower" : "Answers right away"} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: !thinks } : x) })}><span>{thinks ? "Thinks first" : "Fast"}</span></button>}
-        <button class="model edits" title="What this AI may do" onClick={pickPower}><span>{power}</span><ChevronDown size={11} /></button>
+      {busy.value ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={cancel}><Square size={11} fill="currentColor" /></button>
+          : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!draft.value.trim()} onClick={() => void submit()}><ArrowUp size={15} /></button>}
+    </div>
+      <div class="status-bar">
+        <button class={`model edits ${talk ? "read" : smart ? "smart" : ""}`} title="What this AI may do" onClick={pickPower}><i /><span>{power}</span></button>
+        <small class="keys">{busy.value ? "esc to stop" : "shift+tab to change"}</small>
         <span class="grow" />
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
-        {busy.value ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={cancel}><Square size={11} fill="currentColor" /></button>
-          : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!draft.value.trim()} onClick={() => void submit()}><ArrowUp size={15} /></button>}
+        {local && <button class="model think" aria-pressed={thinks} title={thinks ? "Thinks before it answers: better on hard work, much slower" : "Answers right away"} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: !thinks } : x) })}><span>{thinks ? "Thinks first" : "Fast"}</span></button>}
+        <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>
       </div>
     </div>
   );
@@ -269,7 +322,6 @@ function Starters() {
   return <div class="starters"><h2>Suggestions</h2>{personaOf(p).starters.map((s) => <button key={s} onClick={() => { if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); }}><span>{s}</span><ArrowUp size={13} /></button>)}</div>;
 }
 
-type ToolItem = Extract<Item, { kind: "tool" }>;
 /** Finished steps in a row fold into one line; the answer matters more than how it got there. */
 function Steps({ items: steps }: { items: ToolItem[] }) {
   const [open, setOpen] = useState(false), failed = steps.filter((s) => s.status !== "ok").length;
@@ -279,7 +331,7 @@ function Conversation({ list }: { list: Item[] }) {
   const out: ComponentChildren[] = [];
   for (let i = 0; i < list.length; i++) {
     let end = i;
-    if (aiLayout.value) while (end < list.length && list[end]!.kind === "tool" && (list[end] as ToolItem).status !== "running") end++;
+    if (aiLayout.value && !isConsole()) while (end < list.length && list[end]!.kind === "tool" && (list[end] as ToolItem).status !== "running") end++;
     const steps = (list.slice(i, end) as ToolItem[]).filter((t) => t.name !== "update_plan");
     if (steps.length > 1 && (end < list.length || !busy.value)) { out.push(<Steps key={`s${i}`} items={steps} />); i = end - 1; }
     else out.push(<Row key={i} item={list[i]!} last={i === list.length - 1} />);
@@ -292,7 +344,9 @@ function Clock() {
   const [start] = useState(Date.now), [now, setNow] = useState(start);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const s = Math.round((now - start) / 1000);
-  return s < 2 ? null : <small class="clock">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</small>;
+  const [before] = useState(usage.value.output), written = usage.value.output - before, time = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  if (!isConsole()) return s < 2 ? null : <small class="clock">{time}</small>;
+  return <small class="clock">({[time, written > 0 && `${written < 1000 ? written : `${(written / 1000).toFixed(1)}k`} tokens`, "esc to stop"].filter(Boolean).join(" · ")})</small>;
 }
 
 export function Chat() {
@@ -319,13 +373,14 @@ export function Chat() {
       <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; if (left < 60) pinned.current = true; else if (el.scrollTop < scrolled.current) pinned.current = false; scrolled.current = el.scrollTop; }}>
         {!list.length && <Greeting />}
         <Conversation list={list} />
-        {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{activity.value}<Clock /></div>}
+        {busy.value && !approvals.value.length && <div class="activity"><span class="orb" />{isConsole() ? `${plan.value.find((s) => s.status === "in_progress")?.title ?? (activity.value.replace(/^Running .*/s, "Running") || "Working")}…` : activity.value}<Clock /></div>}
+        {isConsole() && plan.value.length > 0 && (busy.value || plan.value.some((s) => s.status !== "completed")) && <ol class="plan todo">{plan.value.map((s) => <li key={s.title} class={s.status}><i>{s.status === "completed" ? <Check size={11} /> : null}</i><span>{s.title}</span></li>)}</ol>}
       </div>
       <div class="tray">
-        <PlanView />
+        {!isConsole() && <PlanView />}
+        {queued.value.map((t, i) => <button key={i} class="queued" title="Take it back" onClick={() => { queued.value = queued.value.filter((_, n) => n !== i); draft.value = t; focusRequest.value++; }}>› {t}<small>sent when it is done</small></button>)}
         <ChangesView />
-        {approvals.value.map((a) => <ApprovalCard key={a.id} approval={a} />)}
-        <Composer />
+        {approvals.value[0] ? <ApprovalCard key={approvals.value[0].id} approval={approvals.value[0]} /> : <Composer />}
       </div>
       {!list.length && <Starters />}
     </section>

@@ -1,15 +1,19 @@
 import * as pty from "node-pty";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import type { TermInfo } from "../shared/phone";
 import { userShell } from "./exec";
 import { UserError } from "./errors";
 
 export class Terminals {
   private all = new Map<string, pty.IPty>();
+  private known = new Map<string, TermInfo & { log: string }>();
+  /** Terminals that a phone is looking at. They have its size until it leaves. */
+  readonly held = new Map<string, number>();
   constructor(private onData: (id: string, data: string) => void, private onExit: (id: string, code: number) => void) {}
 
   /** Starts the user's shell, or another program in its place. */
-  create(cwd: string, cols: number, rows: number, program?: { file: string; args: string[] }): { id: string; shell: string } {
+  create(cwd: string, cols: number, rows: number, program?: { file: string; args: string[] }, kind: TermInfo["kind"] = "shell"): { id: string; shell: string } {
     const shell = program?.file ?? userShell();
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("ELECTRON_")) env[k] = v;
@@ -21,22 +25,27 @@ export class Terminals {
     } catch (error) { throw new UserError(`Could not start ${shell}: ${(error as Error).message}`); }
     const id = randomUUID();
     this.all.set(id, term);
+    const info = { id, kind, title: kind === "claude" ? "Claude Code" : path.basename(shell), log: "" };
+    this.known.set(id, info);
     // Batch output so a noisy program cannot flood the UI with messages.
     let buffer = "", timer: NodeJS.Timeout | null = null;
-    const flush = () => { timer = null; if (buffer) { this.onData(id, buffer); buffer = ""; } };
+    const flush = () => { timer = null; if (buffer) { info.log = (info.log + buffer).slice(-200000); this.onData(id, buffer); buffer = ""; } };
     term.onData((data) => {
       buffer += data;
       if (buffer.length > 65536) { if (timer) clearTimeout(timer); flush(); } else timer ??= setTimeout(flush, 8);
     });
-    term.onExit(({ exitCode }) => { if (timer) clearTimeout(timer); flush(); this.all.delete(id); this.onExit(id, exitCode); });
+    term.onExit(({ exitCode }) => { if (timer) clearTimeout(timer); flush(); this.all.delete(id); this.onExit(id, exitCode); this.known.delete(id); this.held.delete(id); });
     return { id, shell: path.basename(shell) };
   }
+  list(): TermInfo[] { return [...this.known.values()].map(({ id, kind, title }) => ({ id, kind, title })); }
+  /** What the terminal printed so far, for a screen that joins later. */
+  log(id: string): string | null { return this.known.get(id)?.log ?? null; }
   write(id: string, data: string) { this.all.get(id)?.write(data); }
   resize(id: string, cols: number, rows: number) {
     try { this.all.get(id)?.resize(clamp(cols), clamp(rows)); } catch { /* exited between the event and the call */ }
   }
   kill(id: string) { this.all.get(id)?.kill(); }
-  killAll() { for (const term of this.all.values()) { try { term.kill(); } catch { /* gone */ } } this.all.clear(); }
+  killAll() { for (const term of this.all.values()) { try { term.kill(); } catch { /* gone */ } } this.all.clear(); this.known.clear(); this.held.clear(); }
 }
 
 const clamp = (n: number) => Math.max(2, Math.min(1000, Math.floor(n) || 80));
