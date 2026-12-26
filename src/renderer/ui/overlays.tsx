@@ -10,7 +10,7 @@ let nextId = 1;
 export function toast(text: string, kind: Toast["kind"] = "info", action?: Toast["action"]): void {
   if (toasts.value.some((t) => t.text === text)) return;
   const id = nextId++;
-  toasts.value = [...toasts.value.slice(-3), { id, kind, text, action }];
+  toasts.value = [...toasts.value.filter((t) => t.kind === "error" || t.action).slice(-2), { id, kind, text, action }];
   setTimeout(() => dismiss(id), kind === "error" || action ? 9000 : 3500);
 }
 const dismiss = (id: number) => { toasts.value = toasts.value.filter((t) => t.id !== id); };

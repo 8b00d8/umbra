@@ -28,7 +28,7 @@ export function buildMenu(app: App): void {
       { role: "togglefullscreen" }, { role: "toggleDevTools" },
     ] },
     { label: "AI", submenu: [
-      cmd("Ask About Selection", "ai.selection", "CmdOrCtrl+K"), cmd("New Chat", "ai.new", "CmdOrCtrl+Shift+N"), sep,
+      cmd("Ask About Selection", "ai.selection", "CmdOrCtrl+K"), cmd("New Chat", "ai.new", "CmdOrCtrl+Shift+N"), cmd("Search Chats…", "palette.chats", "CmdOrCtrl+Shift+O"), cmd("Ask All AIs Together", "together", "CmdOrCtrl+Shift+A"), sep,
       cmd("Explain", "ai.explain"), cmd("Fix Problems", "ai.fix"), cmd("Refactor", "ai.refactor"), cmd("Suggest Improvements", "ai.improve"), sep,
       cmd("Accept All Changes", "ai.acceptAll"), cmd("Reject All Changes", "ai.rejectAll"),
     ] },

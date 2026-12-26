@@ -19,7 +19,7 @@ export function findClaude(): string | null {
   return null;
 }
 
-const PROMPT = `You are running inside Umbra, a desktop app where the user works mainly with AI. This terminal is your own view in it. Beside it is a workspace with tabs for files and images, a live web preview, and a sidebar. Use the "umbra" tools to operate the app for the user: open_file opens a file in a tab, show_image shows a picture, and control_app looks at what is open, opens the web preview, shows or hides panels, and closes tabs. When you create or change something worth seeing, show it there. The user may not be a programmer, so do things in the app instead of telling them where to click. Say that something is open only if the tool reported success.`;
+const PROMPT = `You are running inside Umbra, a desktop app where the user works mainly with AI. This terminal is your own view in it. Beside it is a workspace with tabs for files and images, a live web preview, and a sidebar. Use the "umbra" tools to operate the app for the user: open_file opens a file in a tab, show_image shows a picture, and control_app looks at what is open, opens the web preview, shows or hides panels, and closes tabs. When you create or change something worth seeing, show it there. The user may not be a programmer, so do things in the app instead of telling them where to click. Say that something is open only if the tool reported success. ask_ai asks an AI model that runs on this computer, such as Ollama or LM Studio: use it when the user wants another AI involved or a second opinion.`;
 
 /**
  * Lets the user's own Claude Code, signed in with their own account, operate the window. It is a small MCP server on
@@ -34,7 +34,7 @@ export class ClaudeCodeLink {
   }
 
   /** Program and arguments that start Claude Code with the app's tools. */
-  async command(resume: boolean): Promise<{ file: string; args: string[] }> {
+  async command(resume: boolean | string): Promise<{ file: string; args: string[] }> {
     const file = findClaude();
     if (!file) throw new UserError("Claude Code is not installed on this computer");
     const url = await this.start();
@@ -42,7 +42,7 @@ export class ClaudeCodeLink {
     rmSync(this.config, { force: true }); // so that the mode below applies
     writeFileSync(this.config, JSON.stringify({ mcpServers: { umbra: { type: "http", url, headers: { Authorization: `Bearer ${this.token}` } } } }), { mode: 0o600 });
     // Only the app's own controls are pre-approved. Everything else follows the user's Claude Code permissions.
-    return { file, args: ["--mcp-config", this.config, "--allowedTools", "mcp__umbra", "--append-system-prompt", PROMPT, ...(resume ? ["--continue"] : [])] };
+    return { file, args: ["--mcp-config", this.config, "--allowedTools", "mcp__umbra", "--append-system-prompt", PROMPT, ...(typeof resume === "string" ? ["--resume", resume] : resume ? ["--continue"] : [])] };
   }
 
   private async start(): Promise<string> {

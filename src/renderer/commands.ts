@@ -3,6 +3,8 @@ import { aiLayout, layout, openView, settings, showView, sidebar, updateSettings
 import { attempt, confirm, prompt, toast } from "./ui/overlays";
 import { activeTab, closeAll, closeTab, hasStage, live, openFile, save, saveActive, saveAll, selection, show, activeId } from "./editor/tabs";
 import { focusRequest, pending, resolveChanges, newChat, askAbout } from "./chat/store";
+import { newGroup } from "./chat/group";
+import { speaking, stopReading } from "./chat/speech";
 import { palette } from "./ui/palette-state";
 import { runInTerminal, newTerminal, showTerminal } from "./panels/terminal-store";
 import { previewFile } from "./panels/preview-store";
@@ -64,11 +66,12 @@ export const COMMANDS: Command[] = [
   } },
   { id: "view.chat", label: "Go to the AI", key: "Mod+L", when: hasWs, run: () => {
     if (!aiLayout.value && layout.chat.value) { layout.chat.value = false; return; }
-    layout.chat.value = true; layout.claudeCode.value = false; focusRequest.value++;
+    layout.chat.value = true; layout.screen.value = "chat"; focusRequest.value++;
   } },
   { id: "view.layout", label: "Switch Between AI and Code Layout", key: "Mod+Shift+L", run: () => updateSettings({ layout: aiLayout.value ? "code" : "ai" }) },
   { id: "view.chats", label: "Show AIs and Chats", when: hasWs, run: () => openView("chats") },
-  { id: "claude.code", label: "Open Claude Code", when: hasWs, run: () => { layout.claudeCode.value = true; layout.chat.value = true; } },
+  { id: "together", label: "Ask All AIs Together", key: "Mod+Shift+A", when: hasWs, run: () => { layout.screen.value = "together"; layout.chat.value = true; } },
+  { id: "claude.code", label: "Open Claude Code", when: hasWs, run: () => { layout.screen.value = "claude"; layout.chat.value = true; } },
   { id: "run.file", label: "Run Current File", key: "Mod+R", when: hasFile, run: async () => {
     const path = activeTab.value!.path;
     if (!await save(path)) return;
@@ -77,7 +80,10 @@ export const COMMANDS: Command[] = [
   } },
   { id: "terminal.new", label: "New Terminal", when: hasWs, run: async () => { showTerminal(); await newTerminal(); } },
   { id: "settings.open", label: "Settings", key: "Mod+,", run: () => { layout.stage.value = true; show({ id: "settings", kind: "settings", path: "Settings" }); } },
-  { id: "ai.new", label: "New Chat", key: "Mod+Shift+N", when: hasWs, run: newChat },
+  { id: "ai.new", label: "New Chat", key: "Mod+Shift+N", when: hasWs, run: () => layout.screen.value === "together" ? newGroup() : newChat() },
+  { id: "ai.focus", label: "Write to the AI", when: hasWs, run: () => { layout.chat.value = true; focusRequest.value++; } },
+  { id: "palette.chats", label: "Search Chats…", key: "Mod+Shift+O", when: hasWs, run: () => { palette.value = "chats"; } },
+  { id: "ai.stopReading", label: "Stop Reading Aloud", when: () => speaking.value !== null, run: stopReading },
   { id: "ai.selection", label: "Ask the AI About Selection", key: "Mod+K", when: hasWs, run: () => askAbout() },
   { id: "ai.explain", label: "AI: Explain", when: hasFile, run: () => askAbout("Explain this code: what it does, how it fits into the project, and anything surprising.", "ask") },
   { id: "ai.fix", label: "AI: Fix Problems", when: hasFile, run: () => askAbout("Find and fix the bugs in this code. Explain the cause of each one briefly.", "agent") },

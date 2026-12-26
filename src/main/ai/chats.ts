@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ChatItem, ChatMeta } from "../../shared/types";
+import type { ChatHit, ChatItem, ChatMeta, GroupChat } from "../../shared/types";
 import { UserError } from "../errors";
 import type { Message } from "./provider";
 
-export interface Chat { meta: ChatMeta; items: ChatItem[]; history: Message[] }
+export interface Chat { meta: ChatMeta; items: ChatItem[]; history: Message[]; group?: GroupChat }
 const MAX_CHATS = 200;
 const tidy = (title: string) => { const t = title.replace(/\s+/g, " ").trim(); return t.length > 60 ? `${t.slice(0, 59)}…` : t; };
 
@@ -42,7 +42,7 @@ export class ChatStore {
   }
   save(chat: Chat): void {
     chat.meta.updated = Date.now();
-    this.write(`${chat.meta.id}.json`, { items: chat.items, history: forDisk(chat.history) });
+    this.write(`${chat.meta.id}.json`, { items: chat.items, history: forDisk(chat.history), ...(chat.group && { group: { rounds: chat.group.rounds, memory: Object.fromEntries(Object.entries(chat.group.memory).map(([ai, m]) => [ai, Array.isArray(m) ? forDisk(m) : m])) } }) });
     this.index = [{ ...chat.meta }, ...this.index.filter((c) => c.id !== chat.meta.id)];
     for (const old of this.list().slice(MAX_CHATS)) this.remove(old.id);
     this.write("index.json", this.index);
@@ -51,13 +51,33 @@ export class ChatStore {
     const meta = this.index.find((c) => c.id === id);
     if (!meta) throw new UserError("This chat no longer exists");
     try {
-      const { items, history } = JSON.parse(readFileSync(path.join(this.dir, `${id}.json`), "utf8"));
+      const { items, history, group } = JSON.parse(readFileSync(path.join(this.dir, `${id}.json`), "utf8"));
       if (!Array.isArray(items) || !Array.isArray(history)) throw new Error();
       // If the app stopped in the middle of a step, its calls have no results and the model could not continue from them.
       const last = history.at(-1);
       if (last?.role === "assistant" && last.calls?.length) history.pop();
-      return { meta: { ...meta }, items, history };
+      if (!group) return { meta: { ...meta }, items, history };
+      if (!Array.isArray(group.rounds)) throw new Error();
+      return { meta: { ...meta }, items, history, group: { meta: { ...meta }, rounds: group.rounds, memory: group.memory ?? {} } };
     } catch { throw new UserError(`The saved chat "${meta.title}" could not be read`); }
+  }
+  /** Chats that contain all the words, newest first. */
+  search(query: string): ChatHit[] {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean), out: ChatHit[] = [];
+    if (!words.length) return [];
+    for (const meta of this.list()) {
+      let texts: string[] = [];
+      try {
+        const { items, group } = this.load(meta.id);
+        texts = group ? group.rounds.flatMap((r) => [r.question, ...r.answers.map((a) => a.text), r.best?.text ?? ""]) : items.flatMap((i) => i.kind === "user" || i.kind === "text" ? [i.text] : []);
+      } catch { /* an unreadable chat can still match by its title */ }
+      const all = [meta.title, ...texts].join("\n").toLowerCase();
+      if (!words.every((w) => all.includes(w))) continue;
+      const text = texts.find((t) => t.toLowerCase().includes(words[0]!)) ?? "", at = text.toLowerCase().indexOf(words[0]!), from = Math.max(0, at - 40);
+      out.push({ meta, snippet: text && `${from ? "…" : ""}${text.slice(from, at + 90).replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim()}` });
+      if (out.length === 60) break;
+    }
+    return out;
   }
   rename(id: string, title: string): void {
     const meta = this.index.find((c) => c.id === id);

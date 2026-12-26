@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
+import { ArrowUp, Ban, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis, AppWindow, Bookmark, Copy, History, FileText, Image as Picture, KeyRound, ListChecks, LoaderCircle, MessageSquarePlus, MessagesSquare, Paperclip, Pencil, Search, ShieldAlert, Square, Terminal, Trash2, Undo2, X } from "lucide-preact";
 import type { Approval, ApprovalDecision, Attachment, Change } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
@@ -9,13 +9,16 @@ import { activeProvider, keyStates, personaOf, statusOf } from "../ais";
 import { activeTab, openChange, openImage } from "../editor/tabs";
 import { aiLayout, rosterOpen, settings, updateSettings, workspace } from "../state";
 import { attempt, FileBadge, IconButton, openMenu, toastError } from "../ui/overlays";
+import { copy, ReplyActions } from "./actions";
+import { savePrompt, usePrompts } from "./prompts";
 import { fuzzy } from "../ui/Palette";
 import { Avatar } from "../ui/Avatar";
 import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
-import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, send, usage, type Item } from "./store";
+import { CLAUDE, memberOf } from "./group";
+import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
 
-const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
+const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, ask_ai: MessagesSquare, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
 function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
@@ -70,10 +73,18 @@ function ImageCard({ path, caption }: { path: string; caption?: string }) {
 
 const chip = (a: Attachment) => a.path.split("/").pop() + (a.startLine ? `:${a.startLine}${a.endLine !== a.startLine ? `–${a.endLine}` : ""}` : "");
 
+function UserActions({ item }: { item: Extract<Item, { kind: "user" }> }) {
+  const edits = editsSince(item.turn).length;
+  return <div class="actions">
+    {edits > 0 && !busy.value && <IconButton small label="Undo everything since this message" onClick={() => void attempt(() => rewind(item.turn!))}><History size={13} /></IconButton>}
+    <IconButton small label="Save as a prompt" onClick={() => void attempt(() => savePrompt(item.text))}><Bookmark size={13} /></IconButton>
+    <IconButton small label="Copy message" onClick={() => copy(item.text)}><Copy size={13} /></IconButton></div>;
+}
+
 function Row({ item, last }: { item: Item; last: boolean }) {
   switch (item.kind) {
-    case "user": return <div class="user">{item.attachments.length > 0 && <div class="chips">{item.attachments.map((a) => <span class="chip"><FileBadge path={a.path} />{chip(a)}</span>)}</div>}<p>{item.text}</p></div>;
-    case "text": return <Markdown text={item.text} />;
+    case "user": return <div class="said"><UserActions item={item} /><div class="user">{item.attachments.length > 0 && <div class="chips">{item.attachments.map((a) => <span class="chip"><FileBadge path={a.path} />{chip(a)}</span>)}</div>}<p>{item.text}</p></div></div>;
+    case "text": return <div class="reply"><Markdown text={item.text} />{!(last && busy.value) && <ReplyActions text={item.text} />}</div>;
     case "thinking": return <Thinking text={item.text} live={last && busy.value} />;
     case "image": return <ImageCard path={item.path} caption={item.caption} />;
     case "notice": return <div class="notice"><CircleAlert size={13} />{item.text}</div>;
@@ -108,7 +119,7 @@ function ChangeRow({ change }: { change: Change }) {
   );
 }
 function ChangesView() {
-  const waiting = pending.value, applied = changes.value.filter((c) => c.state === "applied");
+  const waiting = pending.value, turns = new Set(items.value.map((i) => i.kind === "user" ? i.turn : undefined)), applied = changes.value.filter((c) => c.state === "applied" && turns.has(c.turn));
   const [showApplied, setShowApplied] = useState(false);
   if (!waiting.length && !applied.length) return null;
   const all = (action: "apply" | "reject") => void attempt(() => resolveChanges(action, waiting.map((c) => c.id)));
@@ -132,16 +143,17 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
   const n = a.kind === "command" ? pending.value.length : 0; // live: edits can be resolved while this is open
   return (
     <div class="approval" role="alertdialog" aria-label="Approval needed">
-      <div class="approval-title">{a.kind === "command" ? <Terminal size={14} /> : <KeyRound size={14} />}<b>{a.kind === "command" ? "Run this command?" : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b></div>
+      <div class="approval-title">{a.kind === "command" ? <Terminal size={14} /> : a.kind === "ask-ai" ? <MessagesSquare size={14} /> : <KeyRound size={14} />}<b>{a.kind === "command" ? "Run this command?" : a.kind === "ask-ai" ? `Ask ${memberOf(a.target!).name}?` : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b></div>
       {a.reason && <p>{a.reason}</p>}
       <pre>{a.detail}</pre>
       {a.kind === "read-secret" && <p>It may contain passwords or keys. Its contents will be sent to {provider()?.name ?? "your AI provider"}.</p>}
+      {a.kind === "ask-ai" && <p>{a.target === CLAUDE ? "This is sent to your own Claude Code and counts toward your Claude plan." : `This question is sent to ${memberOf(a.target!).name}, with any files it reads to answer.`}</p>}
       {n > 0 && <p class="warn">{n} unapplied {n === 1 ? "edit is" : "edits are"} not on disk, so the command will not see {n === 1 ? "it" : "them"} unless you accept first.</p>}
       <div class="row">
         <button class="btn small" onClick={() => decide("deny")}>Don't allow</button>
         {a.kind === "command" && !n && <button class="btn small" onClick={() => decide("allow-session")}>Always in this chat</button>}
         {n > 0 ? <><button class="btn small" onClick={() => decide("allow")}>Run anyway</button><button class="btn small primary" onClick={() => decide("apply-and-allow")}>Accept {n === 1 ? "edit" : "edits"} and run</button></>
-          : <button class="btn small primary" onClick={() => decide("allow")}>{a.kind === "command" ? "Run" : "Allow"}</button>}
+          : <button class="btn small primary" onClick={() => decide("allow")}>{a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : "Allow"}</button>}
       </div>
     </div>
   );
@@ -157,6 +169,7 @@ function Composer() {
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }, [draft.value]);
   const picking = mention !== null;
   useEffect(() => { if (picking) call("fs:files").then(setFiles, toastError); }, [picking]);
+  const slash = usePrompts(draft.value, (t) => { draft.value = t; box.current?.focus(); });
   const matches = useMemo(() => mention ? files.map((f) => [f, fuzzy(mention.query, f)] as const).filter((x) => x[1] !== null).sort((a, b) => a[1]! - b[1]!).slice(0, 8).map((x) => x[0]) : [], [mention, files]);
   const attach = (path: string) => {
     if (mention) { const t = draft.value; draft.value = t.slice(0, mention.at) + t.slice(mention.at + 1 + mention.query.length); }
@@ -191,6 +204,7 @@ function Composer() {
   };
   return (
     <div class="composer">
+      {slash.menu}
       {mention && matches.length > 0 && <div class="mentions" role="listbox">{matches.map((f, i) => <button role="option" aria-selected={i === index} class={i === index ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); attach(f); }}><FileBadge path={f} /><span>{f}</span></button>)}</div>}
       {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a, i) => <span class="chip"><FileBadge path={a.path} />{chip(a)}<button aria-label={`Remove ${a.path}`} onClick={() => { attachments.value = attachments.value.filter((_, n) => n !== i); }}><X size={11} /></button></span>)}</div>}
       <textarea ref={box} rows={1} value={draft.value} disabled={!workspace.value} aria-label="Message"
@@ -202,7 +216,7 @@ function Composer() {
         }}
         onBlur={() => setMention(null)}
         onKeyDown={(e) => {
-          if (e.isComposing) return;
+          if (e.isComposing || slash.onKey(e)) return;
           if (mention && matches.length) {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setIndex((index + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length); return; }
             if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); attach(matches[index]!); return; }

@@ -1,17 +1,18 @@
-import { app, BrowserWindow, dialog, net, protocol, safeStorage, shell, session } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, net, protocol, safeStorage, shell, session } from "electron";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEvent } from "../shared/chat";
 import type { Events, EventName } from "../shared/ipc";
-import type { AgentEvent, ChatRequest, ChatView } from "../shared/types";
+import type { AgentEvent, ChatRequest, ChatView, GroupView } from "../shared/types";
 import { Agent } from "./ai/agent";
+import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
 import { ChatStore, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
-import { validate } from "./ai/tools";
-import { ClaudeCodeLink } from "./claude-code";
+import { ASK_AI, validate } from "./ai/tools";
+import { ClaudeCodeLink, findClaude } from "./claude-code";
 import { messageOf, UserError } from "./errors";
 import { loadShellPath } from "./exec";
 import { Git } from "./git";
@@ -29,7 +30,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 if (process.env.UMBRA_USER_DATA) app.setPath("userData", process.env.UMBRA_USER_DATA);
 
 /** Everything that belongs to one open folder; replaced as a unit when another folder is opened. */
-export interface Project { ws: Workspace; git: Git; changes: ChangeStore; agent: Agent; preview: PreviewServer; chats: ChatStore; chat: Chat | null; dispose(): void }
+export interface Project { ws: Workspace; git: Git; changes: ChangeStore; agent: Agent; preview: PreviewServer; chats: ChatStore; chat: Chat | null; team: Team; dispose(): void }
 
 export class App {
   window!: BrowserWindow;
@@ -50,15 +51,20 @@ export class App {
   }
 
   readonly ui = new UiBridge((request) => this.emit("ui:action", request));
-  readonly claude = new ClaudeCodeLink(app.getPath("userData"), APP_TOOLS, async (name, input) => {
-    const project = this.project, tool = APP_TOOLS.find((t) => t.name === name);
+  readonly claude = new ClaudeCodeLink(app.getPath("userData"), [...APP_TOOLS, ASK_AI], async (name, input) => {
+    const project = this.project, tool = [...APP_TOOLS, ASK_AI].find((t) => t.name === name);
     if (!project) throw new UserError("No folder is open");
     if (!tool) throw new UserError(`There is no tool named "${name}"`);
     const problem = validate(input, tool.schema);
     if (problem) throw new UserError(problem);
+    if (name === ASK_AI.name) { // Claude Code asks without a prompt, so only AIs that keep the question on this computer
+      const m = await project.team.find(String(input.ai), "claude-code", true);
+      return `${m.name} answered:\n${await project.team.ask(m, String(input.question), AbortSignal.timeout(300000), () => {})}`;
+    }
     return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action) });
   });
 
+  groupView(): GroupView { const t = this.project?.team; return { meta: t?.chat?.meta ?? null, rounds: t?.chat?.rounds ?? [], busy: t?.busy ?? false }; }
   /** The conversation that is open, as the window shows it. */
   view(): ChatView { const chat = this.project?.chat; return { meta: chat ? { ...chat.meta } : null, items: chat?.items ?? [] }; }
   /** Makes a saved chat, or a new empty one, the current conversation of its AI. */
@@ -76,7 +82,8 @@ export class App {
     const p = this.project!;
     p.chat ??= p.chats.create(this.settings.get().activeProvider, request.text);
     // The window only shows which lines were attached; their text belongs to the model's side.
-    p.chat.items.push({ kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a) });
+    p.chat.items.push({ kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn });
+    p.changes.turn = request.turn;
     await p.agent.send(request);
   }
   /** Keeps the saved copy in step with what the window shows. */
@@ -105,6 +112,21 @@ export class App {
       trash: (abs) => shell.trashItem(abs),
       onUpdate: (list) => { if (this.project?.changes === changes) this.emit("changes:updated", list); },
     });
+    const identity = (id?: string) => {
+      const p = this.settings.provider(id), profile = this.settings.get().profiles[p.id];
+      const name = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.model ? `${p.model} (through ${p.name.replace(" (local)", "")})` : p.name;
+      return { name, instructions: profile?.instructions ?? "", memory: profile?.memory ?? "" };
+    };
+    const chats = new ChatStore(path.join(app.getPath("userData"), "chats"), ws.root);
+    const team = new Team({
+      providers: () => this.settings.get().providers, isLocal, hasKey: (p) => this.keys.get(p) !== null, provider: (id) => this.provider(id), claude: findClaude, root: () => ws.root, chats: () => chats,
+      agent: (id, emit) => new Agent({
+        ws, git, changes, emit, readOnly: true, settings: () => this.settings.get(), provider: () => this.provider(id), local: () => isLocal(this.settings.provider(id)), dirtyFiles: () => [],
+        identity: () => identity(id), remember: () => {}, ui: async () => { throw new UserError("Not available here"); },
+      }),
+      update: () => { if (this.project?.team === team) this.emit("group:updated", this.groupView()); },
+      saved: () => { if (this.project?.team === team) this.emit("chats:changed", chats.list()); },
+    });
     const agent = new Agent({
       ws, git, changes, settings: () => this.settings.get(), provider: () => this.provider(), local: () => isLocal(this.settings.provider()), dirtyFiles: () => this.dirty,
       emit: (event) => {
@@ -112,11 +134,8 @@ export class App {
         this.record(this.project, event);
         this.emit("ai:event", event);
       },
-      identity: () => {
-        const p = this.settings.provider(), profile = this.settings.get().profiles[p.id];
-        const name = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.model ? `${p.model} (through ${p.name.replace(" (local)", "")})` : p.name;
-        return { name, instructions: profile?.instructions ?? "", memory: profile?.memory ?? "" };
-      },
+      identity,
+      team: { names: () => [...this.settings.get().providers.map((p) => p.name.replace(" (local)", "")), "Claude"], find: (name) => team.find(name, this.settings.get().activeProvider), ask: (...a) => team.ask(...a) },
       remember: (note) => {
         const { activeProvider: id, profiles } = this.settings.get(), old = profiles[id] ?? { instructions: "", memory: "" };
         this.settings.set({ profiles: { ...profiles, [id]: { ...old, memory: `${old.memory.trim()}\n- ${note}`.trim() } } });
@@ -129,7 +148,7 @@ export class App {
       onGit: () => this.emit("git:changed", null),
       onError: (message) => this.emit("app:error", message),
     });
-    this.project = { ws, git, changes, agent, preview, chats: new ChatStore(path.join(app.getPath("userData"), "chats"), ws.root), chat: null, dispose: () => { unwatch(); agent.load(); preview.stop(); } };
+    this.project = { ws, git, changes, agent, preview, chats, chat: null, team, dispose: () => { unwatch(); team.cancel(); agent.load(); preview.stop(); } };
     const recents = [ws.root, ...this.settings.get().recents.filter((r) => r !== ws.root)].slice(0, 12);
     this.settings.set({ recents });
     this.window?.setTitle(`${ws.info.name} — Umbra`);
@@ -142,6 +161,20 @@ export class App {
     this.project = null;
     this.dirty = [];
     this.terminals.killAll();
+  }
+
+  /** Brings Umbra forward from any app, or puts it away again when it is already in front. */
+  readonly quick = { key: process.platform === "darwin" ? "Cmd+Shift+Space" : "Ctrl+Shift+Space", active: false };
+  updateQuickKey(): void {
+    globalShortcut.unregisterAll();
+    this.quick.active = this.settings.get().quickKey && globalShortcut.register("CommandOrControl+Shift+Space", () => this.toggle());
+  }
+  toggle(): void {
+    if (!this.window || this.window.isDestroyed()) { this.createWindow(); return; }
+    if (this.window.isFocused()) { if (process.platform === "darwin") app.hide(); else this.window.minimize(); return; }
+    if (this.window.isMinimized()) this.window.restore();
+    this.window.show(); this.window.focus();
+    this.emit("menu", "ai.focus");
   }
 
   createWindow(): void {
@@ -205,7 +238,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { main?.closeProject(); main?.claude.stop(); });
+  app.on("will-quit", () => { globalShortcut.unregisterAll(); main?.closeProject(); main?.claude.stop(); });
   void app.whenReady().then(start);
 }
 
@@ -229,5 +262,6 @@ async function start(): Promise<void> {
     try { main.open(path.resolve(initialFolder)); } catch (error) { dialog.showErrorBox("Could not open the folder", messageOf(error)); }
   }
   main.createWindow();
+  main.updateQuickKey();
   app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) main.createWindow(); });
 }

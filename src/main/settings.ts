@@ -22,6 +22,13 @@ export const DEFAULTS: Settings = {
   minimap: false,
   layout: "ai",
   profiles: {},
+  prompts: [
+    { name: "explain", text: "Explain this in simple words, as if I had never seen it before: " },
+    { name: "improve", text: "Improve this text. Keep my meaning and tone: " },
+    { name: "check", text: "Check your last answer for mistakes. Correct anything that is wrong and say what you changed." },
+    { name: "page", text: "Create a one-page website and show it to me. It is about: " },
+  ],
+  quickKey: true,
   recents: [],
 };
 
@@ -69,6 +76,8 @@ function pick(input: Record<string, any>): Partial<Settings> {
       out[key] = value.filter((p: any) => p && ["id", "name", "baseUrl", "model", "effort"].every((k) => typeof p[k] === "string") && ["anthropic", "openai"].includes(p.kind));
     } else if (key === "profiles") {
       out[key] = Object.fromEntries(Object.entries(value).filter(([, p]: [string, any]) => typeof p?.instructions === "string" && typeof p?.memory === "string").map(([id, p]: [string, any]) => [id, { instructions: p.instructions.slice(0, 8000), memory: p.memory.slice(-8000) }]));
+    } else if (key === "prompts") {
+      out[key] = value.filter((p: any) => typeof p?.name === "string" && typeof p?.text === "string" && p.name.trim() && p.text.trim()).slice(0, 100).map((p: any) => ({ name: p.name.trim().slice(0, 40), text: p.text.slice(0, 8000) }));
     } else if (key === "layout") {
       out[key] = value === "code" ? "code" : "ai";
     } else out[key] = value;

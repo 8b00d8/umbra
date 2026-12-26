@@ -271,6 +271,93 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     return x;
   },
 
+  async together(started) {
+    const dir = project(FILES), bodies = [];
+    const chunk = (r, o) => r.write(`data: ${JSON.stringify(o)}\n\n`);
+    const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", async () => {
+      if (q.method === "GET") return r.writeHead(200).end('{"data":[{"id":"mock"}]}');
+      const j = JSON.parse(b), all = JSON.stringify(j.messages), last = j.messages.at(-1); bodies.push(j); r.writeHead(200, { "content-type": "text/event-stream" });
+      const say = async (t) => { for (const w of t.split(/(?<= )/)) { chunk(r, { choices: [{ delta: { content: w } }] }); await new Promise((k) => setTimeout(k, 4)); } chunk(r, { choices: [{ delta: {}, finish_reason: "stop" }] }); };
+      const use = (name, args) => chunk(r, { choices: [{ delta: { tool_calls: [{ index: 0, id: `c${bodies.length}`, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] });
+      if (all.includes("Wait forever")) return;
+      if (all.includes("Several AIs answered")) await say("**Start with the type error in `src/app.ts:3`.** `add` returns a number, but `total` is declared as a string, so the check fails.\n\n1. Change `string` to `number`.\n2. Add a script so the check runs every time.\n\n### Where they differed\n\nQwen would write tests first. Claude Code would fix the error first, which is more convincing: a test cannot pass while the code does not compile.");
+      else if (all.includes("ask Claude Code") && last.role !== "tool") use("ask_ai", { ai: "Claude Code", question: "Is the type error real?" });
+      else if (all.includes("ask Claude Code")) await say("Claude Code confirmed it.");
+      else if (all.includes("ask Llama") && last.role !== "tool") use("ask_ai", { ai: "Llama", question: "Is add correct?" });
+      else if (all.includes("ask Llama")) await say("Llama agrees with me.");
+      else if (all.includes("Another AI in the app asks you")) await say("Yes, it adds.");
+      else if (j.model === "qwen" && last.role !== "tool") use("read_file", { path: "src/app.ts" });
+      else await say(j.model === "qwen" ? "The project is a small **TypeScript** app: `src/app.ts` adds two numbers with `src/math.ts`.\n\nI would write tests first:\n\n- one for `add`\n- one for the page" : "It adds two numbers and shows a page.\n\nNext, fill in `README.md`. It only has a title, so nobody knows how to start the app.");
+      r.end("data: [DONE]\n\n"); }); }).listen(0, "127.0.0.1");
+    await new Promise((r) => ai.once("listening", r));
+    const provider = (id, name) => ({ id, name, kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: id, effort: "medium" });
+    const bin = temp("bin");
+    writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
+const a = process.argv.slice(2), out = (o) => console.log(JSON.stringify({ session_id: "11111111-2222-3333-4444-555555555555", ...o })), ev = (event) => out({ type: "stream_event", event });
+if (!a.includes("-p")) { console.log("claude session " + a[a.indexOf("--resume") + 1]); process.stdin.resume(); }
+else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start", content_block: { type: "text" } }); ev({ type: "content_block_delta", delta: { type: "text_delta", text: "There is a type error in \`src/app.ts:3\`: \`total\` is declared as a string but \`add\` returns a number.\\n\\nFix that first, because nothing else can be checked until it compiles." } }); out({ type: "result", result: "" }); }); }
+`, { mode: 0o755 });
+    const x = await launch("together", dir, { layout: "ai", providers: [provider("qwen", "Qwen"), provider("llama", "Llama")], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, until, shot } = x;
+    const roster = (n) => page.locator(".ai-row", { hasText: n }), box = page.getByLabel("Message", { exact: true }), answer = (n) => page.getByRole("article", { name: `${n}'s answer` });
+    await roster("Together").click(); await page.locator(".members .on").nth(2).waitFor(); await page.waitForTimeout(400); await shot("together-home");
+    // everyone answers side by side
+    await box.fill("What is in this folder, and what should I do first?"); await page.keyboard.press("Enter");
+    for (const n of ["Claude Code", "Qwen", "Llama"]) await answer(n).getByRole("button", { name: `Continue with ${n}` }).waitFor();
+    assert.match(await answer("Claude Code").innerText(), /type error/); assert.match(await answer("Qwen").innerText(), /tests first/); assert.match(await answer("Llama").innerText(), /README/);
+    const tops = await Promise.all(["Claude Code", "Qwen", "Llama"].map(async (n) => (await answer(n).boundingBox()).y)); assert.equal(new Set(tops).size, 1, "side by side"); await shot("together-answers");
+    // one of them combines the answers
+    await page.locator(".combine .model").click(); await page.getByRole("menuitem", { name: "Qwen" }).click(); await page.getByRole("button", { name: "Combine into one answer" }).click();
+    await page.getByRole("button", { name: "Copy combined answer" }).waitFor(); await page.getByText("Where they differed").waitFor(); assert.match(JSON.stringify(bodies.at(-1).messages), /nothing else can be checked/); await page.waitForTimeout(200); await shot("together-combined");
+    // stopping, leaving someone out, a small window
+    await page.locator(".members button", { hasText: "Claude Code" }).click(); await box.fill("Wait forever"); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Stop" }).click(); await until("stopped", async () => await page.locator(".answer.stopped").count() === 2);
+    await page.setViewportSize({ width: 900, height: 600 }); const b = await box.boundingBox(); assert.ok(b.y + b.height <= 600 && b.x + b.width <= 900); assert.ok(await page.evaluate(() => document.querySelector(".together .messages").scrollWidth <= document.querySelector(".together .messages").clientWidth + 1), "nothing sticks out"); await shot("together-small"); await page.setViewportSize({ width: 1440, height: 900 });
+    // saved, and back after a restart
+    await page.reload(); await page.locator(".together .round").nth(1).waitFor(); await page.locator(".saved", { hasText: "What is in this folder" }).waitFor();
+    // going on with one of them alone keeps what was said
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.locator(".together.fresh").waitFor(); await page.locator(".members button", { hasText: "Claude Code" }).click(); await box.fill("Short question"); await page.keyboard.press("Enter");
+    await answer("Llama").getByRole("button", { name: "Continue with Llama" }).click(); await page.locator(".chat:not(.together) .user", { hasText: "Short question" }).waitFor(); await box.fill("Go on"); await page.keyboard.press("Enter"); await until("continued", () => JSON.stringify(bodies.at(-1).messages).includes("Short question") && JSON.stringify(bodies.at(-1).messages).includes("Go on"));
+    await roster("Together").click(); await answer("Claude Code").getByRole("button", { name: "Continue with Claude Code" }).click(); await until("claude resumed", async () => (await page.locator(".claude-code .xterm-rows").innerText().catch(() => "")).includes("claude session 11111111-2222"));
+    // an AI asks another one by itself
+    await roster("Qwen").click(); await box.fill("ask Llama if add is right"); await page.keyboard.press("Enter"); await page.getByText("Llama agrees with me.").waitFor(); await page.locator(".tool", { hasText: "Ask Llama" }).waitFor(); await shot("together-ask");
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await box.fill("ask Claude Code to check"); await page.keyboard.press("Enter"); await page.getByText("Ask Claude Code?").waitFor(); await page.getByText("Is the type error real?").waitFor(); await page.waitForTimeout(200); await shot("ask-approval"); await page.getByRole("button", { name: "Ask", exact: true }).click(); await page.getByText("Claude Code confirmed it.").waitFor(); assert.match(JSON.stringify(bodies.at(-1).messages), /nothing else can be checked/);
+    ai.closeAllConnections(); ai.close();
+    return x;
+  },
+
+  async features(started) {
+    const dir = project(FILES), read = (f) => readFileSync(path.join(dir, f), "utf8"), before = read("README.md"); let n = 0;
+    const ai = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }).on("end", () => {
+      if (q.method === "GET") return r.writeHead(200).end('{"data":[{"id":"mock"}]}');
+      const last = JSON.parse(b).messages.at(-1), text = JSON.stringify(last.content ?? ""), v = /version (\w+)/.exec(text)?.[1];
+      const delta = last.role !== "tool" && v ? { tool_calls: [{ index: 0, id: `c${++n}`, function: { name: "write_file", arguments: JSON.stringify({ path: v === "two" ? "new.txt" : "README.md", content: `${v}\n` }) } }] } : { content: last.role === "tool" ? "Written." : "The capital of Portugal is **Lisbon**." };
+      r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: delta.content ? "stop" : "tool_calls" }] })}\n\ndata: [DONE]\n\n`); }); }).listen(0, "127.0.0.1");
+    await new Promise((r) => ai.once("listening", r));
+    const x = await launch("features", dir, { layout: "ai", editMode: "auto", providers: [{ id: "qwen", name: "Qwen", kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "mock", effort: "medium" }], activeProvider: "qwen" }, started), { page, menu, until, shot } = x;
+    const box = page.getByLabel("Message", { exact: true }), ask = async (t) => { await box.fill(t); await page.keyboard.press("Enter"); }, replies = (k) => until(`${k} replies`, async () => await page.locator(".reply .actions").count() === k);
+    // saved prompts: choose with "/", save a message as one, edit in Settings
+    await box.fill("/"); await page.getByRole("listbox", { name: "Prompts" }).waitFor(); await shot("prompts"); await box.fill("/exp"); await page.keyboard.press("Enter"); assert.match(await box.inputValue(), /^Explain this in simple words/);
+    await ask("Capital of Portugal?"); await replies(1);
+    await page.locator(".said").hover(); await page.getByRole("button", { name: "Save as a prompt" }).click(); await page.getByPlaceholder("summary").fill("my capital"); await page.keyboard.press("Enter"); await page.getByText("Saved as /my-capital").waitFor();
+    await box.fill("/my"); await page.keyboard.press("Tab"); assert.equal(await box.inputValue(), "Capital of Portugal?"); await box.fill("");
+    // reading aloud uses the voices of this computer (there are none here, so a stand-in listens)
+    await page.evaluate(() => { window.said = []; speechSynthesis.speak = (u) => { window.said.push(u.text); }; });
+    await page.locator(".reply").hover(); await page.getByRole("button", { name: "Read answer aloud" }).click(); assert.deepEqual(await page.evaluate(() => window.said), ["The capital of Portugal is Lisbon."]); await page.getByRole("button", { name: "Stop reading" }).click(); await page.getByRole("button", { name: "Read answer aloud" }).waitFor();
+    // undo everything since a message, over several messages and files
+    await ask("write version one"); await replies(2); await ask("write version two"); await replies(3); await ask("write version three"); await replies(4); assert.equal(read("README.md"), "three\n"); assert.equal(read("new.txt"), "two\n");
+    const said = page.locator(".said", { hasText: "version one" }); await said.hover(); await shot("rewind"); await said.getByRole("button", { name: "Undo everything since this message" }).click(); await page.getByText("These files go back").waitFor(); await page.getByRole("button", { name: "Undo Edits" }).click();
+    await page.getByText("2 files are back as they were").waitFor(); assert.equal(read("README.md"), before); assert.ok(!existsSync(path.join(dir, "new.txt")));
+    // a file the user changed afterwards is left alone, and that is said
+    await ask("write version four"); await replies(5); writeFileSync(path.join(dir, "README.md"), "mine\n"); const four = page.locator(".said", { hasText: "version four" }); await four.hover(); await four.getByRole("button", { name: "Undo everything since this message" }).click(); await page.getByRole("button", { name: "Undo Edits" }).click();
+    await page.getByText(/Stopped after 0 of 1 edits.*left as it is/).waitFor(); assert.equal(read("README.md"), "mine\n");
+    // search in everything that was said
+    await menu("ai.new"); await page.getByRole("button", { name: /Search all chats/ }).click(); await page.getByPlaceholder("Search everything said in your chats").fill("lisbon"); await page.locator(".palette-item", { hasText: "Lisbon" }).waitFor(); await shot("search-chats"); await page.keyboard.press("Enter"); await page.locator(".said", { hasText: "version four" }).waitFor();
+    await menu("palette.chats"); await page.getByPlaceholder("Search everything said in your chats").fill("zebra"); await page.getByText("Nothing matches").waitFor(); await page.keyboard.press("Escape");
+    await menu("settings.open"); await page.getByRole("tab", { name: "Prompts" }).click(); await page.getByLabel("Text of my-capital").fill("Capital of Spain?"); await page.getByLabel("Text of my-capital").blur(); await page.getByRole("button", { name: "Delete explain" }).click(); await until("prompt deleted", async () => await page.getByLabel("Text of explain").count() === 0); await shot("settings-prompts");
+    await page.getByRole("tab", { name: "About" }).click(); await page.getByText("Quick key", { exact: true }).waitFor(); await shot("settings-about");
+    ai.closeAllConnections(); ai.close();
+    return x;
+  },
+
   async welcome(started) {
     const home = temp("home"), x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started, { UMBRA_HOME: home }), { page, app, shot } = x;
     await page.getByRole("button", { name: /Open Folder/ }).waitFor(); await page.waitForTimeout(500); await shot("welcome");

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { Cloud, GitBranch as BranchIcon, Plus } from "lucide-preact";
-import type { GitBranch } from "../../shared/types";
+import type { ChatHit, GitBranch } from "../../shared/types";
 import { call, keys } from "../api";
+import { memberOf, TOGETHER } from "../chat/group";
+import { chats, openChat } from "../chat/store";
 import { COMMANDS, run } from "../commands";
 import { openFile } from "../editor/tabs";
 import { refreshGit } from "../state";
@@ -34,6 +36,7 @@ export function Palette() {
   const [index, setIndex] = useState(0);
   const [files, setFiles] = useState<string[] | null>(null);
   const [branches, setBranches] = useState<GitBranch[] | null>(null);
+  const [hits, setHits] = useState<ChatHit[] | null>(null);
   const list = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
   const close = () => { palette.value = null; };
   useEffect(() => {
@@ -45,8 +48,16 @@ export function Palette() {
     if (mode === "files") call("fs:files").then(setFiles, toastError);
     if (mode === "branches") call("git:branches").then(setBranches, toastError);
   }, [mode]);
+  useEffect(() => {
+    if (mode !== "chats") return;
+    if (!query.trim()) { setHits(chats.value.slice(0, 30).map((meta) => ({ meta, snippet: "" }))); return; }
+    let live = true; // answers to an older query are dropped
+    const timer = setTimeout(() => call("chats:search", query).then((h) => { if (live) { setHits(h); setIndex(0); } }, toastError), 120);
+    return () => { live = false; clearTimeout(timer); };
+  }, [mode, query]);
   const git = (work: () => Promise<unknown>) => void attempt(async () => { await work(); refreshGit(0); });
   const items = useMemo<Item[]>(() => {
+    if (mode === "chats") return (hits ?? []).map(({ meta, snippet }) => ({ key: meta.id, text: meta.title, detail: snippet, hint: meta.provider === TOGETHER ? "Together" : memberOf(meta.provider).name, run: () => void attempt(() => openChat(meta.id)) }));
     const all: Item[] = mode === "files"
       ? (files ?? []).map((f) => ({ key: f, text: f, icon: <FileBadge path={f} />, run: () => void openFile(f) }))
       : mode === "commands"
@@ -57,14 +68,14 @@ export function Palette() {
     const name = query.trim();
     if (mode === "branches" && name && !branches?.some((b) => b.name === name)) found.push({ key: "+new", text: `Create branch "${name}"`, icon: <Plus size={14} />, run: () => git(() => call("git:createBranch", name)) });
     return found;
-  }, [mode, query, files, branches]);
+  }, [mode, query, files, branches, hits]);
   useEffect(() => { list.current?.children[index]?.scrollIntoView({ block: "nearest" }); }, [index]);
   const pick = (item?: Item) => { if (item) { close(); item.run(); } };
-  const loading = (mode === "files" && !files) || (mode === "branches" && !branches);
+  const loading = (mode === "files" && !files) || (mode === "branches" && !branches) || (mode === "chats" && !hits);
   return (
     <div class="scrim top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div class="palette" role="dialog" aria-label="Command palette">
-        <input ref={input} value={query} spellcheck={false} placeholder={{ files: "Go to file", commands: "Run a command", branches: "Switch branch, or type a new name" }[mode]}
+        <input ref={input} value={query} spellcheck={false} placeholder={{ files: "Go to file", commands: "Run a command", branches: "Switch branch, or type a new name", chats: "Search everything said in your chats" }[mode]}
           onInput={(e) => { setQuery(e.currentTarget.value); setIndex(0); }}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();

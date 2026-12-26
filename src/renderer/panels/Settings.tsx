@@ -3,6 +3,7 @@ import type { ComponentChildren } from "preact";
 import { ChevronDown, ChevronRight, LoaderCircle, Plus, Trash2 } from "lucide-preact";
 import type { Effort, KeyState, ProviderConfig, Settings } from "../../shared/types";
 import { call } from "../api";
+import { savePrompt } from "../chat/prompts";
 import { signal } from "@preact/signals";
 import { version } from "../../../package.json";
 import { keyStates, personaOf, refreshKeys, statusOf } from "../ais";
@@ -71,7 +72,7 @@ function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: Provi
   );
 }
 
-const PAGES = ["AI providers", "Permissions", "Editor", "About"] as const;
+const PAGES = ["AI providers", "Prompts", "Permissions", "Editor", "About"] as const;
 const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
 
 export function SettingsView() {
@@ -83,6 +84,8 @@ export function SettingsView() {
   const set = (patch: Partial<Settings>) => void updateSettings(patch);
   const add = () => { const id = `custom-${Date.now().toString(36)}`; void updateSettings({ providers: [...s.providers, { id, name: "Custom server", kind: "openai", baseUrl: "http://localhost:8000/v1", model: "", effort: "medium" }] }).then(() => { refresh(); setOpened(id); }); };
   const page = settingsPage.value;
+  const [quick, setQuick] = useState<{ key: string; active: boolean } | null>(null);
+  useEffect(() => { call("app:quickKey").then(setQuick, () => {}); }, [s?.quickKey]);
   return (
     <div class="settings"><div class="settings-inner">
       <h1>Settings</h1>
@@ -91,6 +94,12 @@ export function SettingsView() {
         <p class="lead">{secure ? "API keys are encrypted by your operating system and sent only to their provider." : "Secure storage is not available on this computer, so API keys are kept in memory and forgotten when you quit."} Messages, and files an AI reads, go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.</p>
         <div class="providers">{s.providers.map((p) => <ProviderCard key={p.id} p={p} active={p.id === s.activeProvider} open={p.id === opened} toggle={() => setOpened(opened === p.id ? "" : p.id)} keyState={keyStates.value[p.id] ?? "none"} refresh={refresh} />)}</div>
         <button class="btn" onClick={add}><Plus size={13} />Add OpenAI-compatible server</button></>}
+      {page === "Prompts" && <>
+        <p class="lead">Texts you use often. Type / in the message box and choose one.</p>
+        <div class="prompts">{s.prompts.map((p, i) => <div key={`${i}${p.name}`} class="prompt"><span class="slash">/</span><input class="field" aria-label="Prompt name" defaultValue={p.name} spellcheck={false} onChange={(e) => { const name = e.currentTarget.value.trim(); if (name) set({ prompts: s.prompts.map((x, n) => n === i ? { ...x, name } : x) }); else e.currentTarget.value = p.name; }} />
+          <textarea class="field" rows={2} aria-label={`Text of ${p.name}`} defaultValue={p.text} onChange={(e) => { const text = e.currentTarget.value; if (text.trim()) set({ prompts: s.prompts.map((x, n) => n === i ? { ...x, text } : x) }); else e.currentTarget.value = p.text; }} />
+          <IconButton small label={`Delete ${p.name}`} onClick={() => set({ prompts: s.prompts.filter((_, n) => n !== i) })}><Trash2 size={13} /></IconButton></div>)}</div>
+        <button class="btn" onClick={() => void attempt(() => savePrompt())}><Plus size={13} />Add prompt</button></>}
       {page === "Permissions" && <>
         <Setting title="File edits" detail="Commands ask for approval with either choice."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
         <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={8} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting></>}
@@ -102,6 +111,7 @@ export function SettingsView() {
         <Setting title="Minimap"><Toggle label="Minimap" on={s.minimap} onChange={(v) => set({ minimap: v })} /></Setting>
         <Setting title="AI suggestions while typing" detail="Tab accepts. Sends code near the cursor to the AI after each pause, which uses tokens."><Toggle label="Suggestions while typing" on={s.inlineCompletions} onChange={(v) => set({ inlineCompletions: v })} /></Setting></>}
       {page === "About" && <>
+        <Setting title="Quick key" detail={`${quick?.key ?? "A key"} brings Umbra forward from any app, and puts it away again.${s.quickKey && quick && !quick.active ? " It does not work right now, probably because another app uses the same key." : ""}`}><Toggle label="Quick key" on={s.quickKey} onChange={(v) => set({ quickKey: v })} /></Setting>
         <Setting title="Umbra" detail={`Version ${version}`}><button class="btn" onClick={() => void attempt(() => call("preview:external", "https://github.com/8b00d8/umbra"))}>View source</button></Setting>
         <Setting title="Your data" detail="Chats and settings are stored on this computer as unencrypted files. API keys are stored separately."><span /></Setting></>}
     </div></div>

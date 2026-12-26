@@ -21,6 +21,8 @@ export class ChangeStore {
   private records: Record_[] = [];
   /** What the user decided since the AI was last told. */
   private decisions: string[] = [];
+  /** The message the AI is working on now. */
+  turn: string | undefined;
   constructor(private ws: Workspace, private options: ChangeOptions) {}
 
   private emit() { this.options.onUpdate(this.list()); }
@@ -57,7 +59,7 @@ export class ChangeStore {
     }
     const kind = before === null ? "create" : after === null ? "delete" : "modify";
     const record: Record_ = {
-      id: existing?.id ?? randomUUID(), path: rel, kind, state: "pending",
+      id: existing?.id ?? randomUUID(), path: rel, kind, state: "pending", turn: this.turn,
       protected: matchesAny(rel, this.options.protectedPatterns()), ...countLines(before ?? "", after ?? ""), before, after,
     };
     if (existing) this.records[this.records.indexOf(existing)] = record; else this.records.push(record);
@@ -96,7 +98,7 @@ export class ChangeStore {
     if (r.state !== "applied") throw new UserError("Only applied changes can be undone");
     if (this.pendingFor(r.path)) throw new UserError(`${r.path} has a newer pending change. Accept or reject it first.`);
     try {
-      await this.swap(r, r.after, r.before);
+      await this.swap(r, r.after, r.before, `${r.path} was changed again after this edit, so it was left as it is.`);
       r.state = "undone"; delete r.error;
       this.decisions.push(`undid your applied change to ${r.path}`);
     } catch (error) { r.error = messageOf(error); }
@@ -105,18 +107,24 @@ export class ChangeStore {
   }
 
   /** Replaces `expected` with `next`, refusing if the file is not exactly what the diff was based on. */
-  private async swap(r: Record_, expected: string | null, next: string | null): Promise<void> {
+  private async swap(r: Record_, expected: string | null, next: string | null, conflict = `${r.path} changed since this edit was proposed. Ask the AI to redo it against the current version.`): Promise<void> {
     if (this.options.isDirty(r.path)) throw new UserError(`${r.path} has unsaved edits in the editor. Save or revert them first.`);
     const current = await this.ws.text(r.path);
-    if (current !== expected) throw new UserError(`${r.path} changed since this edit was proposed. Ask the AI to redo it against the current version.`);
+    if (current !== expected) throw new UserError(conflict);
     if (next === null) await this.options.trash(await this.ws.resolveForDelete(r.path));
     else await this.ws.write(r.path, next);
     if (await this.ws.text(r.path) !== next) throw new UserError(`${r.path} could not be verified after writing`);
   }
 
   takeDecisions(): string[] { const out = this.decisions; this.decisions = []; return out; }
-  /** Forgets finished changes, keeping any that still need a decision. */
-  clearFinished() { this.records = this.records.filter((r) => r.state === "pending"); this.decisions = []; this.emit(); }
+  /** Forgets what was rejected or undone. Applied edits stay, so that they can be undone later, up to a limit that keeps memory small. */
+  clearFinished() {
+    const applied = this.records.filter((r) => r.state === "applied"); let size = 0, keep = applied.length;
+    while (keep > 0 && applied.length - keep < 500 && (size += (applied[keep - 1]!.before?.length ?? 0) + (applied[keep - 1]!.after?.length ?? 0)) < 50_000_000) keep--;
+    const old = new Set(applied.slice(0, keep));
+    this.records = this.records.filter((r) => r.state === "pending" || (r.state === "applied" && !old.has(r)));
+    this.decisions = []; this.emit();
+  }
 }
 
 /** Added and removed line counts (LCS after trimming the common ends). */

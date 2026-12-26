@@ -11,6 +11,7 @@ import { call, isMac, keys, on } from "./api";
 import { openFolder, openHome, run } from "./commands";
 import "./ui-actions";
 import { Chat } from "./chat/Chat";
+import { Together } from "./chat/Together";
 import { ClaudeCode } from "./chat/ClaudeCode";
 import { findLocalModels } from "./chat/models";
 import { activity, busy, changes, chats, clearChat, enterAi, enterProject, pending } from "./chat/store";
@@ -27,7 +28,7 @@ import { results } from "./panels/search-store";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { disposeTerminals } from "./panels/terminal-store";
 import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
-import { Avatar } from "./ui/Avatar";
+import { Avatar, TogetherMark } from "./ui/Avatar";
 import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
 import { Palette } from "./ui/Palette";
 import { palette } from "./ui/palette-state";
@@ -113,8 +114,8 @@ function StatusBar() {
   return (
     <footer class="statusbar">
       {s?.isRepo && <button onClick={() => { palette.value = "branches"; }}><GitBranch size={12} />{s.branch ?? "detached"}{s.ahead > 0 && ` ↑${s.ahead}`}{s.behind > 0 && ` ↓${s.behind}`}</button>}
-      {busy.value && <button class="violet" onClick={() => { layout.chat.value = true; layout.claudeCode.value = false; }}><span class="orb" />{activity.value}</button>}
-      {!busy.value && pending.value.length > 0 && <button class="violet" onClick={() => { layout.chat.value = true; layout.claudeCode.value = false; }}>{pending.value.length} {pending.value.length === 1 ? "change" : "changes"} to review</button>}
+      {busy.value && <button class="violet" onClick={() => { layout.chat.value = true; layout.screen.value = "chat"; }}><span class="orb" />{activity.value}</button>}
+      {!busy.value && pending.value.length > 0 && <button class="violet" onClick={() => { layout.chat.value = true; layout.screen.value = "chat"; }}>{pending.value.length} {pending.value.length === 1 ? "change" : "changes"} to review</button>}
       <span class="grow" />
       {tab?.kind === "file" && c && <>
         {(errors > 0 || warnings > 0) && <button onClick={() => void live.editor?.getAction("editor.action.marker.next")?.run()}>{errors} {errors === 1 ? "error" : "errors"}{warnings > 0 && `, ${warnings} ${warnings === 1 ? "warning" : "warnings"}`}</button>}
@@ -129,13 +130,14 @@ function Welcome() {
   const recents = settings.value?.recents ?? [];
   const meet = (provider: string | null) => void attempt(async () => {
     if (provider) await enterAi(provider);
-    layout.claudeCode.value = provider === null;
+    layout.screen.value = provider === null ? "claude" : "chat";
     await openHome();
   });
   return (
     <main class="welcome"><div class="welcome-inner">
       <header><Mark size={30} /><h1>Umbra</h1><small>{version}</small></header>
       <section><h2>Start a chat</h2><div class="faces">
+        <button onClick={() => void attempt(async () => { layout.screen.value = "together"; await openHome(); })}><TogetherMark size={24} /><b>Together</b><small>All your AIs at once</small></button>
         <button onClick={() => meet(null)}><Avatar of={CLAUDE_CODE} size={24} /><b>Claude Code</b><small>Claude account</small></button>
         {(settings.value?.providers ?? []).map((p) => { const status = statusOf(p); return <button key={p.id} onClick={() => meet(p.id)}><Avatar of={personaOf(p)} size={24} /><b>{personaOf(p).name}</b><small class={status.ready ? "ready" : ""}>{status.text}</small></button>; })}
       </div></section>
@@ -170,7 +172,7 @@ function Shell() {
         <div class="center" hidden={!stage} style={ai && ws ? { width: `${layout.stageWidth.value}px` } : undefined}><div class={`top ${ai && ws ? "stacked" : ""}`} hidden={ai && !!ws && !tabs.value.length && !layout.preview.value}><div class={`editor-slot ${page ? "tabs-only" : ""}`}><EditorArea /></div>{layout.preview.value && ws && <>{!ai && <Resizer axis="x" size={layout.previewWidth} min={260} max={() => innerWidth * 0.6} invert />}<div class="preview-slot" hidden={ai && !page} style={ai ? undefined : { width: `${layout.previewWidth.value}px` }}><Preview /></div></>}</div>
           {ws && layout.bottom.value && <><Resizer axis="y" size={layout.bottomHeight} min={100} max={() => innerHeight * 0.7} invert /><div class="terminal-slot" style={{ height: `${layout.bottomHeight.value}px` }}><TerminalPanel key={ws.root} /></div></>}</div>
         {chatOpen && stage && <div class="split" key={ai ? "stage" : "chat"}><Resizer axis="x" size={ai ? layout.stageWidth : layout.chatWidth} min={300} max={() => innerWidth * (ai ? 0.6 : 0.5)} invert /></div>}
-        {chatOpen && <div class="chat-slot" style={ai ? undefined : { width: `${layout.chatWidth.value}px` }}>{layout.claudeCode.value ? <ClaudeCode /> : <Chat />}</div>}
+        {chatOpen && <div class="chat-slot" style={ai ? undefined : { width: `${layout.chatWidth.value}px` }}>{layout.screen.value === "claude" ? <ClaudeCode /> : layout.screen.value === "together" ? <Together /> : <Chat />}</div>}
       </div>}
       {ws && !ai && <StatusBar />}
       {palette.value && <Palette key={palette.value} />}

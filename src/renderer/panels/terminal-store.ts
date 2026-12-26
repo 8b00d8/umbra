@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { call, isMac, on } from "../api";
 import { layout, settings, workspace } from "../state";
-import { attempt } from "../ui/overlays";
+import { attempt, confirm } from "../ui/overlays";
 import { previewUrl } from "./preview-store";
 
 export interface Session { id: string; title: string; term: Terminal; fit: FitAddon; element: HTMLDivElement; exited: boolean }
@@ -32,7 +32,11 @@ async function create(): Promise<Session> {
 
 /** Claude Code's own session, shown in the AI area and not among the terminals. */
 export const claudeSession = signal<Session | null>(null);
-export async function startClaude(resume: boolean): Promise<void> {
+export async function startClaude(resume: boolean | string): Promise<void> {
+  if (typeof resume === "string" && claudeSession.value) {
+    if (!await confirm("End the open Claude Code session?", "Claude Code is already running. It ends first, and this conversation opens in its place. You can return to the old one with /resume.", "End and Open")) return;
+    stopClaude();
+  }
   stopClaude();
   const session = await open(async (cols, rows) => ({ ...await call("claude:start", cols, rows, resume), shell: "Claude Code" }));
   session.term.options.theme = { ...theme, background: "#000000", cursorAccent: "#000000" }; // it sits on the black, not in a panel

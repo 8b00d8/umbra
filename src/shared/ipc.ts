@@ -70,9 +70,20 @@ export interface Api {
   "chats:rename"(id: string, title: string): void;
   /** Asks where to save, then writes the chat as Markdown. False when the user cancelled. */
   "chats:export"(id: string): boolean;
+  /** Looks through everything said in the chats of this folder. */
+  "chats:search"(query: string): T.ChatHit[];
+  "app:quickKey"(): { key: string; active: boolean };
+  "group:get"(): T.GroupView;
+  /** Puts one question to several AIs at once. Progress arrives as group:updated. */
+  "group:ask"(question: string, ais: string[]): void;
+  "group:combine"(by: string): void;
+  "group:cancel"(): void;
+  "group:open"(id: string | null): T.GroupView;
+  /** Goes on with one AI alone: a new chat, or Claude Code's session. */
+  "group:continue"(ai: string): { chat?: string; session?: string };
   "ui:result"(id: string, ok: boolean, text: string): void;
   "claude:status"(): T.ClaudeCodeStatus;
-  "claude:start"(cols: number, rows: number, resume: boolean): { id: string };
+  "claude:start"(cols: number, rows: number, resume: boolean | string): { id: string };
   "changes:list"(): T.Change[];
   "changes:content"(id: string): T.ChangeContent;
   "changes:apply"(ids: string[]): T.Change[];
@@ -94,7 +105,7 @@ export const CHANNELS: Channel[] = [
   "preview:start", "preview:external",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:test", "ai:complete",
-  "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "ui:result", "claude:status", "claude:start",
+  "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "app:dirty", "app:closeReady", "app:runCommand",
 ];
@@ -108,6 +119,7 @@ export interface Events {
   "ai:event": T.AgentEvent;
   "changes:updated": T.Change[];
   "chats:changed": T.ChatMeta[];
+  "group:updated": T.GroupView;
   "settings:changed": T.Settings;
   "ui:action": { id: string; action: T.UiAction };
   "ws:changed": T.Workspace | null;
@@ -117,7 +129,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "settings:changed", "ui:action", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

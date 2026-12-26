@@ -27,6 +27,20 @@ The chat is the main screen. A workspace with tabs, pictures, a live web preview
 - **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.
 - **No project needed.** Pick an AI on the first screen and Umbra uses a folder named `Umbra` in your home folder.
 
+### Together
+
+Ask once, and every AI you have set up answers on its own, side by side (⇧⌘A). Then let one of them combine the answers into one, or continue with the one you liked. In a group, AIs can read files in the folder but cannot change anything or run commands, and files that may hold secrets stay closed. AIs on this computer answer one after another to save memory. Cloud AIs are billed by their provider, and Claude Code counts toward your Claude plan.
+
+An AI can also ask another one while it works. If the question would leave this computer or use your Claude plan, Umbra shows it to you and asks first.
+
+### Small things that help
+
+- **Undo everything since a message.** Point at a message and choose the clock: the files go back to how they were before it. This covers the AI's own edits since Umbra was opened, not what commands did. A file you changed afterwards is left alone.
+- **Prompts.** Type `/` to use a saved text. Save any message as one, or edit them in Settings.
+- **Search all chats** (⇧⌘O), including the answers.
+- **Read aloud** uses the voices of your Mac. Nothing is sent anywhere.
+- **Quick key.** ⇧⌘Space brings Umbra forward from any app and puts it away again. Turn it off in Settings → About.
+
 ### Claude Code
 
 Claude Code has its own screen. It is your own installed `claude` program, signed in with your own Claude account, so it needs no API key. Umbra gives it the same controls through a small MCP server that only listens on your computer and needs a token that changes on every start. Those controls are pre-approved; everything else follows your Claude Code permissions, and its edits are written directly instead of going through Umbra's review list. Umbra never reads its sign-in. If it is missing, the screen offers Anthropic's install command.

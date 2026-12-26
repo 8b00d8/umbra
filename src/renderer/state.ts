@@ -27,8 +27,10 @@ export const layout = {
   /** AI layout: files and the web page share one panel; this one is in front. */
   front: signal<"tabs" | "page">("tabs"),
   stageWidth: persisted("stageWidth", 620),
-  /** Claude Code's own screen is showing instead of the chat. */
-  claudeCode: persisted("claudeCode", false),
+  /** What fills the chat's place: the chat with one AI, Claude Code's own screen, or all AIs together. */
+  screen: persisted<"chat" | "claude" | "together">("screen", "chat"),
+  /** AIs the user left out of the group. */
+  leftOut: persisted<string[]>("leftOut", []),
   chat: persisted("chat", true),
   bottom: persisted("bottom", false),
   preview: signal(false),

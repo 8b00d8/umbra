@@ -15,6 +15,9 @@ const MAX_OUTPUT = 60000;
 const str = (description: string) => ({ type: "string", description });
 const schema = (properties: JsonSchema["properties"], required: string[]): JsonSchema => ({ type: "object", properties, required });
 
+/** Lets one AI bring in another. */
+export const ASK_AI: ToolDef = { name: "ask_ai", description: "Ask another AI that the user has set up in Umbra, and get its answer. Use it when the user asks for another AI or a second opinion, or when another view would clearly help with something hard. The other AI can read the project's files but does not see this conversation, so put everything it needs in the question. Its answer can be wrong: judge it, and tell the user what came from it.", schema: schema({ question: str("The complete question"), ai: str("Its name, such as Ollama, LM Studio or Claude Code. A wrong name returns the list of those available") }, ["question", "ai"]) };
+
 export const TOOLS: ToolDef[] = [
   { name: "list_files", description: "List project files (git-ignored files are omitted). Call it without arguments to see everything.", schema: schema({ glob: str("Optional: a folder, or a glob pattern to narrow the list. Leave it out to list everything. A pattern without a slash matches file names at any depth") }, []) },
   { name: "read_file", description: "Read a text file with line numbers. Returns up to 2000 lines per call; use start_line to continue. Reflects your own pending edits.", schema: schema({ path: str("Path relative to the project root"), start_line: { type: "integer", description: "First line, from 1" }, end_line: { type: "integer", description: "Last line, inclusive" } }, ["path"]) },
@@ -26,8 +29,10 @@ export const TOOLS: ToolDef[] = [
   { name: "run_command", description: "Run a shell command in the project root, such as tests, builds or linters. The user must approve it. Do not start servers or other programs that never exit, and do not edit files with it.", schema: schema({ command: str("Shell command"), reason: str("One short sentence telling the user why this is needed"), timeout_seconds: { type: "integer", description: "Default 120, maximum 600" } }, ["command", "reason"]) },
   { name: "git_diff", description: "Show git status and the uncommitted diff on disk.", schema: schema({}, []) },
   { name: "remember", description: "Save a short note for your own future chats with this user, such as a preference they stated. Use it only when the user asks you to remember something or states a lasting preference. Never store passwords or keys.", schema: schema({ note: str("One short sentence") }, ["note"]) },
+  ASK_AI,
   { name: "update_plan", description: "Show the user your task list. Use it for work with several steps: call it once at the start and again whenever a step's status changes. Exactly one step should be in_progress while you work.", schema: schema({ steps: { type: "array", description: "Every step, in order", items: { type: "object", properties: { title: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, required: ["title", "status"] } } }, ["steps"]) },
 ];
+export const READ_TOOLS = TOOLS.filter((t) => ["list_files", "read_file", "search", "git_diff"].includes(t.name));
 const WRITES = new Set(["edit_file", "write_file", "delete_file", "run_command"]);
 
 export interface ToolContext extends AppToolContext {
@@ -44,6 +49,8 @@ export interface ToolContext extends AppToolContext {
   onPlan(steps: PlanStep[]): void;
   onImage(path: string, caption?: string): void;
   onRemember(note: string): void;
+  /** Null when the user declined. */
+  askAi(name: string, question: string, onText: (t: string) => void): Promise<{ name: string; text: string } | null>;
 }
 export interface ToolOutcome { status: ToolStatus; content: string; summary: string; /** See ToolResult. */ saved?: string }
 
@@ -56,6 +63,7 @@ export function titleOf(call: ToolCall): string {
     case "open_file": return `Open ${i.path ?? ""}`;
     case "show_image": return `Show ${i.path ?? "image"}`;
     case "control_app": return ({ look: "Look at the app", show: `Show ${i.target}`, hide: `Hide ${i.target}`, open_preview: `Preview ${i.target}`, switch_tab: `Switch to ${i.target}`, close_tab: `Close ${i.target}`, close_all_tabs: "Close all tabs", layout: `Switch to ${i.target === "code" ? "Code" : "AI"} layout` } as Record<string, string>)[i.action ?? ""] ?? "Control the app";
+    case "ask_ai": return `Ask ${i.ai || "another AI"}`;
     case "remember": return `Remember: ${i.note ?? ""}`;
     case "search": return `Search "${i.query ?? ""}"`;
     case "edit_file": return `Edit ${i.path ?? ""}`;
@@ -135,6 +143,12 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       const result = await runAppTool(call.name, input, ctx);
       if (call.name === "show_image") ctx.onImage(ctx.ws.rel(input.path), input.caption);
       return ok(result, call.name === "control_app" && input.action === "look" ? "Looked at the app" : "Done");
+    }
+    case "ask_ai": {
+      if (!input.question.trim()) throw new UserError("The question is empty");
+      const answer = await ctx.askAi(input.ai, input.question, ctx.onOutput);
+      if (!answer) return { status: "denied", content: "The user did not want this question sent. Continue without it.", summary: "Not sent" };
+      return ok(`${answer.name} answered:\n${answer.text}`, `${answer.name} answered`);
     }
     case "remember": {
       if (!input.note.trim()) throw new UserError("The note is empty");

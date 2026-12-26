@@ -5,6 +5,7 @@ import { call, on } from "../api";
 import { layout, refreshGit, settings, workspace } from "../state";
 import { monaco, uriOf } from "../editor/monaco";
 import { activeTab, dirty, saveAll, selection } from "../editor/tabs";
+import { checkClaude, loadGroup, openGroup, TOGETHER } from "./group";
 import { attempt, choose, confirm, prompt, toast, toastError, type MenuItem } from "../ui/overlays";
 
 export type Item = ChatItem;
@@ -72,12 +73,13 @@ export async function send(text: string, as: ChatMode = mode.value, extra: Attac
     if (!choice || (choice === "save" && !await saveAll())) return false;
   }
   const file = activeTab.value?.kind === "file" ? activeTab.value.path : undefined;
+  const turn = crypto.randomUUID();
   batch(() => {
-    items.value = [...items.value, { kind: "user", text, attachments: extra }];
-    busy.value = true; activity.value = "Thinking"; attachments.value = []; layout.chat.value = true; layout.claudeCode.value = false; mode.value = as;
+    items.value = [...items.value, { kind: "user", text, attachments: extra, turn }];
+    busy.value = true; activity.value = "Thinking"; attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
     if (plan.value.every((s) => s.status === "completed")) plan.value = [];
   });
-  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [] }); return true; }
+  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn }); return true; }
   catch (error) { batch(() => { busy.value = false; activity.value = ""; items.value = [...items.value, { kind: "end", reason: "error", message: (error as Error).message }]; }); return true; }
 }
 export async function resume(): Promise<void> {
@@ -89,7 +91,7 @@ export const cancel = () => void call("ai:cancel").catch(toastError);
 
 function display(view: ChatView): void {
   clearChat();
-  batch(() => { chat.value = view.meta; items.value = view.items; layout.chat.value = true; layout.claudeCode.value = false; });
+  batch(() => { chat.value = view.meta; items.value = view.items; layout.chat.value = true; layout.screen.value = "chat"; });
 }
 /** Asks before stopping an AI that is working. False means the user wants it to go on. */
 async function mayLeave(): Promise<boolean> {
@@ -105,7 +107,8 @@ export async function newChat(): Promise<void> {
   focusRequest.value++;
 }
 export async function openChat(id: string): Promise<void> {
-  if (chat.value?.id === id) { layout.claudeCode.value = false; layout.chat.value = true; return; }
+  if (chats.value.find((c) => c.id === id)?.provider === TOGETHER) return openGroup(id);
+  if (chat.value?.id === id) { layout.screen.value = "chat"; layout.chat.value = true; return; }
   if (!await mayLeave()) return;
   const view = await call("chats:open", id);
   settings.value = await call("settings:get"); // the chat may belong to another AI
@@ -114,7 +117,7 @@ export async function openChat(id: string): Promise<void> {
 }
 /** Switches to an AI's own space, where its last chat is waiting. */
 export async function enterAi(provider: string): Promise<void> {
-  if (entered === provider && workspace.value) { layout.claudeCode.value = false; layout.chat.value = true; focusRequest.value++; return; }
+  if (entered === provider && workspace.value) { layout.screen.value = "chat"; layout.chat.value = true; focusRequest.value++; return; }
   if (!workspace.value) { settings.value = await call("settings:set", { activeProvider: provider }); return; }
   if (!await mayLeave()) return;
   const view = await call("chats:enter", provider);
@@ -126,10 +129,11 @@ let entered: string | null = null;
 /** Called when a folder opens: brings back the chats that belong to it. */
 export async function enterProject(): Promise<void> {
   entered = null;
-  const claudeCode = layout.claudeCode.value;
+  const screen = layout.screen.value;
   chats.value = await call("chats:list");
+  void checkClaude(); await loadGroup();
   const provider = settings.value!.activeProvider, view = await call("chats:enter", provider);
-  display(view); layout.claudeCode.value = claudeCode; entered = provider;
+  display(view); layout.screen.value = screen; entered = provider;
 }
 export async function deleteChat(meta: ChatMeta): Promise<void> {
   if (!await confirm("Delete this chat?", `"${meta.title}" is deleted for good. Your files are not affected.`, "Delete", true)) return;
@@ -160,12 +164,34 @@ export async function resolveChanges(action: "apply" | "reject" | "undo", ids: s
   refreshGit();
 }
 
+/** The edits made since a message, newest first. Only those of the open chat are known. */
+export function editsSince(turn: string | undefined): Change[] {
+  if (!turn) return [];
+  const turns = items.value.flatMap((i) => i.kind === "user" && i.turn ? [i.turn] : []), later = new Set(turns.slice(turns.indexOf(turn)));
+  return turns.includes(turn) ? changes.value.filter((c) => c.turn && later.has(c.turn) && (c.state === "applied" || c.state === "pending")).reverse() : [];
+}
+/** Puts the files back as they were before a message. Stops at the first file that cannot be restored, and says so. */
+export async function rewind(turn: string): Promise<void> {
+  const edits = editsSince(turn), applied = edits.filter((c) => c.state === "applied"), waiting = edits.filter((c) => c.state === "pending");
+  const files = [...new Set(edits.map((c) => c.path))];
+  if (busy.value || !files.length) return;
+  if (!await confirm("Undo everything since this message?", `${files.length === 1 ? "This file goes" : "These files go"} back to how ${files.length === 1 ? "it was" : "they were"} before it:\n${files.join("\n")}\n\nThe chat stays. Things done by commands are not undone.`, "Undo Edits", true)) return;
+  if (waiting.length) await call("changes:reject", waiting.map((c) => c.id));
+  let done = 0;
+  for (const c of applied) {
+    const result = await call("changes:undo", c.id);
+    if (result.state !== "undone") { refreshGit(); toast(`Stopped after ${done} of ${applied.length} edits. ${result.error ?? `${c.path} could not be restored`}`, "error"); return; }
+    done++;
+  }
+  refreshGit(); toast(files.length === 1 ? `${files[0]} is back as it was` : `${files.length} files are back as they were`, "ok");
+}
+
 /** Sends a preset request about the selection (or whole file), or just attaches it when no text is given. */
 export async function askAbout(text?: string, as?: ChatMode): Promise<void> {
   const chosen = selection();
   const file = activeTab.value?.kind === "file" ? activeTab.value.path : null;
   const about: Attachment[] = chosen ? [chosen] : text && file ? [{ path: file }] : [];
-  layout.chat.value = true; layout.claudeCode.value = false;
+  layout.chat.value = true; layout.screen.value = "chat";
   if (text) { if (busy.value) { toast("The AI is still working"); return; } await send(text, as, about); return; }
   attachments.value = [...attachments.value, ...about];
   focusRequest.value++;

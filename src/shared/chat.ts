@@ -1,4 +1,4 @@
-import type { AgentEvent, ChatItem } from "./types";
+import type { AgentEvent, ChatItem, GroupRound } from "./types";
 
 /** Adds one agent event to the visible conversation. Shared, so what is saved is exactly what was shown. */
 export function applyEvent(list: ChatItem[], e: AgentEvent): void {
@@ -22,6 +22,11 @@ export function applyEvent(list: ChatItem[], e: AgentEvent): void {
       if (e.reason !== "done") list.push({ kind: "end", reason: e.reason, message: e.message });
   }
 }
+
+/** A group chat in the form of an ordinary one, for exporting. */
+export const groupItems = (rounds: GroupRound[]): ChatItem[] => rounds.flatMap((r): ChatItem[] => [
+  { kind: "user", text: r.question, attachments: [] },
+  ...[...r.answers, ...(r.best ? [{ ...r.best, name: `Combined by ${r.best.name}` }] : [])].map((a): ChatItem => ({ kind: "text", text: `### ${a.name}\n\n${a.state === "done" ? a.text : a.error ?? "Stopped"}` }))]);
 
 /** A chat as a readable document. */
 export function toMarkdown(title: string, ai: string, items: ChatItem[]): string {

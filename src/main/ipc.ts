@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { toMarkdown } from "../shared/chat";
+import { groupItems, toMarkdown } from "../shared/chat";
 import { imageSource } from "./ai/app-tools";
 import { findClaude } from "./claude-code";
 import type { App, Project } from "./main";
@@ -89,7 +89,9 @@ export function registerIpc(app: App, origin: string): void {
     "settings:get": () => app.settings.get(),
     "settings:set": (patch) => {
       if (patch.activeProvider && patch.activeProvider !== app.settings.get().activeProvider && app.project?.agent.busy) throw new UserError("The AI is still working. Stop it before switching to another one.");
-      return app.settings.set(patch);
+      const next = app.settings.set(patch);
+      if (patch.quickKey !== undefined) app.updateQuickKey();
+      return next;
     },
     "keys:state": () => Object.fromEntries(app.settings.get().providers.map((p) => [p.id, app.keys.state(p)])),
     "keys:set": (id, key) => { app.settings.provider(id); return app.keys.set(id, key); },
@@ -127,22 +129,32 @@ export function registerIpc(app: App, origin: string): void {
     "chats:delete": (id) => {
       const p = project();
       if (p.chat?.meta.id === id) { p.agent.cancel(); p.agent.load(); app.openChat(null); }
+      if (p.team.chat?.meta.id === id) { if (p.team.busy) throw new UserError("The AIs are still answering. Stop them first."); p.team.open(null); app.emit("group:updated", app.groupView()); }
       p.chats.remove(id);
       app.emit("chats:changed", p.chats.list());
     },
     "chats:rename": (id, title) => {
       const p = project();
       p.chats.rename(id, title);
+      if (p.team.chat?.meta.id === id) { p.team.chat.meta.title = p.chats.list().find((c) => c.id === id)!.title; app.emit("group:updated", app.groupView()); }
       if (p.chat?.meta.id === id) p.chat.meta.title = p.chats.list().find((c) => c.id === id)!.title;
       app.emit("chats:changed", p.chats.list());
     },
     "chats:export": async (id) => {
-      const { meta, items } = project().chats.load(id);
+      const { meta, items, group } = project().chats.load(id);
       const { canceled, filePath } = await dialog.showSaveDialog(app.window, { defaultPath: path.join(os.homedir(), `${meta.title.replace(/[/\\:*?"<>|.]+/g, " ").trim() || "Chat"}.md`), filters: [{ name: "Markdown", extensions: ["md"] }] });
       if (canceled || !filePath) return false;
-      await writeFile(filePath, toMarkdown(meta.title, app.settings.get().providers.find((p) => p.id === meta.provider)?.name ?? "AI", items));
+      await writeFile(filePath, toMarkdown(meta.title, app.settings.get().providers.find((p) => p.id === meta.provider)?.name ?? (group ? "AIs" : "AI"), group ? groupItems(group.rounds) : items));
       return true;
     },
+    "chats:search": (query) => app.project?.chats.search(query) ?? [],
+    "app:quickKey": () => app.quick,
+    "group:get": () => app.groupView(),
+    "group:ask": (question, ais) => { if (project().team.busy) throw new UserError("The AIs are still answering"); background(project().team.start(question, ais)); },
+    "group:combine": (by) => background(project().team.combine(by)),
+    "group:cancel": () => project().team.cancel(),
+    "group:open": (id) => { project().team.open(id); return app.groupView(); },
+    "group:continue": (ai) => { const r = project().team.continueWith(ai); return "session" in r ? r : { chat: r.meta.id }; },
     "ui:result": (id, ok, text) => app.ui.settle(id, ok, text),
     "claude:status": () => ({ path: findClaude() }),
     "claude:start": async (cols, rows, resume) => {

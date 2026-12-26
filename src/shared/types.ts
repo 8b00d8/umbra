@@ -81,8 +81,14 @@ export interface Settings {
   layout: "ai" | "code";
   /** What each AI has been told about how to behave, and what it noted for later chats. By provider id. */
   profiles: Record<string, AiProfile>;
+  /** Texts the user reuses, offered after typing "/". */
+  prompts: SavedPrompt[];
+  /** A key that brings Umbra to the front from any app. */
+  quickKey: boolean;
   recents: string[];
 }
+export interface SavedPrompt { name: string; text: string }
+export interface ChatHit { meta: ChatMeta; /** The words around the match, or empty when the title matched. */ snippet: string }
 export type KeyState = "none" | "stored" | "session" | "environment";
 
 // ---- AI --------------------------------------------------------------------
@@ -94,6 +100,8 @@ export interface ChatRequest {
   activeFile?: string;
   attachments: Attachment[];
   problems?: string[];
+  /** Marks this message, so that the edits made after it can be undone together. */
+  turn?: string;
 }
 export interface PlanStep { title: string; status: "pending" | "in_progress" | "completed" }
 
@@ -103,6 +111,8 @@ export interface Change {
   path: string;
   kind: "create" | "modify" | "delete";
   state: ChangeState;
+  /** The message that led to this edit. */
+  turn?: string;
   protected: boolean;
   additions: number;
   deletions: number;
@@ -114,7 +124,9 @@ export interface ChangeContent { change: Change; before: string; after: string }
 export type ApprovalDecision = "allow" | "allow-session" | "apply-and-allow" | "deny";
 export interface Approval {
   id: string;
-  kind: "command" | "read-secret";
+  kind: "command" | "read-secret" | "ask-ai";
+  /** ask-ai: who is asked. */
+  target?: string;
   detail: string;
   reason?: string;
 }
@@ -137,7 +149,7 @@ export type AgentEvent =
 
 /** One entry of a visible conversation. */
 export type ChatItem =
-  | { kind: "user"; text: string; attachments: Attachment[] }
+  | { kind: "user"; text: string; attachments: Attachment[]; turn?: string }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "notice"; text: string }
@@ -145,6 +157,11 @@ export type ChatItem =
   | { kind: "tool"; id: string; name: string; title: string; status: ToolStatus; summary: string; output: string }
   | { kind: "end"; reason: Exclude<StopReason, "done">; message?: string };
 export interface ChatMeta { id: string; /** The AI this chat belongs to. */ provider: string; title: string; updated: number }
+/** One AI's answer in a group chat. */
+export interface GroupAnswer { ai: string; name: string; state: "working" | "done" | "error" | "stopped"; text: string; /** What it is doing now. */ step: string; ms?: number; error?: string }
+export interface GroupRound { question: string; answers: GroupAnswer[]; /** The answers combined by one of the AIs. */ best?: GroupAnswer }
+export interface GroupChat { meta: ChatMeta; rounds: GroupRound[]; /** What each AI needs to go on: its history, or Claude Code's session id. */ memory: Record<string, any> }
+export interface GroupView { meta: ChatMeta | null; rounds: GroupRound[]; busy: boolean }
 export interface ChatView { meta: ChatMeta | null; items: ChatItem[] }
 
 /** Something an AI asks the window to do. */
