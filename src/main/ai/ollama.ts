@@ -1,5 +1,5 @@
 import { UserError } from "../errors";
-import { OpenAIProvider, findCalls, maybeCall } from "./openai";
+import { OpenAIProvider, findCalls, maybeCall, showable, withoutCalls } from "./openai";
 import { LOCAL_CONTEXT as WANTED_CONTEXT, thinksNow } from "./pace";
 import type { Message, ToolCall, Turn, TurnHandlers, TurnRequest } from "./provider";
 
@@ -65,7 +65,7 @@ export class OllamaProvider extends OpenAIProvider {
     }, res = await this.request("/api/chat", body, request.signal);
 
     const known = new Set(request.tools.map((t) => t.name)), calls: ToolCall[] = [];
-    let text = "", thoughts = "", shown = 0, held = known.size > 0, last: any = null;
+    let text = "", thoughts = "", shown = 0, held = true, last: any = null;
     for await (const chunk of lines(res)) {
       if (chunk.error) throw new UserError(`${this.config.name}: ${chunk.error}`);
       const m = chunk.message ?? {};
@@ -73,7 +73,8 @@ export class OllamaProvider extends OpenAIProvider {
       if (m.content) {
         text += m.content;
         if (held && !maybeCall(text)) held = false;
-        if (!held) { on.onText(text.slice(shown)); shown = text.length; }
+        const until = showable(text);
+        if (!held && until > shown) { on.onText(text.slice(shown, until)); shown = until; }
       }
       for (const c of m.tool_calls ?? []) {
         const input = c.function?.arguments;
@@ -115,8 +116,9 @@ export function lost(tokens: number, text: string, thoughts = ""): boolean {
 function toOllama(m: Message, current: boolean): unknown[] {
   if (m.role === "user") return [{ role: "user", content: m.text }];
   if (m.role === "tool") return m.results.map((r) => ({ role: "tool", tool_name: r.name, content: (r.isError ? "ERROR: " : "") + (r.content || "(no output)") }));
-  if (!m.text && !m.calls.length) return [];
-  return [{ role: "assistant", content: m.text, ...(current && m.native?.kind === "ollama" && { thinking: m.native.content }), ...(m.calls.length && { tool_calls: m.calls.map((c) => ({ function: { name: c.name, arguments: c.input } })) }) }];
+  const text = m.calls.length ? m.text : withoutCalls(m.text);
+  if (!text && !m.calls.length) return [];
+  return [{ role: "assistant", content: text, ...(current && m.native?.kind === "ollama" && { thinking: m.native.content }), ...(m.calls.length && { tool_calls: m.calls.map((c) => ({ function: { name: c.name, arguments: c.input } })) }) }];
 }
 
 /** Yields each object of a newline-delimited JSON stream. */

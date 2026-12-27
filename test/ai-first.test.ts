@@ -31,9 +31,9 @@ test("app tools check what they are asked to show", async () => {
   await assert.rejects(t.run("show_image", { path: "nope.png" }), /File not found/);
   await assert.rejects(t.run("show_image", { path: "../../etc/x.png" }), /outside/);
   for (const target of ["https://example.com", "http://localhost.evil.com", "http://localhost@evil.com/", "file:///etc/passwd", "javascript:alert(1)"]) await assert.rejects(t.run("control_app", { action: "open_preview", target }), /Only pages of this project/);
-  await assert.rejects(t.run("control_app", { action: "open_preview", target: "a.txt" }), /not a web page/);
+  assert.match(await t.run("control_app", { action: "open_preview", target: "a.txt" }), /^Opened index\.html, because a\.txt is not a web page itself/);
   await assert.rejects(t.run("control_app", { action: "close_tab" }), /needs a target/);
-  assert.equal(t.ui.length, 5);
+  assert.equal(t.ui.length, 6);
 });
 test("a proposed drawing can be shown before it is accepted, a proposed page cannot be previewed", async () => {
   const t = app();

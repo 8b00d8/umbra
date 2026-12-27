@@ -77,6 +77,7 @@ export function handlersFor(app: App): Handlers {
     "term:create": (cols, rows) => app.terminals.create(project().ws.root, cols, rows),
     "term:write": (id, data) => app.terminals.write(id, data),
     "term:resize": (id, cols, rows) => { if (!app.terminals.held.has(id)) app.terminals.resize(id, cols, rows); },
+    "term:busy": (id) => app.terminals.busy(id),
     "term:kill": (id) => app.terminals.kill(id),
 
     "preview:start": () => project().preview.start(),
@@ -84,6 +85,9 @@ export function handlersFor(app: App): Handlers {
       if (!/^https?:\/\//.test(url)) throw new UserError("Only web addresses can be opened");
       await shell.openExternal(url);
     },
+
+    "share:state": () => app.main.sharing.state,
+    "share:stop": () => { app.main.sharing.stop(); },
 
     "settings:get": () => app.settings.get(),
     "settings:set": (patch) => {

@@ -7,10 +7,10 @@ import type { ChangeStore } from "./changes";
 import type { Message, Provider, ToolCall, ToolResult, Turn, TurnHandlers, TurnRequest } from "./provider";
 import type { Member } from "./team";
 import { Web } from "./web";
-import { isSafe } from "./safety";
+import { isRisky, isSafe } from "./safety";
 import { LOCAL_CONTEXT, NEEDS_APP, claimsDone, fit, isHard, isOrder, isPuzzle, maybeNeedsApp, paceOf, wantsWork, type Pace } from "./pace";
 import { SOURCE, importsOf, mapOf, unused } from "./map";
-import { HELP, READ_TOOLS, TOOLS, WEB_TOOLS, isSecret, runTool, titleOf, type ToolOutcome } from "./tools";
+import { HELP, READ_TOOLS, TOOLS, WEB_TOOLS, isSecret, runTool, titleOf, type ToolOutcome, type ToolContext } from "./tools";
 
 const MAX_STEPS = 60;
 /** Characters a local model may think before it has to act. After the first few sentences small models mostly repeat themselves. */
@@ -60,8 +60,10 @@ Which tool:
 - "explain X", "what does X do": read_file on the matching files, then explain what the code really does.
 - "find X", "where is X used": search.
 - "add", "change", "fix", "rename": read_file first, then edit_file or write_file. Do not just show code in the chat. Change every file that is affected.
-- "run it", "test it": run_command, only when the user asks to run, test, build or install. Never ask for permission in the chat: the app asks by itself when that is needed.
-- "cd into X", "open X in the terminal", "type X in the terminal": control_app with action run_in_terminal.
+- "run it", "test it", or a command you need for the work: run_command. It runs hidden. Never ask for permission in the chat: the app asks by itself when that is needed.
+- A server or program that keeps running: control_app with action run_in_terminal. It also runs hidden. When the user wants to see the terminal: control_app with action show and target terminal.
+- "put it on my Wi-Fi", "I want to open it on my iPhone": control_app with action share_wifi and the folder of the website as target. That is all it takes: no command, no installation, no password. Then give the user the address. "stop sharing": action stop_sharing.
+- The user has no administrator password. Never use sudo and never ask for a password: find a way without it.
 - "what did I change": git_diff.
 - News, weather, prices, "look it up", anything recent or that you are not sure of: web_search, then read_page on the best result. Say where it is from.
 
@@ -100,8 +102,8 @@ export function announcesStep(text: string): boolean {
 }
 
 /** Asked of local models when the user wants to follow along. */
-const NARRATE = "\n\nKeep the user informed while you work. Whenever you call tools, first write one short sentence saying what you just finished and what you do now, such as \"The theme is done. Now I start on the backend.\" Say only what tool results show, and make the tool call in the same message. For work with several steps, keep update_plan current as well.";
-const REMIND = "\n\n[The user has not heard from you for a while. With your next tool call, say in one short sentence what you have done and what you do now.]";
+const NARRATE = "\n\nThe user follows the work but does not read code. When a whole part of the work is finished, say so in one short sentence and name the next part, such as \"The new page is ready. Now I'm starting on the security.\" Say it in the same message as your next tool call, and only what tool results show. Between that, work silently: never announce or describe single commands, tool calls, files you read, or what you are about to try. For work with several parts, call update_plan with short titles a non-programmer understands, such as \"New page\", and keep it current. At the end, say in one to three sentences what the user has now.";
+const REMIND = "\n\n[The user has not heard from you for a while. If a part of the work is finished, say with your next tool call in one short, plain sentence what is ready now and what you start on next. Do not describe commands or files.]";
 
 /** Whether an answer ends by saying that more is about to happen, such as "Now I start on the backend." */
 export function goesOn(text: string): boolean {
@@ -158,6 +160,7 @@ export interface AgentDeps {
   /** Who the active AI is, what the user told it, and what it noted in earlier chats. */
   identity(): { name: string; instructions: string; memory: string };
   remember(note: string): void;
+  share?: ToolContext["share"];
   ui(action: UiAction): Promise<string>;
   /** Set for an AI that answers a single question next to others: it may only read. */
   readOnly?: boolean;
@@ -170,6 +173,8 @@ export class Agent {
   private abort: AbortController | null = null;
   private approvals = new Map<string, (d: ApprovalDecision) => void>();
   private allowedCommands = new Set<string>();
+  /** The user said "do not ask again in this chat". */
+  private trusted = false;
   private allowedSecrets = new Set<string>();
   private mode: ChatRequest["mode"] = "agent";
   private activeFile: string | undefined;
@@ -224,7 +229,7 @@ export class Agent {
     this.cancel();
     if (this.abort) { const emit = this.deps.emit; emit({ type: "end", reason: "cancelled" }); this.abort = null; }
     if (!this.deps.readOnly) this.deps.changes.takeDecisions(); // they were about the other conversation
-    this.history = history; this.seen.clear(); this.allowedCommands.clear(); this.allowedSecrets.clear();
+    this.history = history; this.seen.clear(); this.allowedCommands.clear(); this.trusted = false; this.allowedSecrets.clear();
     if (!this.deps.readOnly) this.deps.changes.clearFinished();
   }
   decide(id: string, decision: ApprovalDecision): void {
@@ -246,6 +251,7 @@ export class Agent {
       const { web: online, narrate } = this.deps.settings(), follow = local && narrate && !this.deps.readOnly;
       const tools = (this.deps.readOnly ? READ_TOOLS : TOOLS.filter((t) => t.name !== "ask_ai" || this.another)).filter((t) => online || !WEB_TOOLS.includes(t.name));
       let truncated = 0, repeats = 0, lastCalls = "", acted = false, nudged = false, looked = false, told = false, emptied = false, reviews = 0, edited = false, delegated = false, did = false, silent = 0, pushed = 0, pushes = 0;
+      const failed = new Map<string, string>(), times = new Map<string, number>(); // what a local model has tried since something last changed
       this.plan = []; this.changed.clear();
       const said = this.request?.text ?? "", works = local && this.mode === "agent" && !this.deps.readOnly && wantsWork(said) && !asksHow(said), hard = isHard(said);
       let room: number | null = null;
@@ -253,7 +259,7 @@ export class Agent {
         if (step >= MAX_STEPS) { reason = "step-limit"; message = `Paused after ${MAX_STEPS} steps.`; break; }
         // A local model that asks for the same thing twice gets a turn without tools, so that it has to answer.
         // One that should be changing something is told to go on instead, or the work would end there.
-        const answerOnly = local && (repeats > (works && !acted ? 1 : 0) || (this.only !== null && step > 0));
+        const answerOnly = local && (repeats > ((works && !acted) || failed.has(lastCalls) ? 1 : 0) || (this.only !== null && step > 0));
         const quick = this.pace !== "work";
         // Text that may be the request for tools is held back until it is clear what it is.
         let start = "", held = this.pace === "quick";
@@ -275,7 +281,7 @@ export class Agent {
         });
         if (signal.aborted) throw new Error("aborted");
         emit({ type: "usage", ...turn.usage });
-        if (held && (turn.message.text.trim().startsWith(NEEDS_APP) || !turn.message.text.trim())) {
+        if ((held && (turn.message.text.trim().startsWith(NEEDS_APP) || !turn.message.text.trim())) || (quick && turn.message.calls.length)) {
           this.pace = "work"; // it is about the folder or the app after all: the same message again, with everything it needs
           history[history.length - 1] = { role: "user", ...await this.compose(this.request!, history.slice(0, -1)) };
           continue;
@@ -292,16 +298,30 @@ export class Agent {
           did ||= acted || calls.some((c) => ["open_file", "show_image", "remember"].includes(c.name) || (c.name === "control_app" && !["look", "read_terminal", "read_preview"].includes(String(c.input.action))));
           // Small models can get stuck asking for the same thing. Running it again would not help them.
           const same = JSON.stringify(calls.map((c) => [c.name, c.input, c.invalid]));
-          repeats = same === lastCalls ? repeats + 1 : 0; lastCalls = same;
-          if (repeats === 1 && works && !acted) history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: "You already have this result: it is above and has not changed. Take the next step now. If something has to change, call edit_file or write_file." })) });
+          // It may also go round in circles: the same failure again after something else, or a third look at what has not changed.
+          const before = times.get(same) ?? 0, polls = calls.some((c) => ["look", "read_terminal", "read_preview"].includes(String(c.input.action)));
+          repeats = same === lastCalls || failed.has(same) || (local && before >= 2 && !polls) ? repeats + 1 : 0; lastCalls = same; times.set(same, before + 1);
+          if (answerOnly && repeats) {
+            history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: "Not run again: you have made this exact call several times." })) });
+            const why = failed.get(same);
+            reason = "error"; message = `The model kept repeating the same step, so it was stopped.${why ? ` The step failed because: ${why}` : ""} Tell it what to do differently, or try a larger model.`; break;
+          }
+          if (failed.has(same)) history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: `Not run again: this exact call has already failed, and it would fail again. The reason was: ${failed.get(same)}\nDo something different now. Use another path or another tool; list_files and search show what there is.` })) });
+          else if (repeats === 1 && works && !acted) history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: "You already have this result: it is above and has not changed. Take the next step now. If something has to change, call edit_file or write_file." })) });
           else if (repeats >= 2) history.push({ role: "tool", results: calls.map((c) => ({ id: c.id, name: c.name, isError: true, content: "Not run again: you have made this exact call several times. Use the result you already have and answer the user, or try something different." })) });
-          else history.push({ role: "tool", results: await this.runAll(calls, signal, emit) });
+          else {
+            const results = await this.runAll(calls, signal, emit);
+            history.push({ role: "tool", results });
+            // A file the model had to see first is known to it now, so the same change may work.
+            if (local && results.every((r) => r.isError)) { if (!results.some((r) => /^You have not read |already exists/.test(r.content))) failed.set(same, results[0]!.content.split("\n")[0]!.slice(0, 300)); }
+            else if (calls.some((c) => ["edit_file", "write_file", "delete_file", "run_command"].includes(c.name) || c.input.action === "run_in_terminal")) { failed.clear(); times.clear(); }
+          }
           pushed = 0; looked = true;
           // Small models take opening a file for changing it. They have to hear it at the first step, before they repeat it for every file.
           const last = history.at(-1);
           if (works && !acted && !delegated && claimsFile(turn.message.text) && last?.role === "tool" && last.results.length) last.results.at(-1)!.content += "\n\nNothing has been changed so far: no file was edited yet, opening one only shows it. Change it now with edit_file.";
           silent = turn.message.text.trim() ? 0 : silent + 1;
-          if (follow && silent >= 3) { // the reminder is for the model only
+          if (follow && silent >= 5) { // the reminder is for the model only
             silent = 0;
             const results = (history.at(-1) as Extract<Message, { role: "tool" }>).results, end = results.at(-1)!;
             end.content += REMIND;
@@ -449,9 +469,9 @@ export class Agent {
             const done = steps.filter((s) => s.status === "completed" && this.plan.some((p) => p.title === s.title && p.status !== "completed")), now = steps.find((s) => s.status === "in_progress");
             this.plan = steps;
             emit({ type: "plan", steps });
-            if (this.deps.local() && this.deps.settings().narrate && !this.spoke && done.length) emit({ type: "notice", text: `Done: ${done.map((s) => s.title).join(", ")}.${now ? ` Now: ${now.title}.` : ""}` });
+            if (this.deps.local() && this.deps.settings().narrate && !this.spoke && done.length) emit({ type: "notice", text: `${done.map((s) => s.title).join(", ")}: done.${now ? ` Now starting on: ${now.title}.` : ""}` });
           },
-          ui: (action) => this.deps.ui(action),
+          ui: (action) => this.deps.ui(action), share: this.deps.share,
           onImage: (path, caption) => emit({ type: "image", path, caption }),
           askAi: (name, question, onText) => this.askAi(name, question, signal, onText),
           onRemember: (note) => this.deps.remember(note),
@@ -474,13 +494,13 @@ export class Agent {
   }
   private async approveCommand(command: string, reason: string, terminal = false): Promise<boolean> {
     if (this.deps.readOnly) return false; // nobody is asked while several AIs answer
-    const { smartCommands, protectedPatterns } = this.deps.settings();
+    const { smartCommands, trust, editMode, protectedPatterns } = this.deps.settings(), risky = isRisky(command);
     if (smartCommands && await isSafe(command, this.deps.ws, protectedPatterns, terminal)) return true;
     const pending = this.deps.changes.pending();
     // A remembered command still asks when unapplied edits would make its result misleading.
-    if (this.allowedCommands.has(command) && !pending.length) return true;
-    const decision = await this.ask({ kind: "command", detail: command, reason });
-    if (decision === "allow-session") this.allowedCommands.add(command);
+    if ((this.allowedCommands.has(command) || (!risky && (this.trusted || (trust && editMode === "auto")))) && !pending.length) return true;
+    const decision = await this.ask({ kind: "command", detail: command, reason, ...(risky && { risky }) });
+    if (decision === "allow-session") { this.allowedCommands.add(command); if (!risky) this.trusted = true; }
     if (decision === "apply-and-allow") {
       // Taken again: the user may have resolved some edits while the question was open.
       const now = this.deps.changes.pending();

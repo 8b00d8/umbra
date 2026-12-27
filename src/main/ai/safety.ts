@@ -94,6 +94,22 @@ export async function isSafe(command: string, ws: Workspace, protectedPatterns: 
   return parts.length > 0;
 }
 
+/**
+ * Commands that can destroy what cannot be brought back, reach outside the project, or give away secrets. They are asked
+ * about even when the user lets everything else run. This catches accidents; it is no wall against a hostile program.
+ */
+export function isRisky(command: string): boolean {
+  const c = command.replace(/["'\\]/g, " ").replace(/[ \t]+/g, " ");
+  /** A program, not the same word in a file name. */
+  const runs = (names: string) => new RegExp(`(^|[;&|(\\n\`]|\\b(xargs|env|nohup|exec|command|then|do)\\b)\\s*(\\S*/)?(${names})( |$)`).test(c);
+  return runs("sudo|doas|su|dd|mkfs\\S*|diskutil|fdisk|shutdown|reboot|halt|launchctl|csrutil|nvram|security|crontab|dscl|spctl|xattr|osascript|srm|shred|killall|pkill|eval|scp|rsync|sftp|ssh|nc|netcat|telnet")
+    || /\brm\b.* (-\w*[rR]|--recursive|\/|~|\$|\.\.|\.( |$)|\S*\*)/.test(c) || /\bfind\b.* -(delete|exec)/.test(c)
+    || /\bgit\b.*\b(push|reset --hard|clean|filter-\w+|checkout (-f|--|\.)|restore|branch -D|stash (drop|clear))/.test(c) || /\b(npm|pnpm|yarn|cargo|gem) (publish|unpublish)\b/.test(c)
+    || /\b(curl|wget)\b.*\|/.test(c) || /\b(curl|wget)\b.* (-d|--data|-F|--form|-T|--upload-file|--post-)/.test(c)
+    || /\b(chmod|chown) .*-R/.test(c) || /(^|[ /~])(\.env\b|\.ssh\b|\.aws\b|\.netrc\b|\.npmrc\b|id_rsa|\.gnupg|Keychains)/.test(c)
+    || />{1,2} ?(\/(?!dev\/null)|~|\$|\.\.)/.test(c) || /\b(mv|cp|tee|ln|truncate)\b.* (\/|~|\.\.\/)/.test(c) || /:\(\) ?\{/.test(c) || /\b(ba|z|)sh -c\b/.test(c);
+}
+
 const READS = new Set(["cat", "head", "tail", "wc", "nl", "file", "stat", "diff", "cmp", "grep"]);
 
 /** Words of each command in a simple chain. Null when the line uses anything beyond plain words and quotes. */

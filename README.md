@@ -23,7 +23,8 @@ The app is signed ad hoc, not notarized. A copy you build yourself opens normall
 
 The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Chat** and **Editor** at the top switch between this and a classic editor layout (⇧⌘L). Chats can be renamed and exported as Markdown from their ⋯ menu.
 
-- **Every AI can operate the app.** It sees what is open and selected, problems in open files, the terminal and errors of the web preview. It can type in the terminal, open files and pictures, show or hide panels, change how the app looks, go to another project, and open or quit apps on your Mac. It is told what really happened, including when something did not work.
+- **Every AI can operate the app.** It sees what is open and selected, problems in open files, the terminal and errors of the web preview. It can run commands out of sight, open files and pictures, show or hide panels, change how the app looks, go to another project, and open or quit apps on your Mac. It is told what really happened, including when something did not work.
+- **A website on your Wi-Fi in one sentence.** Say "put it on my Wi-Fi" and the AI gives you an address to open on your iPhone. Umbra serves only that website's folder, read only, without hidden files or files that usually hold secrets, to devices in the same network, until you stop it under the message box or quit. It needs no terminal and no administrator password.
 - **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.
 - **No project needed.** Pick an AI on the first screen and Umbra uses a folder named `Umbra` in your home folder.
 
@@ -107,7 +108,8 @@ Keys are encrypted with a key in the macOS Keychain. macOS may ask for permissio
 
 Choose how much the AI may do alone, under the message box:
 
-- **Smart** (default). Edits are written at once and can be undone; protected files, such as `package.json` and `.env`, wait for your review. Harmless commands run without a question: looking around (`cd`, `ls`, `git status`, reading ordinary files of the project) and making new folders and empty files in the project. Everything else asks, such as deleting, moving, installing, running programs, or anything Umbra does not fully understand. Plain code in `src/main/ai/safety.ts` decides this, not the AI.
+- **On its own.** Like Smart, but ordinary commands, such as installing, building or starting something, run without a question. Umbra still asks before a command that could do lasting damage or reach outside: deleting folders, `git push`, publishing, sending data, or files outside the project. This check catches accidents; it is not a wall against a hostile program.
+- **Smart** (default). Edits are written at once and can be undone; protected files, such as `package.json` and `.env`, wait for your review. Harmless commands run without a question: looking around (`cd`, `ls`, `git status`, reading ordinary files of the project) and making new folders and empty files in the project. Everything else asks, such as deleting, moving, installing, running programs, or anything Umbra does not fully understand. One answer, **Yes, and don't ask again in this chat**, covers the rest of the chat except dangerous commands. Plain code in `src/main/ai/safety.ts` decides this, not the AI.
 - **Asks first.** Every edit waits as a diff, and every command asks.
 - **Read only.** The AI answers and changes nothing.
 

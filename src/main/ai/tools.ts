@@ -5,7 +5,7 @@ import { UserError, messageOf } from "../errors";
 import { runShell } from "../exec";
 import type { Git } from "../git";
 import { search } from "../search";
-import { APP_TOOLS, locate, runAppTool, type AppToolContext } from "./app-tools";
+import { APP_TOOLS, NO_ADMIN, locate, needsAdmin, runAppTool, type AppToolContext } from "./app-tools";
 import type { JsonSchema, ToolCall, ToolDef } from "./provider";
 
 /** Files whose contents may be credentials: the AI needs permission to read them. */
@@ -71,7 +71,7 @@ export function titleOf(call: ToolCall): string {
     case "read_file": return `Read ${i.path ?? ""}`;
     case "open_file": return `Open ${i.path ?? ""}`;
     case "show_image": return `Show ${i.path ?? "image"}`;
-    case "control_app": return ({ look: "Look at the app", show: `Show ${i.target}`, hide: `Hide ${i.target}`, open_preview: `Preview ${i.target}`, open_app: `Open ${i.target}`, quit_app: `Quit ${i.target}`, read_terminal: "Read the terminal", run_in_terminal: `Terminal: ${i.target}`, read_preview: "Check the web page", command: `${i.target}`, set: `Set ${i.target}`, switch_project: `Go to ${i.target}`, switch_tab: `Switch to ${i.target}`, close_tab: `Close ${i.target}`, close_all_tabs: "Close all tabs", layout: `Switch to ${i.target === "code" ? "Code" : "AI"} layout` } as Record<string, string>)[i.action ?? ""] ?? "Control the app";
+    case "control_app": return ({ look: "Look at the app", show: `Show ${i.target}`, hide: `Hide ${i.target}`, open_preview: `Preview ${i.target}`, share_wifi: `Share on Wi-Fi ${i.target ?? ""}`.trim(), stop_sharing: "Stop sharing", open_app: `Open ${i.target}`, quit_app: `Quit ${i.target}`, read_terminal: "Read the terminal", run_in_terminal: `Terminal: ${i.target}`, read_preview: "Check the web page", command: `${i.target}`, set: `Set ${i.target}`, switch_project: `Go to ${i.target}`, switch_tab: `Switch to ${i.target}`, close_tab: `Close ${i.target}`, close_all_tabs: "Close all tabs", layout: `Switch to ${i.target === "code" ? "Code" : "AI"} layout` } as Record<string, string>)[i.action ?? ""] ?? "Control the app";
     case "ask_ai": return `Ask ${i.ai || "another AI"}`;
     case "remember": return `Remember: ${i.note ?? ""}`;
     case "search": return `Search "${i.query ?? ""}"`;
@@ -159,7 +159,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
         if (text && text.length < 12000) { ctx.seen.add(path); return ok(`${result}\nIt contains:\n${text}`, "Done"); }
       }
       if (call.name === "show_image") ctx.onImage(ctx.ws.rel(input.path), input.caption);
-      return ok(result, call.name === "control_app" && input.action === "look" ? "Looked at the app" : "Done");
+      return ok(result, call.name === "control_app" && input.action === "look" ? "Looked at the app" : input.action === "open_preview" ? /^Opened (.+?), because/.exec(result)?.[0].replace(/, because$/, "") ?? "Done" : "Done");
     }
     case "ask_ai": {
       if (!input.question.trim()) throw new UserError("The question is empty");
@@ -223,6 +223,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
     }
     case "run_command": {
       if (!input.command.trim()) throw new UserError("The command is empty");
+      if (needsAdmin(input.command, ctx.said)) throw new UserError(NO_ADMIN);
       if (!await ctx.approveCommand(input.command, input.reason)) return { status: "denied", content: "The user declined to run this command. Do not retry it; continue without it or ask what they prefer.", summary: "Declined" };
       const pending = ctx.changes.pending().map((c) => c.path);
       const seconds = Math.min(600, Math.max(1, input.timeout_seconds ?? 120));

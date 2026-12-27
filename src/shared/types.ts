@@ -76,6 +76,8 @@ export interface Settings {
   editMode: "review" | "auto";
   /** Harmless commands run without asking. The rest always asks. */
   smartCommands: boolean;
+  /** Commands run without asking, except those that could do damage that cannot be undone. */
+  trust: boolean;
   /** Local AIs tell what they have done and what comes next while they work. */
   narrate: boolean;
   /** AIs may search the internet and read web pages. */
@@ -143,6 +145,8 @@ export interface Approval {
   target?: string;
   detail: string;
   reason?: string;
+  /** The command could do lasting damage, so it is asked about every time. */
+  risky?: boolean;
 }
 
 export type ToolStatus = "running" | "ok" | "error" | "denied" | "cancelled";
@@ -183,10 +187,13 @@ export type UiAction =
   | { type: "open-file"; path: string; line?: number }
   | { type: "show-image"; path: string }
   | { type: "confirm"; command: string }
-  | { type: "control"; action: string; target?: string };
+  | { type: "control"; action: string; target?: string; /** Set by Umbra: the user did not ask to see it. */ quiet?: boolean; /** Set by Umbra: a folder the user named. */ folder?: string };
 export interface ClaudeCodeStatus { path: string | null }
 
 export interface PreviewMessage { level: "error" | "warn" | "log"; text: string }
+
+/** A website that other devices in the network can open now. */
+export interface ShareState { url: string; name: string }
 
 /** A newer Umbra that was found in the Downloads folder. */
 export interface UpdateState {

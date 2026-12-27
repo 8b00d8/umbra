@@ -228,7 +228,7 @@ export class Remote {
         try { key ||= this.main.keys.get(x) !== null; } catch { /* the key cannot be read */ }
         return { id: x.id, name: x.name.replace(" (local)", ""), model: x.model, local, ready: key && !!x.model, think: x.think ?? "auto" };
       }),
-      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? "smart" : "auto", prompts: s.prompts,
+      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts,
       view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
       group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [],
     };
@@ -397,7 +397,7 @@ export class Remote {
     await app.ready;
     const settings = app.settings.get();
     switch (channel) {
-      case "phone:power": { const smart = args[0] === "smart"; app.settings.set({ editMode: smart ? "auto" : "review", smartCommands: smart }); break; }
+      case "phone:power": { const own = args[0] === "own", smart = own || args[0] === "smart"; app.settings.set({ editMode: smart ? "auto" : "review", smartCommands: smart, trust: own }); break; }
       case "phone:model": case "phone:think": {
         if (channel === "phone:model" ? typeof args[1] !== "string" : !["auto", "always", "never"].includes(args[1])) throw new UserError("Not allowed");
         app.settings.set({ providers: settings.providers.map((p) => p.id !== args[0] ? p : channel === "phone:model" ? { ...p, model: args[1] } : { ...p, think: args[1] }) }); break;

@@ -114,7 +114,7 @@ function Power() {
   const s = state.value;
   if (!s) return null;
   const pick = (v: string) => { close(); void attempt(() => call("phone:power", v)); };
-  return <><Line title="Smart" detail="Works alone and asks only when it matters" on={s.power === "smart"} run={() => pick("smart")} /><Line title="Asks first" detail="You accept every edit and command" on={s.power === "review"} run={() => pick("review")} /></>;
+  return <><Line title="On its own" detail="Runs commands without asking, except dangerous ones" on={s.power === "own"} run={() => pick("own")} /><Line title="Smart" detail="Asks before most commands" on={s.power === "smart"} run={() => pick("smart")} /><Line title="Asks first" detail="You accept every edit and command" on={s.power === "review"} run={() => pick("review")} /></>;
 }
 
 // ---- conversation -----------------------------------------------------------
@@ -156,7 +156,7 @@ function Question({ a }: { a: Approval }) {
   const s = state.value!, decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d)), many = pending.value.length, claude = a.reason?.startsWith("Claude Code");
   return <div class="question"><b>{a.kind === "command" ? "Run this?" : a.kind === "read-secret" ? "Let it read this file? It may hold secrets." : `Send this to ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}?`}</b>
     {a.reason && <p>{a.reason}</p>}<pre>{a.detail}</pre>
-    <div class="answers">{([[a.kind === "command" ? many && !claude ? "Accept edits and run" : "Run" : "Allow", a.kind === "command" && many && !claude ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [["Always in this chat", "allow-session"]] : []), ["Don't allow", "deny"]] as [string, ApprovalDecision][]).map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i>{label}</button>)}</div></div>;
+    <div class="answers">{([[a.kind === "command" ? many && !claude ? "Accept edits and run" : "Run" : "Allow", a.kind === "command" && many && !claude ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ["Don't allow", "deny"]] as [string, ApprovalDecision][]).map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i>{label}</button>)}</div></div>;
 }
 const Questions = () => <>{state.value?.approvals.map((a) => <Question key={a.id} a={a} />)}</>;
 
@@ -193,7 +193,7 @@ function Chat() {
       {pending.value.length > 0 && <button class="review" onClick={() => { tab.value = "changes"; }}><GitCompare size={15} />{pending.value.length} {pending.value.length === 1 ? "edit waits" : "edits wait"} for you<ChevronRight size={15} /></button>}
       <Questions />
       {!s.approvals.length && <Composer hint={`Message ${who.name}`} busy={s.busy} photos onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))}>
-        <button class={`mode ${s.power}`} onClick={() => { sheet.value = { title: "How much it may do alone", body: () => <Power /> }; }}><i />{s.power === "smart" ? "Smart" : s.power === "auto" ? "Edits alone" : "Asks first"}</button>
+        <button class={`mode ${s.power}`} onClick={() => { sheet.value = { title: "How much it may do alone", body: () => <Power /> }; }}><i />{s.power === "own" ? "On its own" : s.power === "smart" ? "Smart" : s.power === "auto" ? "Edits alone" : "Asks first"}</button>
         <span />
         {a?.local && <button onClick={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))}>{THINKS[a.think][0]}</button>}
         <button onClick={() => { if (a) models(a.id); }}>{a?.model.split("/").pop() || "Choose a model"}</button>

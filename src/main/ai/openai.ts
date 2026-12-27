@@ -129,7 +129,7 @@ export class OpenAIProvider implements Provider {
 
     // Some local models write a tool call as text. Text that starts like one is held back until it is clear what it is.
     const known = isLocal(this.config) ? new Set(request.tools.map((t) => t.name)) : null;
-    let held = !!known && known.size > 0, shown = 0;
+    let held = !!known, shown = 0;
     let text = "", finish: string | null = null, sawDone = false;
     const usage = { input: 0, output: 0 };
     const partial: { id: string; name: string; args: string; extra?: unknown }[] = [];
@@ -148,7 +148,8 @@ export class OpenAIProvider implements Provider {
       if (delta.content) {
         text += delta.content;
         if (held && !maybeCall(text)) held = false;
-        if (!held) { on.onText(text.slice(shown)); shown = text.length; }
+        const until = known ? showable(text) : text.length;
+        if (!held && until > shown) { on.onText(text.slice(shown, until)); shown = until; }
       }
       for (const call of delta.tool_calls ?? []) {
         // Some servers omit the index and send each call whole; a new id then means a new call.
@@ -222,12 +223,22 @@ export class OpenAIProvider implements Provider {
   }
 }
 
-const OPENERS = ["{", "[{", "[TOOL_CALLS]", "<tool_call>", "<|python_tag|>", "```json", "```\n{"];
+const OPENERS = ["{", "[{", "[TOOL_CALLS]", "<tool_call>", "<function=", "<|python_tag|>", "```json", "```\n{"];
 /** Whether text so far could still turn out to be a tool call written as text. */
 export function maybeCall(text: string): boolean {
   const t = text.trimStart();
   return OPENERS.some((o) => t.startsWith(o) || o.startsWith(t));
 }
+const MARKS = ["<tool_call>", "<function=", "<|tool_call"];
+/** How much of a text that is still arriving can be shown: up to where a tool call begins, or could be beginning. */
+export function showable(text: string): number {
+  const at = MARKS.map((m) => text.indexOf(m)).filter((i) => i >= 0);
+  if (at.length) return Math.min(...at);
+  for (let n = Math.min(12, text.length); n > 0; n--) if (MARKS.some((m) => m.startsWith(text.slice(-n)))) return text.length - n;
+  return text.length;
+}
+/** An earlier answer without calls that ended up in it as text, which a model would copy. */
+export const withoutCalls = (text: string): string => /<tool_call>|<function=|<\|tool_call/.test(text) ? findCalls(text, new Set())?.text ?? text : text;
 /** Reads tool calls that make up a whole answer. Null for anything else, so ordinary JSON in an answer is left alone. */
 export function callsInText(text: string, known: Set<string>): ToolCall[] | null {
   const body = text.replace(/<\/?tool_call>|<\|python_tag\|>|\[TOOL_CALLS\]|<\|eom_id\|>|<\|eot_id\|>/g, "\n").trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/, "$1").trim();
@@ -251,19 +262,22 @@ export function findCalls(text: string, known: Set<string>): { calls: ToolCall[]
   const whole = callsInText(text, known);
   if (whole) return { calls: whole, text: "" };
   const found = parseTextToolCalls(text);
-  if (!found.length || !found.every((c) => known.has(c.name))) return null;
+  // Marked as a call it is one, also when there is no such tool or none may be used now. The agent then says so to the model.
+  const marked = (c: { name: string; format?: string }) => c.format === "xml" || (c.format === "tag" && /^\w+$/.test(c.name));
+  if (!found.length || !found.every((c) => known.has(c.name) || marked(c))) return null;
   // A bare object in the middle of an explanation is an example, not a call.
   if (found.some((c) => c.format === "bare") && !/[}\]]\s*$/.test(text)) return null;
-  const at = text.search(/<\|?tool_call|```(?:tool|json)|\{\s*"(?:name|arguments|parameters)"|^\s*\[/m);
+  const at = text.search(/<\|?tool_call|<function=|```(?:tool|json)|\{\s*"(?:name|arguments|parameters)"|^\s*\[/m);
   return { calls: found.map((c, i) => ({ id: `text_${Date.now().toString(36)}_${i}`, name: c.name, input: c.input })), text: at > 0 ? text.slice(0, at).trimEnd() : "" };
 }
 
 function toOpenAI(m: Message): unknown[] {
   if (m.role === "user") return [{ role: "user", content: m.text }];
   if (m.role === "tool") return m.results.map((r) => ({ role: "tool", tool_call_id: r.id, content: (r.isError ? "ERROR: " : "") + (r.content || "(no output)") }));
-  if (!m.text && !m.calls.length) return [];
+  const text = m.calls.length ? m.text : withoutCalls(m.text);
+  if (!text && !m.calls.length) return [];
   return [{
-    role: "assistant", content: m.text || null,
+    role: "assistant", content: text || null,
     ...(m.calls.length && { tool_calls: m.calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.input) }, ...(c.extra !== undefined && { extra_content: c.extra }) })) }),
   }];
 }

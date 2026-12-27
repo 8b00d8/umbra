@@ -13,7 +13,7 @@ import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
 import { ChatStore, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
-import { isSafe } from "./ai/safety";
+import { isRisky, isSafe } from "./ai/safety";
 import { ASK_AI, validate } from "./ai/tools";
 import { ClaudeCodeLink, findClaude } from "./claude-code";
 import { messageOf, UserError } from "./errors";
@@ -23,6 +23,7 @@ import { Remote } from "./remote";
 import { handlersFor, registerIpc, type Handlers } from "./ipc";
 import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
+import { Share } from "./share";
 import { KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
 import { Terminals } from "./terminal";
 import { UiBridge } from "./ui-bridge";
@@ -63,6 +64,7 @@ export class Main {
   readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), this.cipher);
   readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this, this.cipher);
 
+  readonly sharing = new Share((state) => { for (const { space } of this.tabs) space?.tell("share:changed", state); });
   readonly updates = new Updater({
     version: app.getVersion(), downloads: app.getPath("downloads"), data: app.getPath("userData"), run: runTool,
     bundle: process.platform === "darwin" && app.isPackaged ? path.resolve(process.execPath, "../../..") : null,
@@ -352,9 +354,10 @@ export class App {
       const m = await project.team.find(String(input.ai), "claude-code", true);
       return `${m.name} answered:\n${await project.team.ask(m, String(input.question), AbortSignal.timeout(300000), () => {})}`;
     }
-    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action),
+    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action), share: this.main.sharing,
       approveCommand: async (command, _why, terminal) => { // Claude Code has no approval card in the chat, so the window asks
-        const { smartCommands, protectedPatterns } = this.settings.get();
+        const { smartCommands, trust, editMode, protectedPatterns } = this.settings.get();
+        if (trust && editMode === "auto" && !isRisky(command)) return true;
         return (smartCommands && await isSafe(command, project.ws, protectedPatterns, terminal)) || this.confirm(command);
       } });
   });
@@ -447,6 +450,7 @@ export class App {
         this.emit("settings:changed", this.settings.get()); this.main.share(this);
       },
       ui: (action) => this.ui.request(action),
+      share: this.main.sharing,
     });
     const unwatch = watchFolder(ws.root, {
       onFiles: (paths, bulk) => { this.emit("fs:changed", { paths, bulk }); preview.changed(paths, bulk); },
@@ -483,7 +487,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { main?.remote.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
+  app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
     const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: [] }); });
   void app.whenReady().then(start);
 }

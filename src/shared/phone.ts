@@ -26,7 +26,7 @@ export interface PhoneAi { id: string; name: string; model: string; local: boole
 export interface PhoneState {
   root: string | null; name: string;
   projects: ProjectTab[]; recents: string[];
-  ais: PhoneAi[]; ai: string; power: "smart" | "auto" | "review"; prompts: SavedPrompt[];
+  ais: PhoneAi[]; ai: string; power: "own" | "smart" | "auto" | "review"; prompts: SavedPrompt[];
   view: ChatView; chats: ChatMeta[]; busy: boolean; plan: PlanStep[]; approvals: Approval[]; changes: Change[]; group: GroupView;
   claude: boolean; terminals: TermInfo[];
 }

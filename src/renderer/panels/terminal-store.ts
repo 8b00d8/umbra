@@ -124,15 +124,17 @@ export function disposeTerminals(): void {
 }
 export function showTerminal(): void { layout.bottom.value = true; layout.stage.value = true; }
 /** Types a command into the terminal and, unless told otherwise, runs it. */
-export async function runInTerminal(command: string, enter = true): Promise<void> {
+export async function runInTerminal(command: string, enter = true, forAi?: { quiet: boolean }): Promise<void> {
   if (!workspace.value) return;
-  showTerminal();
-  const current = sessions.value.find((s) => s.id === activeSession.value && !s.exited);
+  if (!forAi?.quiet) showTerminal();
+  let current = sessions.value.find((s) => s.id === activeSession.value && !s.exited);
+  // A server that runs there would swallow the command.
+  if (forAi && current && await call("term:busy", current.id)) current = undefined;
   const s = current ?? await newTerminal();
   // A shell that is still starting would show the command before its prompt.
   if (!current) for (let i = 0; i < 20 && !terminalText(1); i++) await new Promise((r) => setTimeout(r, 100));
   await call("term:write", s.id, command + (enter ? "\r" : ""));
-  s.term.focus();
+  if (!forAi) s.term.focus(); // an AI must not take the user away from what they are typing
 }
 /** What the terminal in front shows, without the empty lines at its end. */
 export function terminalText(lines: number): string {

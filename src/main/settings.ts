@@ -15,6 +15,7 @@ export const DEFAULTS: Settings = {
   activeProvider: "anthropic",
   editMode: "auto",
   smartCommands: true,
+  trust: false,
   web: true,
   narrate: true,
   openProjects: [],

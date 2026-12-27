@@ -40,6 +40,12 @@ export class Terminals {
   list(): TermInfo[] { return [...this.known.values()].map(({ id, kind, title }) => ({ id, kind, title })); }
   /** What the terminal printed so far, for a screen that joins later. */
   log(id: string): string | null { return this.known.get(id)?.log ?? null; }
+  /** Whether a program, and not the shell itself, has the terminal now. */
+  busy(id: string): boolean {
+    const t = this.all.get(id); if (!t) return false;
+    const now = path.basename(t.process).replace(/^-/, "");
+    return !!now && !/^(ba|z|fi|da|k|tc|c)?sh$/.test(now);
+  }
   write(id: string, data: string) { this.all.get(id)?.write(data); }
   resize(id: string, cols: number, rows: number) {
     try { this.all.get(id)?.resize(clamp(cols), clamp(rows)); } catch { /* exited between the event and the call */ }

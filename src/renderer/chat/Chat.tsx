@@ -1,3 +1,4 @@
+import { shared } from "../share";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
@@ -174,7 +175,7 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
   const el = useRef<HTMLDivElement>(null), [at, setAt] = useState(0), calm = useRef(Date.now());
   const options: [string, ApprovalDecision][] = [
     ...(n ? [[`Accept ${n === 1 ? "edit" : "edits"} and run`, "apply-and-allow"], ["Run anyway", "allow"]] as [string, ApprovalDecision][] : [[a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : "Allow", "allow"]] as [string, ApprovalDecision][]),
-    ...(a.kind === "command" && !n ? [["Always in this chat", "allow-session"]] as [string, ApprovalDecision][] : []), ["Don't allow", "deny"]];
+    ...(a.kind === "command" && !n ? [[a.risky || a.reason?.startsWith("Claude Code") ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] as [string, ApprovalDecision][] : []), ["Don't allow", "deny"]];
   const decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d));
   useEffect(() => { if (!document.activeElement || document.activeElement === document.body) el.current?.focus(); }, []);
   const onKey = (e: KeyboardEvent) => {
@@ -210,6 +211,8 @@ function Composer() {
   const [mention, setMention] = useState<{ query: string; at: number } | null>(null);
   const [files, setFiles] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
+  // The box comes back after a question was answered; the user goes on typing where they were.
+  useEffect(() => { if (!document.activeElement || document.activeElement === document.body) box.current?.focus(); }, []);
   useSignalEffect(() => { if (focusRequest.value) requestAnimationFrame(() => box.current?.focus()); });
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }, [draft.value]);
   const picking = mention !== null;
@@ -243,15 +246,16 @@ function Composer() {
     openMenu(e, [...options, ...(options.length ? ["-" as const] : []), { label: "Models and API keys…", run: () => run("settings.open") }]);
   };
   const smart = settings.value?.editMode === "auto" && settings.value.smartCommands, talk = mode.value === "ask";
-  const power = talk ? "Read only" : smart ? "Smart" : settings.value?.editMode === "auto" ? "Edits automatically" : "Asks first";
+  const own = smart && settings.value!.trust;
+  const power = talk ? "Read only" : own ? "On its own" : smart ? "Smart" : settings.value?.editMode === "auto" ? "Edits automatically" : "Asks first";
   const local = !!p && isLocal(p), thinks = p?.think ?? "auto";
   // The model is loaded while the user types, so that the first answer does not wait for it.
   const warmed = useRef("");
   useEffect(() => { const key = `${p?.id}:${p?.model}`; if (local && draft.value && !busy.value && warmed.current !== key) { warmed.current = key; void call("ai:warm").catch(() => {}); } }, [draft.value !== "", p?.id, p?.model]);
-  const back = useRef(0), setPower = (to: "ask" | "review" | "auto") => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to, smartCommands: to === "auto" }); };
+  const back = useRef(0), setPower = (to: "ask" | "review" | "auto" | "own") => { mode.value = to === "ask" ? "ask" : "agent"; if (to !== "ask") void updateSettings({ editMode: to === "review" ? "review" : "auto", smartCommands: to !== "review", trust: to === "own" }); };
   const pickPower = (e: MouseEvent) => {
-    const option = (label: string, hint: string, to: "ask" | "review" | "auto") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => setPower(to) });
-    openMenu(e, [option("Smart", "Asks only when it matters", "auto"), option("Asks first", "You accept everything", "review"), option("Read only", "Changes nothing", "ask")]);
+    const option = (label: string, hint: string, to: "ask" | "review" | "auto" | "own") => ({ label: `${label === power ? "✓ " : ""}${label}`, hint, run: () => setPower(to) });
+    openMenu(e, [option("On its own", "Runs commands without asking, except dangerous ones", "own"), option("Smart", "Asks before most commands", "auto"), option("Asks first", "You accept everything", "review"), option("Read only", "Changes nothing", "ask")]);
   };
   return (
     <div class="writer"><div class="composer">
@@ -275,7 +279,7 @@ function Composer() {
           }
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(); }
           if (e.key === "Escape" && busy.value) cancel();
-          if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); setPower(power === "Smart" ? "review" : power === "Asks first" ? "ask" : "auto"); }
+          if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); setPower(power === "Smart" ? "review" : power === "Asks first" ? "ask" : power === "Read only" ? "own" : "auto"); }
           // Up and down go through what was written before, as in a terminal.
           const said = items.value.flatMap((i) => i.kind === "user" ? [i.text] : []), n = back.current + (e.key === "ArrowUp" ? 1 : -1);
           if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && (!draft.value || (back.current > 0 && draft.value === said.at(-back.current))) && n >= 0 && n <= said.length && n !== back.current) { e.preventDefault(); back.current = n; draft.value = n ? said.at(-n)! : ""; }
@@ -287,6 +291,7 @@ function Composer() {
         <button class={`model edits ${talk ? "read" : smart ? "smart" : ""}`} title="What this AI may do" onClick={pickPower}><i /><span>{power}</span></button>
         <small class="keys">{busy.value ? "esc to stop" : "shift+tab to change"}</small>
         <span class="grow" />
+        {shared.value && <button class="model shared" title={`${shared.value.name} can be opened in your Wi-Fi: ${shared.value.url}`} onClick={(e) => openMenu(e, [{ label: "Copy address", hint: shared.value!.url, run: () => void navigator.clipboard.writeText(shared.value!.url) }, { label: "Open here", run: () => void attempt(() => call("preview:external", shared.value!.url)) }, { label: "Stop sharing", run: () => void attempt(() => call("share:stop")) }])}><i /><span>On your Wi-Fi</span></button>}
         {activeTab.value?.kind === "file" && <IconButton small label={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}><Paperclip size={14} /></IconButton>}
         {local && <button class="model think" title={THINKS[thinks][1]} onClick={() => void updateSettings({ providers: settings.value!.providers.map((x) => x.id === p!.id ? { ...x, think: NEXT_THINK[thinks] } : x) })}><span>{THINKS[thinks][0]}</span></button>}
         <button class="model" onClick={pickModel} title={p ? `${p.name}: ${p.model || "no model chosen"}${used ? `. ${used.toLocaleString()} tokens used in this chat` : ""}` : ""}><span>{p?.model || "Choose model"}</span>{looking ? <LoaderCircle size={11} class="spin" /> : <ChevronDown size={11} />}</button>

@@ -57,11 +57,11 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
     case "stop_claude": { const on = !!claudeSession.value && !claudeSession.value.exited; if (on) stopClaude(); return on ? "Claude Code has stopped." : ""; }
     case "read_terminal": return terminalText(150) || (sessions.value.length ? "The terminal is empty." : "No terminal is open.");
     case "run_in_terminal": {
-      await runInTerminal(target);
+      await runInTerminal(target, true, { quiet: !!action.quiet });
       const before = Date.now();
       let last = "", same = 0;
       while (Date.now() - before < 8000 && same < 3) { await new Promise((r) => setTimeout(r, 300)); const now = terminalText(40); same = now === last ? same + 1 : 0; last = now; }
-      return `Typed into the terminal and run. It shows now:\n${last || "(nothing)"}${same < 3 ? "\n[It is still running.]" : ""}`;
+      return `${action.quiet ? "Run in the hidden terminal" : "Typed into the terminal and run"}. It shows now:\n${last || "(nothing)"}${same < 3 ? "\n[It is still running.]" : ""}`;
     }
     case "read_preview": {
       if (!layout.preview.value) return "The web preview is closed.";
@@ -70,6 +70,7 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
     case "switch_project": {
       const known = [...projects.value.map((p) => p.root), ...(settings.value?.recents ?? [])], name = (r: string) => r.split("/").pop()!.toLowerCase();
       const hits = [...new Set(known.filter((r) => r === target || name(r) === key))], near = hits.length ? hits : [...new Set(known.filter((r) => name(r).includes(key)))];
+      if (!near.length && action.folder) near.push(action.folder);
       if (near.length !== 1) throw new Error(`${near.length ? "Several projects match" : "No known project matches"} "${target}". Known: ${[...new Set(known)].map((r) => r.split("/").pop()).join(", ") || "none"}. The user can open any folder with Open Folder.`);
       await call("projects:open", near[0]!);
       return `The user sees ${near[0]!.split("/").pop()} now. You stay in ${workspace.value?.name}: your tools still work on this project. ${near[0]!.split("/").pop()} has its own chat.`;

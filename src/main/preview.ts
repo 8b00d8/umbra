@@ -3,6 +3,8 @@ import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Workspace } from "./workspace";
+import { isSecret } from "./ai/tools";
+import { ownHost } from "./remote";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -31,23 +33,27 @@ const CLIENT = `(() => {
   };
 })();`;
 
-/** Static server for the open folder. Loopback only, read only, hidden files are never served. */
+/** Static server for a folder. Read only, hidden files are never served. Loopback only, except for a site the user shares. */
 export class PreviewServer {
   private server: http.Server | null = null;
   private clients = new Set<http.ServerResponse>();
   private port = 0;
-  constructor(private ws: Workspace) {}
+  /** `shared`: for other devices. Pages are sent as they are, and files that may hold secrets are not sent. */
+  constructor(private ws: Workspace, private shared = false) {}
 
   async start(): Promise<string> {
     if (!this.server) {
-      const server = http.createServer((req, res) => {
-        this.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end("Preview error"); });
-      });
-      await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-      this.port = (server.address() as AddressInfo).port;
-      this.server = server;
+      await this.listen(0, "127.0.0.1");
     }
     return `http://127.0.0.1:${this.port}`;
+  }
+  async listen(port: number, host: string): Promise<number> {
+    const server = http.createServer((req, res) => {
+      this.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end("Preview error"); });
+    });
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, host, resolve); });
+    this.server = server;
+    return this.port = (server.address() as AddressInfo).port;
   }
 
   stop(): void {
@@ -65,9 +71,10 @@ export class PreviewServer {
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     // A foreign Host header means DNS rebinding: another site trying to read local files.
-    if (req.headers.host !== `127.0.0.1:${this.port}` && req.headers.host !== `localhost:${this.port}`) { res.writeHead(403).end(); return; }
+    if (this.shared ? !ownHost(req.headers.host) : req.headers.host !== `127.0.0.1:${this.port}` && req.headers.host !== `localhost:${this.port}`) { res.writeHead(403).end(); return; }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405).end(); return; }
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (this.shared && url.pathname.startsWith("/__umbra")) { res.writeHead(404).end(); return; }
     if (url.pathname === "/__umbra/client.js") { res.writeHead(200, { "content-type": MIME[".js"], "cache-control": "no-store" }).end(CLIENT); return; }
     if (url.pathname === "/__umbra/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" }).write(": connected\n\n");
@@ -82,7 +89,7 @@ export class PreviewServer {
     if (file.redirect) { res.writeHead(302, { location: file.redirect }).end(); return; }
     const type = MIME[path.extname(file.abs).toLowerCase()] ?? "application/octet-stream";
     const headers = { "content-type": type, "cache-control": "no-store" };
-    if (type.startsWith("text/html")) {
+    if (type.startsWith("text/html") && !this.shared) {
       const html = await fs.readFile(file.abs, "utf8");
       const tag = `<script src="/__umbra/client.js"></script>`;
       const head = /<head[^>]*>/i.exec(html);
@@ -99,6 +106,13 @@ export class PreviewServer {
     createReadStream(file.abs, { start, end }).on("error", () => res.destroy()).pipe(res);
   }
 
+  /** A link must not lead a visitor to a hidden or secret file. */
+  private async open(abs: string): Promise<boolean> {
+    if (!this.shared) return true;
+    const real = path.relative(await fs.realpath(this.ws.root), await fs.realpath(abs)).split(path.sep).join("/");
+    return !real.split("/").some((s) => s.startsWith(".")) && !isSecret(real);
+  }
+
   private async find(pathname: string, referer?: string): Promise<{ abs: string; redirect?: string } | null> {
     const bases = [""];
     // A page in public/ may use "/style.css": look next to the referring page too.
@@ -108,14 +122,14 @@ export class PreviewServer {
     } catch { /* unusable referer */ }
     for (const base of bases) {
       const rel = path.posix.join(base, "." + path.posix.normalize("/" + pathname));
-      if (rel.split("/").some((s) => s.startsWith(".") && s !== ".")) return null;
+      if (rel.split("/").some((s) => s.startsWith(".") && s !== ".") || (this.shared && isSecret(rel))) return null;
       try {
         const abs = await this.ws.resolve(rel);
         const stat = await fs.stat(abs);
-        if (stat.isFile()) return { abs };
+        if (stat.isFile()) return await this.open(abs) ? { abs } : null;
         if (stat.isDirectory()) {
           const index = path.join(abs, "index.html");
-          if (await fs.stat(index).then((s) => s.isFile(), () => false)) return { abs: index, redirect: pathname.endsWith("/") ? undefined : encodeURI(pathname) + "/" };
+          if (await fs.stat(index).then((s) => s.isFile(), () => false)) return !await this.open(index) ? null : { abs: index, redirect: pathname.endsWith("/") ? undefined : encodeURI(pathname) + "/" };
         }
       } catch { /* try the next base */ }
     }

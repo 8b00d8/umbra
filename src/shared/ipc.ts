@@ -48,10 +48,14 @@ export interface Api {
   "term:create"(cols: number, rows: number): { id: string; shell: string };
   "term:write"(id: string, data: string): void;
   "term:resize"(id: string, cols: number, rows: number): void;
+  "term:busy"(id: string): boolean;
   "term:kill"(id: string): void;
 
   "preview:start"(): string;
   "preview:external"(url: string): void;
+  /** The website that is open to the Wi-Fi now. */
+  "share:state"(): T.ShareState | null;
+  "share:stop"(): void;
 
   "settings:get"(): T.Settings;
   "settings:set"(patch: Partial<T.Settings>): T.Settings;
@@ -121,8 +125,8 @@ export const CHANNELS: Channel[] = [
   "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:image", "fs:search", "fs:replace",
   "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
   "git:createBranch", "git:deleteBranch", "git:log", "git:sync", "git:suggestMessage",
-  "term:create", "term:write", "term:resize", "term:kill",
-  "preview:start", "preview:external",
+  "term:create", "term:write", "term:resize", "term:busy", "term:kill",
+  "preview:start", "preview:external", "share:state", "share:stop",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
@@ -158,6 +162,7 @@ export interface Events {
   "term:held": { id: string; cols: number; rows: number } | { id: string; cols: null };
   "remote:changed": RemoteStatus;
   "update:changed": T.UpdateState;
+  "share:changed": T.ShareState | null;
   "ws:changed": T.Workspace | null;
   "menu": string;
   "app:saveAllAndClose": null;
@@ -165,7 +170,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

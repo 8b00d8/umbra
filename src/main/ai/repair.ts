@@ -118,10 +118,27 @@ export interface ExtractedCall {
   id: string;
   name: string;
   input: Record<string, unknown>;
-    format?: "fenced" | "tag" | "bare" | "liquid";
+  format?: "fenced" | "tag" | "bare" | "liquid" | "xml";
+}
+
+/**
+ * Added for Umbra: the way newer Qwen models write a call, which servers sometimes hand on as text:
+ * <function=read_file><parameter=path>\na.txt\n</parameter></function>
+ */
+function parseXmlToolCalls(text: string): ExtractedCall[] {
+  return [...text.matchAll(/<function=([\w.-]+)>([\s\S]*?)(?=<\/function>|<function=[\w.-]+>|<\/tool_call>|$)/g)].map((f, i) => ({
+    id: `call_text_${i}`, name: f[1]!, format: "xml" as const,
+    input: Object.fromEntries([...f[2]!.matchAll(/<parameter=([\w.-]+)>([\s\S]*?)(?:<\/parameter>|(?=<parameter=[\w.-]+>)|$)/g)].map((p) => {
+      const value = p[2]!.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
+      if (/^\s*[[{]/.test(value) && /^(steps|items|list)$/.test(p[1]!)) try { return [p[1]!, JSON.parse(value)]; } catch {}
+      return [p[1]!, value];
+    })),
+  }));
 }
 
 export function parseTextToolCalls(text: string): ExtractedCall[] {
+  const xml = parseXmlToolCalls(text);
+  if (xml.length) return xml;
   const calls: ExtractedCall[] = [];
   calls.push(...parseLiquidToolCalls(text));
   const fenceRe = /```(?:tool|json)\s*\n([\s\S]*?)\n```/g;
