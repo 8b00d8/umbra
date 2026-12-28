@@ -20,6 +20,7 @@ import { isRisky, isSafe } from "./ai/safety";
 import { ASK_AI, validate } from "./ai/tools";
 import { ClaudeCodeLink, findClaude } from "./claude-code";
 import { messageOf, UserError } from "./errors";
+import { handOver, takeOver } from "./handover";
 import { loadShellPath } from "./exec";
 import { Git } from "./git";
 import { Remote } from "./remote";
@@ -50,6 +51,9 @@ class ProjectSettings {
   provider(id = this.ai()) { return this.store.provider(id); }
 }
 
+/** For the tests, which run where there is no Mac: a folder with stand-ins for its tools and its Applications folder. */
+const TRY = process.platform !== "darwin" && process.env.UMBRA_TRY_UPDATES || "";
+
 /** Everything that all projects share: the window, the settings, the keys, and the list of open projects. */
 export class Main {
   window: BaseWindow | null = null;
@@ -76,11 +80,25 @@ export class Main {
   }
   readonly sharing = new Share((state) => { for (const { space } of this.tabs) space?.tell("share:changed", state); });
   readonly updates = new Updater({
-    version: app.getVersion(), downloads: app.getPath("downloads"), data: app.getPath("userData"), run: runTool,
-    bundle: process.platform === "darwin" && app.isPackaged ? path.resolve(process.execPath, "../../..") : null,
-    changed: (state) => { for (const { space } of this.tabs) space?.tell("update:changed", state); },
-    quit: () => setImmediate(() => app.quit()), // after the reply to the button
+    version: TRY && process.env.UMBRA_TRY_VERSION || app.getVersion(), downloads: TRY ? path.join(TRY, "Downloads") : app.getPath("downloads"), data: app.getPath("userData"),
+    run: TRY ? (tool, args) => runTool(path.join(TRY, path.basename(tool)), args) : runTool,
+    bundle: TRY ? path.join(TRY, "Umbra.app") : process.platform === "darwin" && app.isPackaged ? path.resolve(process.execPath, "../../..") : null,
+    changed: (state) => { for (const { space } of this.tabs) space?.tell("update:changed", state); this.remote.everyone(); },
+    quit: () => setTimeout(() => app.quit(), this.afar ? 500 : 0), // after the reply to the button, or to the phone
   });
+  private afar = false;
+  /** An update that a phone asked for. Nobody may be at the Mac, so nothing may wait for an answer there. */
+  updateFromAfar(version: string): void {
+    const now = this.updates.state(), n = this.tabs.reduce((sum, t) => sum + (t.space?.project?.changes.pending().length ?? 0), 0);
+    if (now.step !== "idle") return;
+    if (now.version !== version) throw new UserError("This version is not on your Mac any more");
+    if (n) throw new UserError(`${n} ${n === 1 ? "edit of the AI waits" : "edits of the AI wait"} for you and would be lost. Accept or reject ${n === 1 ? "it" : "them"} first, in every open project.`);
+    this.afar = true; this.updates.install().catch(() => { this.afar = false; }); // the reason is in the state, which phones get
+  }
+  private get handover(): string { return path.join(app.getPath("userData"), "handover"); }
+  handOver(): string[] { try { return handOver(this.handover, { keys: this.keys.held(), site: this.remote.site.held() }); } catch { return []; } }
+  /** After an update: the keys that the last Umbra was using. */
+  takeOver(): void { const v = takeOver(this.handover, process.argv); if (v?.keys) this.keys.take(v.keys); if (v?.site) this.remote.site.take(v.site); }
   /** Umbra's own local models. */
   readonly models = new Models({
     engine: app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(app.getAppPath(), "build", process.platform === "darwin" ? "engine-mac" : "engine-linux"), data: app.getPath("userData"), home: app.getPath("home"), memory: os.totalmem(),
@@ -120,7 +138,7 @@ export class Main {
     }
   }
   /** The user wants to stay after all. */
-  private stay(): void { quitting = false; this.updates.cancel(); }
+  private stay(why?: string): void { quitting = false; this.afar = false; this.saving.clear(); this.updates.cancel(why); }
 
   // ---- projects ----
   list(): ProjectTab[] {
@@ -291,6 +309,7 @@ export class Main {
       // The red button only puts the window away while phones may be using the app.
       if (process.platform === "darwin" && this.remote.status().on && !quitting) { event.preventDefault(); window.hide(); return; }
       const spaces = this.tabs.flatMap((t) => t.space ?? []), unreviewed = spaces.reduce((n, s) => n + (s.project?.changes.pending().length ?? 0), 0);
+      if (unreviewed && this.afar) { event.preventDefault(); this.stay("The AI made an edit that waits for you. Accept or reject it, then update."); return; }
       if (unreviewed && dialog.showMessageBoxSync(window, {
         type: "warning", buttons: ["Close", "Cancel"], defaultId: 1, cancelId: 1,
         message: `Close with ${unreviewed} unreviewed ${unreviewed === 1 ? "change" : "changes"}?`, detail: "The assistant's edits that you have not accepted will be lost.",
@@ -298,6 +317,11 @@ export class Main {
       const edited = spaces.filter((s) => s.dirty.length), files = edited.flatMap((s) => s.dirty.map((f) => edited.length > 1 ? `${s.project!.ws.info.name}: ${f}` : f));
       if (!files.length) return;
       event.preventDefault();
+      if (this.afar) {
+        this.saving = new Set(edited); for (const s of edited) s.emit("app:saveAllAndClose", null);
+        setTimeout(() => { if (this.afar && this.saving.size) this.stay(`${files[0]} could not be saved on your Mac, so Umbra did not restart.`); }, 10000);
+        return;
+      }
       const choice = dialog.showMessageBoxSync(window, {
         type: "warning", buttons: ["Save All", "Cancel", "Don't Save"], defaultId: 0, cancelId: 1,
         message: files.length === 1 ? `Save changes to ${files[0]}?` : `Save changes to ${files.length} files?`, detail: "Your changes will be lost if you don't save them.",
@@ -309,7 +333,7 @@ export class Main {
     window.on("closed", () => { this.dispose(); this.window = null; });
   }
   /** A project has saved everything; the window closes after the last one. */
-  saved(space: App): void { this.saving.delete(space); if (!this.saving.size) this.finishClose(); }
+  saved(space: App): void { if (!this.saving.delete(space)) return; if (!this.saving.size) this.finishClose(); }
   dispose(): void { for (const { space } of this.tabs) space?.destroy(); this.tabs = []; this.active = null; }
   finishClose(): void { this.closing = true; if (quitting) app.quit(); else this.window?.close(); }
 }
@@ -541,7 +565,7 @@ else {
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
   app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); main?.models.stop(); main?.tasks.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
-    const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: [] }); });
+    const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: main.handOver() }); });
   void app.whenReady().then(start);
 }
 
@@ -557,7 +581,7 @@ async function start(): Promise<void> {
   session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
     done(details.requestingUrl.startsWith(ORIGIN) && !!wc && !!main.byContents(wc) && permission === "clipboard-sanitized-write"));
   rmSync(path.join(app.getPath("userData"), "claude-code"), { recursive: true, force: true }); // access files left by a crash
-  main = new Main();
+  main = new Main(); main.takeOver();
   registerIpc(main, ORIGIN);
   buildMenu(main);
   const pathReady = loadShellPath();

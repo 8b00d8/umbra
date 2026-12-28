@@ -214,6 +214,8 @@ export class Remote {
     if (event === "settings:changed" || event === "chat:opened" || event === "term:opened") return this.sync(app);
     if (FORWARD.has(event)) for (const s of this.streams) if (s.app === app) this.push(s.res, event, payload);
   }
+  /** Something changed that is the same in every project. */
+  everyone(): void { for (const app of new Set([...this.streams].map((s) => s.app))) if (app) this.sync(app); else for (const s of this.streams) if (!s.app) this.push(s.res, "sync", this.state(null)); }
   /** Sends the whole state again, once, however many things changed. */
   sync(app: App): void {
     if (!this.streams.size || this.stale.has(app)) return;
@@ -231,7 +233,7 @@ export class Remote {
       }),
       ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts,
       view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
-      group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [],
+      group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [], update: this.main.updates.state(),
     };
   }
 
@@ -258,7 +260,7 @@ export class Remote {
     if (req.method === "POST") {
       // Only this page itself may send anything; another site in the same browser cannot.
       let from = ""; try { from = new URL(req.headers.origin ?? "").host; } catch { /* none */ }
-      if (from !== req.headers.host || !/^application\/json/.test(req.headers["content-type"] ?? "")) { res.writeHead(403).end(); return; }
+      if (from !== req.headers.host || !(url.pathname === "/api/update" ? /^application\/octet-stream$/ : /^application\/json/).test(req.headers["content-type"] ?? "")) { res.writeHead(403).end(); return; }
     } else if (req.method !== "GET") { res.writeHead(405).end(); return; }
 
     if (url.pathname === "/api/pair" && req.method === "POST") return this.pair(await this.body(req), res, outside, req.headers.host ?? "");
@@ -277,12 +279,20 @@ export class Remote {
       try { return this.json(res, 200, { ok: true, value: await this.call(await this.body(req), device, outside) ?? null }); }
       catch (error) { return this.json(res, 200, { ok: false, error: messageOf(error) }); }
     }
+    if (url.pathname === "/api/update" && req.method === "POST") {
+      try { return this.json(res, 200, { ok: true, value: await this.main.updates.add(Number(url.searchParams.get("at")), await this.bytes(req)) }); }
+      catch (error) { return this.json(res, 200, { ok: false, error: messageOf(error) }); }
+    }
     res.writeHead(404).end();
   }
-  private async body(req: http.IncomingMessage): Promise<any> {
+  private async bytes(req: http.IncomingMessage): Promise<Buffer> {
     const chunks: Buffer[] = []; let size = 0;
     for await (const c of req) { chunks.push(c as Buffer); size += (c as Buffer).length; if (size > 6_000_000) throw new UserError("This is too large to send"); }
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) ?? {}; } catch { throw new UserError("The message could not be read"); }
+    return Buffer.concat(chunks);
+  }
+  private async body(req: http.IncomingMessage): Promise<any> {
+    const data = await this.bytes(req);
+    try { return JSON.parse(data.toString("utf8")) ?? {}; } catch { throw new UserError("The message could not be read"); }
   }
   private async asset(name: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const file = path.join(this.ui, path.normalize(name === "/" ? "/index.html" : decodeURIComponent(name))), type = TYPES[path.extname(file)];
@@ -392,6 +402,9 @@ export class Remote {
       if (!device.near) { device.near = { key: randomBytes(32).toString("base64url"), sessions: [] }; this.save(); }
       return { id: device.id, key: device.near.key, at: this.status().home.filter((a) => !a.includes("//169.254.")).slice(0, 4) } satisfies Near;
     }
+    if (channel === "phone:receive") return this.main.updates.receive(String(args[0]), Number(args[1]));
+    if (channel === "phone:look") return this.main.updates.look();
+    if (channel === "phone:update") { this.main.updateFromAfar(String(args[0])); return null; }
     if (channel === "phone:leave") { this.remove(device.id); return null; }
     const app = this.space(project);
     if (!app?.project) throw new UserError("Open a project first");

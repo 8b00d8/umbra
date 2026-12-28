@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { appendFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { UpdateState } from "../shared/types";
 import { UserError, messageOf } from "./errors";
@@ -31,11 +31,13 @@ export class Updater {
   private later = ""; private step: UpdateState["step"] = "idle"; private error: string | undefined; private updated: string | undefined; private blocked = false;
   private staged: { stage: string; target: string } | null = null;
   private watcher: FSWatcher | null = null; private timer: NodeJS.Timeout | undefined; private file: string;
-  constructor(private deps: UpdateDeps) { this.file = path.join(deps.data, "update.json"); }
+  /** Where a version sent from a phone arrives. */
+  private inbox: string; private coming: { version: string; size: number; part: string } | null = null; private adding: Promise<unknown> = Promise.resolve();
+  constructor(private deps: UpdateDeps) { this.file = path.join(deps.data, "update.json"); this.inbox = path.join(deps.data, "received"); }
 
   state(): UpdateState {
     const f = this.found;
-    return { able: !!this.deps.bundle, version: f?.version ?? null, file: f && path.basename(f.file), show: !!f && this.later !== f.version, step: this.step, error: this.error, updated: this.updated, blocked: this.blocked };
+    return { able: !!this.deps.bundle, now: this.deps.version, version: f?.version ?? null, file: f && path.basename(f.file), show: !!f && this.later !== f.version, step: this.step, error: this.error, updated: this.updated, blocked: this.blocked };
   }
   private tell(): void { this.deps.changed(this.state()); }
 
@@ -49,6 +51,7 @@ export class Updater {
       if (last.version === this.deps.version) this.updated = last.version; else if (last.error) this.error = last.error;
       this.tell();
     } catch { /* no update before this start */ }
+    this.tidy((v) => v !== null && newer(v, this.deps.version));
     await this.look();
     this.follow();
   }
@@ -65,6 +68,7 @@ export class Updater {
   async look(): Promise<UpdateState> {
     if (!this.deps.bundle || this.step !== "idle") return this.state();
     const before = JSON.stringify(this.state()), all: { version: string; file: string }[] = [];
+    for (const name of await readdir(this.inbox).catch(() => [])) { const zip = ZIP.exec(name); if (zip) all.push({ version: zip[1]!, file: path.join(this.inbox, name) }); }
     try {
       for (const name of await readdir(this.deps.downloads)) {
         const file = path.join(this.deps.downloads, name), zip = ZIP.exec(name);
@@ -86,6 +90,38 @@ export class Updater {
     if (!version) throw new UserError("Choose Umbra's download, such as Umbra-1.2.3-mac-arm64.zip");
     if (!newer(version, this.deps.version)) throw new UserError(`This is Umbra ${version}. You already have ${this.deps.version}.`);
     this.found = { version, file }; this.later = ""; this.error = undefined; this.tell(); return this.state();
+  }
+  private tidy(keep: (version: string | null) => boolean): void {
+    let all: string[] = []; try { all = readdirSync(this.inbox); } catch { return; }
+    for (const name of all) if (!keep(ZIP.exec(name)?.[1] ?? null)) rmSync(path.join(this.inbox, name), { force: true });
+  }
+  /** A phone wants to send a new version. Gives back how much of it is here already, so that a broken transfer goes on. */
+  async receive(name: string, size: number): Promise<number> {
+    const version = ZIP.exec(name)?.[1];
+    if (!this.deps.bundle) throw new UserError("This Umbra cannot replace itself");
+    if (this.step !== "idle") throw new UserError("Umbra is updating already");
+    if (!version) throw new UserError("Choose Umbra's download, such as Umbra-1.2.3-mac-arm64.zip");
+    if (!newer(version, this.deps.version)) throw new UserError(`This is Umbra ${version}. Your Mac already has ${this.deps.version}.`);
+    if (!Number.isInteger(size) || size < 1 || size > 1.5e9) throw new UserError("This file is not Umbra's download");
+    mkdirSync(this.inbox, { recursive: true, mode: 0o700 });
+    const part = path.join(this.inbox, `${version}-${size}.part`);
+    if (this.coming?.part !== part) { await this.adding.catch(() => {}); for (const f of readdirSync(this.inbox)) if (f.endsWith(".part") && f !== path.basename(part)) rmSync(path.join(this.inbox, f), { force: true }); }
+    this.coming = { version, size, part };
+    return this.have(part);
+  }
+  private async have(part: string): Promise<number> { return (await stat(part).catch(() => null))?.size ?? 0; }
+  /** The next piece. One that came twice, or not in its turn, changes nothing. Gives back where to go on; the end is the size. */
+  add(at: number, data: Buffer): Promise<number> {
+    const next = this.adding.catch(() => {}).then(async () => {
+      const c = this.coming; if (!c) throw new UserError("Choose the file again");
+      const here = await this.have(c.part); if (at !== here) return here;
+      if (here + data.length > c.size) throw new UserError("The file changed while it was sent. Choose it again.");
+      await appendFile(c.part, data, { mode: 0o600 }).catch((e: NodeJS.ErrnoException) => { throw new UserError(e.code === "ENOSPC" ? "Your Mac has no space left for the new version" : `Your Mac could not save it: ${e.message}`); });
+      if (here + data.length < c.size) return here + data.length;
+      this.coming = null; renameSync(c.part, path.join(this.inbox, `Umbra-${c.version}-mac-arm64.zip`)); this.later = ""; this.error = undefined; await this.look(); this.tell();
+      return c.size;
+    });
+    this.adding = next; return next;
   }
   postpone(): void { this.later = this.found?.version ?? ""; this.error = undefined; this.tell(); }
 
@@ -120,9 +156,10 @@ export class Updater {
     }
     this.step = "restarting"; this.tell(); this.deps.quit();
   }
-  /** The user did not want to quit after all. */
-  cancel(): void {
+  /** The user did not want to quit after all, or something was in the way. */
+  cancel(why?: string): void {
     if (!this.staged) return;
+    this.error = why;
     const { stage } = this.staged; this.staged = null; this.step = "idle"; this.tell();
     void this.deps.run("/bin/rm", ["-rf", stage]).catch(() => {});
   }

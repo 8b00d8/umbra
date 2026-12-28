@@ -236,6 +236,8 @@ export interface ShareState { url: string; name: string }
 export interface UpdateState {
   /** Only the packaged app on a Mac can replace itself. */
   able: boolean;
+  /** The version that is running. */
+  now: string;
   version: string | null; file: string | null;
   /** False after "Later". */
   show: boolean;

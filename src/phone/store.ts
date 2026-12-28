@@ -9,7 +9,9 @@ export type Link = "starting" | "unpaired" | "online" | "offline";
 export const link = signal<Link>("starting");
 export const state = signal<PhoneState | null>(null);
 export const activity = signal("");
-export const draft = signal("");
+export const draft = signal(kept());
+/** What was being typed when the page started again with a new version. */
+function kept(): string { try { const t = sessionStorage.getItem("draft") ?? ""; sessionStorage.removeItem("draft"); return t; } catch { return ""; } }
 export const attachments = signal<Attachment[]>([]);
 export type Tab = "chat" | "files" | "changes" | "terminal";
 export const tab = signal<Tab>("chat");

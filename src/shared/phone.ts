@@ -1,4 +1,4 @@
-import type { Think, Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
+import type { UpdateState, Think, Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
 
 /** Contracts between the Mac app and its page on a phone. */
 export interface RemoteDevice { id: string; name: string; added: number; seen: number; online: boolean; notify: boolean }
@@ -28,7 +28,7 @@ export interface PhoneState {
   projects: ProjectTab[]; recents: string[];
   ais: PhoneAi[]; ai: string; power: "own" | "smart" | "auto" | "review"; prompts: SavedPrompt[];
   view: ChatView; chats: ChatMeta[]; busy: boolean; plan: PlanStep[]; approvals: Approval[]; changes: Change[]; group: GroupView;
-  claude: boolean; terminals: TermInfo[];
+  claude: boolean; terminals: TermInfo[]; update: UpdateState;
 }
 /** Called when a message was sent or the AI goes on, from any screen. */
 export interface Started { item: ChatItem | null }

@@ -90,7 +90,9 @@ It is off by default. A code lets in one phone, for ten minutes at most, and a f
 
 ### Updates
 
-Save a new `Umbra-…-mac-arm64.zip` in Downloads, or send it there with AirDrop. Umbra finds it and offers **Update and restart**: it unpacks the new version, checks that it is Umbra, newer and undamaged, and takes its own place. The builds are not signed by a known developer, so the check cannot tell who made a file; only update from a file you got yourself.
+**From the iPhone**: save the new zip to Files, then in Umbra on the iPhone tap the project name, **Update Umbra**, **Choose the new version**. It goes to the Mac in pieces (after a break it goes on where it stopped), is checked there, and Umbra restarts; the iPhone connects again by itself and says which version runs. Files with unsaved typing are saved first. Edits of the AI that wait for you have to be accepted or rejected before. A version that is in the Mac's Downloads already is offered on the iPhone too. The keys in use go to the new version in a file that is encrypted, read once and deleted, so that macOS does not first ask about the Keychain at the Mac.
+
+**At the Mac**: Save a new `Umbra-…-mac-arm64.zip` in Downloads, or send it there with AirDrop. Umbra finds it and offers **Update and restart**: it unpacks the new version, checks that it is Umbra, newer and undamaged, and takes its own place. The builds are not signed by a known developer, so the check cannot tell who made a file; only update from a file you got yourself.
 
 ## Connect the other AIs
 

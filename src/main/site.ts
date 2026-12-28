@@ -23,7 +23,7 @@ export function siteAddress(text: string): string {
  * what a phone asks there arrives through the call and is answered by the phone page's own server on this Mac.
  */
 export class Site {
-  private file: string; private saved: Saved = {}; private session: string | null = null;
+  private file: string; private saved: Saved = {}; private session: string | null = null; private known: string | null = null;
   private step: SiteState["step"] = "off"; private error: string | undefined;
   private socket: WebSocket | null = null; private run = 0; private failures = 0; private timer: NodeJS.Timeout | undefined; private beat: NodeJS.Timeout | undefined;
   private asks = new Map<number, http.ClientRequest>(); private agent = new http.Agent({ keepAlive: true });
@@ -38,10 +38,14 @@ export class Site {
   private save(): void { writeFileSync(this.file + ".tmp", JSON.stringify(this.saved, null, 2), { mode: 0o600 }); renameSync(this.file + ".tmp", this.file); }
   private set(step: SiteState["step"], error?: string): void { this.step = step; this.error = error; this.deps.changed(); }
   private key(): string {
-    if (this.session) return this.session;
+    const have = this.session ?? this.known; if (have) return have;
     if (!this.saved.key) throw new UserError("Connect the website again.");
-    try { return this.deps.cipher.decrypt(Buffer.from(this.saved.key, "base64")); } catch { throw new UserError("The key for your website could not be read. Delete it in Cloudflare, deploy it again, then connect it here."); }
+    try { return this.known = this.deps.cipher.decrypt(Buffer.from(this.saved.key, "base64")); } catch { throw new UserError("The key for your website could not be read. Delete it in Cloudflare, deploy it again, then connect it here."); }
   }
+
+  /** The key in use, for the Umbra that takes this one's place. */
+  held(): string | null { return this.session ?? this.known; }
+  take(key: string): void { if (this.saved.key) this.known = key; else if (this.saved.address) this.session = key; }
 
   async connect(text?: string): Promise<void> {
     const address = text === undefined ? this.saved.address : siteAddress(text);
@@ -49,7 +53,7 @@ export class Site {
     if (address !== this.saved.address || (!this.saved.key && !this.session)) {
       // Every website gets a key of its own, so that a wrong address learns nothing useful.
       const key = randomBytes(32).toString("base64url"), safe = this.deps.cipher.available();
-      this.session = safe ? null : key; this.saved = { address, ...(safe && { key: this.deps.cipher.encrypt(key).toString("base64") }) };
+      this.session = safe ? null : key; this.known = key; this.saved = { address, ...(safe && { key: this.deps.cipher.encrypt(key).toString("base64") }) };
     }
     this.saved.on = true; this.save(); this.end(); await this.call(this.run);
   }

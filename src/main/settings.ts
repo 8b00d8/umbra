@@ -132,6 +132,8 @@ export interface Cipher { available(): boolean; encrypt(text: string): Buffer; d
 export class KeyStore {
   private stored: Record<string, string>;
   private session = new Map<string, string>();
+  /** Saved keys that were read since the start. */
+  private known = new Map<string, string>();
   constructor(private file: string, private cipher: Cipher) { this.stored = readJson(file); }
 
   secure(): boolean { return this.cipher.available(); }
@@ -142,21 +144,24 @@ export class KeyStore {
     if (!this.cipher.available()) { this.session.set(provider, clean); return "session"; }
     this.stored = { ...this.stored, [provider]: this.cipher.encrypt(clean).toString("base64") };
     writeJson(this.file, this.stored);
-    this.session.delete(provider);
+    this.session.delete(provider); this.known.set(provider, clean);
     return "stored";
   }
+  /** The keys in use, for the Umbra that takes this one's place. Only what was read already, because reading may make macOS ask. */
+  held(): Record<string, string> { return Object.fromEntries([...this.known, ...this.session]); }
+  take(keys: Record<string, string>): void { for (const [id, key] of Object.entries(keys)) (this.stored[id] ? this.known : this.session).set(id, key); }
   clear(provider: string): void {
-    this.session.delete(provider);
+    this.session.delete(provider); this.known.delete(provider);
     const { [provider]: _removed, ...rest } = this.stored;
     this.stored = rest;
     writeJson(this.file, rest);
   }
   get(provider: ProviderConfig): string | null {
-    const live = this.session.get(provider.id);
+    const live = this.session.get(provider.id) ?? this.known.get(provider.id);
     if (live) return live;
     const saved = this.stored[provider.id];
     if (saved) {
-      try { return this.cipher.decrypt(Buffer.from(saved, "base64")); }
+      try { const key = this.cipher.decrypt(Buffer.from(saved, "base64")); this.known.set(provider.id, key); return key; }
       catch { throw new UserError(`The saved ${provider.name} key could not be decrypted. Enter it again in Settings.`); }
     }
     return fromEnv(provider);

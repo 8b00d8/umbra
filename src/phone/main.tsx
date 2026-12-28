@@ -4,7 +4,7 @@ import "./styles.css";
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
-import { ArrowUp, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
+import { ArrowUp, ArrowUpCircle, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
 import { NEXT_THINK, THINKS, callOf, changeOf, sizeOf } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
 import { CHOICES, INTENTS, type Intent } from "../shared/guide";
@@ -15,6 +15,7 @@ import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
 import { PhotoButton } from "./PhotoButton";
 import { Term } from "./Term";
+import { UpdateBar, Updates, updateText, updating } from "./Update";
 import { activity, attachments, attempt, call, connect, draft, goTo, link, note, pair, pending, say, screen, send, setScreen, state, tab, useAi, type Tab } from "./store";
 
 const copy = (text: string) => { // the modern way needs https, which a home network does not have
@@ -44,6 +45,8 @@ function Sheet() {
 const Line = ({ icon, title, detail, on, end, run }: { icon?: ComponentChildren; title: string; detail?: string; on?: boolean; end?: ComponentChildren; run(): void }) =>
   <button class={`line-row ${on ? "on" : ""}`} onClick={run}>{icon}<span><b>{title}</b>{detail && <small>{detail}</small>}</span>{end ?? (on && <Check size={17} />)}</button>;
 
+/** What reached Downloads while the Mac sat in the back is found now. */
+const showUpdates = () => { sheet.value = { title: "Update Umbra", body: () => <Updates /> }; void call("phone:look").catch(() => {}); };
 const STATES = { idle: "", working: "Working", waiting: "Needs your answer", done: "Done" };
 function Projects() {
   const s = state.value;
@@ -58,6 +61,7 @@ function Projects() {
     <Line icon={<Folder size={16} />} title="Umbra folder" detail="For chatting about anything" run={() => void attempt(async () => { const root = await call("phone:home"); if (root) go(root); })} />
     <h3>This phone</h3>
     <Notifications />
+    <Line icon={<ArrowUpCircle size={16} />} title="Update Umbra" detail={updateText()} run={showUpdates} />
     <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); keep(null); close(); link.value = "unpaired"; }); }} />
   </>;
 }
@@ -287,7 +291,7 @@ function AtHome({ small }: { small?: boolean }) {
 function Wait() {
   const [long, setLong] = useState(false), off = link.value === "offline";
   useEffect(() => { const t = setTimeout(() => setLong(true), 2500); return () => clearTimeout(t); }, []);
-  return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{off ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p>{(off || long) && <AtHome />}</div>;
+  return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{updating.value ? `Umbra is restarting with ${updating.value}. You are connected again by itself.` : off ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p>{(off || long) && <AtHome />}</div>;
 }
 function Phone() {
   if (link.value === "unpaired") return <Pair />;
@@ -299,7 +303,8 @@ function Phone() {
     <header class="bar"><button class="where" aria-label="Projects" onClick={projects}>{here && here.state !== "idle" && <i class={`dot ${here.state}`} />}<b>{s.name || "Umbra"}</b><ChevronDown size={15} />{elsewhere && <i class="dot waiting" />}</button>
       <button class="who" aria-label="AIs" onClick={() => { sheet.value = { title: "AIs", body: () => <Ais /> }; }}><Avatar of={who} /><span>{who.name}</span><ChevronDown size={15} /></button>
       {screen.value !== "claude" && tab.value === "chat" && <button class="icon" aria-label="Chats" onClick={() => { sheet.value = { title: "Chats", body: () => <Chats /> }; }}><MessageSquare size={18} /></button>}</header>
-    {link.value === "offline" && <p class="offline">Reconnecting to your Mac… <AtHome small /></p>}
+    {link.value === "offline" && <p class="offline">{updating.value ? `Umbra is restarting with ${updating.value}…` : "Reconnecting to your Mac…"} <AtHome small /></p>}
+    <UpdateBar open={showUpdates} />
     <main>{!s.root ? <div class="messages"><div class="hello"><Folder size={34} /><h1>Choose a project</h1><p>Your open and recent projects are here.</p><button onClick={projects}>Projects<ChevronRight size={15} /></button></div></div>
       : tab.value === "files" ? <Files key={s.root} /> : tab.value === "changes" ? <Changes /> : tab.value === "terminal" ? <Terminals key={s.root} /> : screen.value === "claude" ? <Claude key={s.root} /> : screen.value === "together" ? <Together /> : <Chat key={s.root} />}</main>
     <nav>{TABS.map(([id, name, Icon]) => <button key={id} class={tab.value === id ? "on" : ""} aria-current={tab.value === id} onClick={() => { tab.value = id; }}><Icon size={20} /><span>{name}</span>{id === "changes" && pending.value.length > 0 && <em>{pending.value.length}</em>}{id === "chat" && tab.value !== "chat" && s.approvals.length > 0 && <em>!</em>}</button>)}</nav>

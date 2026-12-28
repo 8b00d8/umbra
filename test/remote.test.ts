@@ -23,7 +23,7 @@ async function start() {
     terminals: { list: () => [{ id: "t1", kind: "shell", title: "zsh" }], log: (id: string) => id === "t1" ? log : null, resize: () => {}, held: new Map() },
     view: () => ({ meta: null, items: [{ kind: "text", text: "hi" }] }), groupView: () => ({ meta: null, rounds: [], busy: false }), tell: () => {}, handlers: new Proxy({}, { get: (_t, k) => handler(String(k)) }),
   };
-  const main: any = { active: app, tabs: [{ root: "/known", space: app }], settings, keys: { get: () => "sk-very-secret" }, list: () => [{ root: "/known", name: "known", state: "idle" }], share: () => {}, spaceOf: () => app };
+  const main: any = { active: app, tabs: [{ root: "/known", space: app }], settings, keys: { get: () => "sk-very-secret" }, list: () => [{ root: "/known", name: "known", state: "idle" }], share: () => {}, spaceOf: () => app, updates: { state: () => ({ now: "1.0.0", version: null, step: "idle" }), receive: async (n: string, size: number) => { calls.push(["receive", n, size]); return 0; }, add: async (at: number, d: Buffer) => { calls.push(["add", at, String(d)]); return at + d.length; } }, updateFromAfar: (v: string) => { calls.push(["update", v]); throw new Error("2 edits wait"); } };
   const { default: fs } = await import("node:fs");
   fs.writeFileSync(path.join(data, "phones.json"), JSON.stringify({ port: 20000 + Math.floor(Math.random() * 12000), awake: false }));
   const remote = new Remote(data, path.join(ui, "phone"), main, CIPHER), status = await remote.set({ on: true }), base = `http://127.0.0.1:${status.port}`;
@@ -164,4 +164,12 @@ test("a website that is not Umbra's or belongs to another Mac is refused", async
   assert.notEqual(keys[0], keys[1]); // each website has a key of its own
   const file = path.join(data, "site.json"); assert.ok(!readFileSync(file, "utf8").includes(keys[1]!)); assert.equal(statSync(file).mode & 0o777, 0o600);
   site.off(); assert.equal(site.state().step, "off");
+});
+
+test("only a connected phone can send a new version", async () => {
+  const t = await start(), cookie = await t.pair(), send = (h: Record<string, string>) => fetch(`${t.base}/api/update?at=3`, { method: "POST", headers: { origin: t.base, "content-type": "application/octet-stream", cookie, ...h }, body: "abc" });
+  assert.equal((await send({ cookie: "" })).status, 401); assert.equal((await send({ origin: "http://evil.example" })).status, 403); assert.equal((await send({ "content-type": "text/plain" })).status, 403); assert.deepEqual(t.calls, []);
+  assert.deepEqual(await (await send({})).json(), { ok: true, value: 6 }); await t.call(cookie, "phone:receive", ["Umbra-2.0.0-mac-arm64.zip", 6]);
+  assert.deepEqual(await t.call(cookie, "phone:update", ["2.0.0"]), { ok: false, error: "2 edits wait" });
+  assert.deepEqual(t.calls, [["add", 3, "abc"], ["receive", "Umbra-2.0.0-mac-arm64.zip", 6], ["update", "2.0.0"]]); t.remote.stop();
 });

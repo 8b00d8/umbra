@@ -633,6 +633,43 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   await context.close(); await browser.close(); ai.close(); return x;
 };
 
+// The phone sends a new version, Umbra takes its place and starts again, and the phone is connected again. Only the Mac's own tools are stand-ins.
+if (process.platform === "linux" && process.env.UMBRA_BIN) scenarios.update = async (started) => {
+  const dir = project(FILES), away = temp("mac"), port = 20000 + Math.floor(Math.random() * 12000), url = `http://127.0.0.1:${port}/`, tool = (n, text) => writeFileSync(path.join(away, n), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  mkdirSync(path.join(away, "Downloads")); mkdirSync(path.join(away, "Umbra.app/Contents/MacOS"), { recursive: true }); writeFileSync(path.join(away, "Umbra.app/Contents/old"), "");
+  tool("ditto", 'exec unzip -q "$3" -d "$4"'); tool("plutil", 'for f; do :; done; exec cat "$f"'); tool("codesign", "exit 0"); tool("rm", 'exec /bin/rm "$@"');
+  const pack = (v, start) => {
+    const at = temp("new"), app = path.join(at, "Umbra.app/Contents"); mkdirSync(path.join(app, "MacOS"), { recursive: true }); execFileSync("sh", ["-c", `head -c 9000000 /dev/urandom > '${app}/data'`]);
+    writeFileSync(path.join(app, "Info.plist"), JSON.stringify({ CFBundleIdentifier: "dev.umbra.editor", CFBundleShortVersionString: v, CFBundleExecutable: "Umbra" })); writeFileSync(path.join(app, "MacOS/Umbra"), start, { mode: 0o755 });
+    execFileSync("zip", ["-qry", `Umbra-${v}-mac-arm64.zip`, "Umbra.app"], { cwd: at }); return path.join(at, `Umbra-${v}-mac-arm64.zip`);
+  };
+  const next = pack("99.0.0", `#!/bin/sh\necho $$ > '${away}/pid'\necho "$@" > '${away}/args'\nUMBRA_TRY_VERSION=99.0.0 exec '${process.env.UMBRA_BIN}' --no-sandbox "$@"\n`);
+  const ai = await mock(async () => "Hello from your Mac.");
+  const x = await launch("update", dir, { layout: "code", providers: [ai.provider], activeProvider: "qwen" }, started, { UMBRA_TRY_UPDATES: away }, { "phones.json": JSON.stringify({ port }) }), { page, menu, until } = x;
+  await page.locator(".tree-row", { hasText: "src" }).waitFor();
+  const { value: how } = await page.evaluate(() => window.umbra.invoke("keys:set", ["anthropic", "sk-only-in-memory"])); assert.equal(how.state ?? how, "session");
+  await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click(); const code = (await page.locator(".pairing .code").innerText()).replace("-", "").trim(); await page.keyboard.press("Escape");
+  const browser = await chromium.launch(); x.browser = browser; x.end = () => { try { process.kill(Number(readFileSync(path.join(away, "pid"), "utf8"))); } catch { /* not started, or ended */ } };
+  const p = await (await browser.newContext({ ...devices["iPhone 15"] })).newPage(); p.setDefaultTimeout(15000); x.phone = p; p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
+  const snap = async (n) => { if (shots) { await p.waitForTimeout(260); await p.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
+  await p.goto(`${url}#${code}`); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor();
+  // a file that is not saved yet; nobody is at the Mac to answer a question about it
+  await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "math.ts" }).click(); await page.locator(".monaco-editor").first().waitFor(); await type(page, "// typed on the Mac\n");
+  await p.getByRole("button", { name: "Projects" }).click(); await p.locator(".line-row", { hasText: "Update Umbra" }).click(); await snap("update");
+  const old = path.join(temp("old"), "Umbra-0.1.0-mac-arm64.zip"); writeFileSync(old, "x"); await p.getByLabel("New version").setInputFiles(old); await p.getByText("This is Umbra 0.1.0").waitFor();
+  // the network breaks in the middle
+  let broken = 0; await p.route("**/api/update?at=4000000", (r) => broken++ > 1 ? r.continue() : r.abort());
+  const { pid } = x.app.process(), gone = new Promise((r) => x.app.process().once("exit", r)); const seen = [["Waiting for your Mac", "sending"], [/Checking Umbra 99|Restarting with Umbra 99|Umbra is restarting with 99/, "restarting"]].map(([t, n]) => p.getByText(t).first().waitFor().then(() => shots && p.screenshot({ path: path.join(shots, `iphone-update-${n}.png`) })));
+  await Promise.all([p.getByLabel("New version").setInputFiles(next), ...seen]); await gone;
+  await p.getByText("Umbra was updated to 99.0.0").waitFor({ timeout: 40000 }); assert.ok(broken > 1); assert.notEqual(Number(readFileSync(path.join(away, "pid"), "utf8")), pid);
+  await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.match(readFileSync(path.join(dir, "src/math.ts"), "utf8"), /typed on the Mac/); assert.ok(!existsSync(path.join(away, "Umbra.app/Contents/old")));
+  assert.ok(!existsSync(path.join(x.data, "handover"))); assert.match(readFileSync(path.join(away, "args"), "utf8"), /--handover=/);
+  // it works on, with the key that was never on the disk
+  await p.getByLabel("Message", { exact: true }).fill("hello"); await p.getByRole("button", { name: "Send" }).click(); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor(); await snap("updated");
+  await p.getByRole("button", { name: "AIs" }).click(); await p.getByText("Not set up on your Mac: OpenAI").waitFor(); await p.locator(".line-row", { hasText: "claude-opus" }).waitFor();
+  await browser.close(); ai.close(); return x;
+};
+
 // Umbra's website (the folder web), run by Cloudflare's own local runtime. Needs `npm install` in web first.
 scenarios.site = async (started) => {
   const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 12000), store = temp("site"), pushed = [], certs = temp("cert"), seen = [];
@@ -695,6 +732,8 @@ scenarios.site = async (started) => {
   // a real terminal through the website, and more than fits into one message
   await p.getByRole("button", { name: "Terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("seq 1 90000 | tail -n 60000; echo far$((40+2))"); await p.keyboard.press("Enter");
   await until("output", async () => /far42/.test(await p.locator(".xterm-rows").innerText()));
+  // a piece of a new version, as large as they get
+  assert.match(await p.evaluate(async () => (await (await fetch("/api/update?at=0", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(4000000) })).json()).error), /Choose the file again/);
   // the website restarts: both sides come back by themselves
   await stop(); await p.getByText("Reconnecting to your Mac").waitFor(); stop = await run(); await p.getByText("Reconnecting to your Mac").waitFor({ state: "detached", timeout: 40000 });
   // the Mac is gone: the app still opens and says so
@@ -718,6 +757,6 @@ const results = await Promise.all(wanted.map(async (name) => {
     if (x.problems.length) throw new Error(x.problems.join("\n"));
     console.log(`ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)}s)`); return true;
   } catch (error) { if (shots) { await x?.page.screenshot({ path: path.join(shots, `FAIL-${name}.png`) }).catch(() => {}); await x?.phone?.screenshot({ path: path.join(shots, `FAIL-${name}-iphone.png`) }).catch(() => {}); } console.log(`FAIL ${name}: ${error.stack}`); return false; }
-  finally { clearTimeout(guard); await x?.browser?.close().catch(() => {}); await Promise.race([x?.app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); }
+  finally { clearTimeout(guard); x?.end?.(); await x?.browser?.close().catch(() => {}); await Promise.race([x?.app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); }
 }));
 process.exit(results.every(Boolean) ? 0 : 1);
