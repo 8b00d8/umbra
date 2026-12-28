@@ -35,6 +35,9 @@ const TROUBLE = /\b(wrong|broken|breaks?|crash(es|ed)?|stuck|missing|fails?|fail
 /** Needs working out before the answer: sums, puzzles, comparisons, advice. */
 const HARD = /\b(why|how many|how much|how long|how far|how old|calculate|compute|solve|prove|puzzle|riddle|logic|compare|better|best|worst|difference|pros and cons|should i|plan|strategy|design|decide|probability|percent(age)?|average|faster|cheaper|algorithm|optimi[sz]e|analy[sz]e|step by step|think|each|if)\b/;
 
+/** Whether a file or folder is written out in a message. */
+export const NAMES_PATH = (text: string): boolean => PATH.test(text.replace(UNIT, " "));
+
 /** Whether a message deserves thinking before the answer. Everything else is answered at once. */
 export function isHard(text: string): boolean {
   const t = tidy(text);
@@ -53,7 +56,7 @@ export const isOrder = (text: string): boolean => { const t = tidy(text); return
 export function paceOf(text: string, history: Message[], openFile = false): Pace {
   const t = tidy(text);
   if (t.length < 80 && TALK.test(t)) return "talk";
-  if (PATH.test(text.replace(UNIT, " ")) || THINGS.test(t) || PLACE.test(t)) return "work";
+  if (NAMES_PATH(text) || THINGS.test(t) || PLACE.test(t)) return "work";
   if (DO.test(t) && !WORDS.test(t)) return "work";
   // With a file open, "explain this" is about that file.
   if (openFile && t.length < 200 && /\b(this|it|that)\b/.test(t) && !WORDS.test(t)) return "work";

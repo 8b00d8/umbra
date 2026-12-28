@@ -11,7 +11,7 @@ import { Agent } from "./ai/agent";
 import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
-import { ChatStore, type Chat } from "./ai/chats";
+import { ChatStore, noteOf, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
 import { isRisky, isSafe } from "./ai/safety";
 import { ASK_AI, validate } from "./ai/tools";
@@ -24,6 +24,7 @@ import { handlersFor, registerIpc, type Handlers } from "./ipc";
 import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
 import { Share } from "./share";
+import { Guide } from "./ai/guide";
 import { KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
 import { Terminals } from "./terminal";
 import { UiBridge } from "./ui-bridge";
@@ -64,6 +65,12 @@ export class Main {
   readonly keys = new KeyStore(path.join(app.getPath("userData"), "keys.json"), this.cipher);
   readonly remote = new Remote(app.getPath("userData"), path.join(__dirname, "phone"), this, this.cipher);
 
+  private reader: Guide | null | undefined;
+  /** Umbra's own small model. Read from disk when it is first needed. */
+  get guide(): Guide | null {
+    if (this.reader === undefined) try { this.reader = new Guide(path.join(__dirname, "guide.bin"), path.join(app.getPath("userData"), "learned.json")); } catch (error) { this.reader = null; this.active?.emit("app:error", `Umbra's own model could not be loaded, so messages are read by the older rules: ${messageOf(error)}`); }
+    return this.reader;
+  }
   readonly sharing = new Share((state) => { for (const { space } of this.tabs) space?.tell("share:changed", state); });
   readonly updates = new Updater({
     version: app.getVersion(), downloads: app.getPath("downloads"), data: app.getPath("userData"), run: runTool,
@@ -395,6 +402,7 @@ export class App {
     applyEvent(p.chat.items, event);
     if (event.type !== "end" && event.type !== "tool-end") return;
     p.chat.history = p.agent.messages;
+    if (event.type === "end") p.chats.note(noteOf(this.settings.provider().name.replace(" (local)", ""), p.chat.items));
     try { p.chats.save(p.chat); this.emit("chats:changed", p.chats.list()); }
     catch (error) { this.emit("app:error", `This chat could not be saved: ${messageOf(error)}`); }
   }
@@ -451,6 +459,8 @@ export class App {
       },
       ui: (action) => this.ui.request(action),
       share: this.main.sharing,
+      guide: () => this.settings.get().guide ? this.main.guide : null,
+      notes: () => chats.notes(1500),
     });
     const unwatch = watchFolder(ws.root, {
       onFiles: (paths, bulk) => { this.emit("fs:changed", { paths, bulk }); preview.changed(paths, bulk); },

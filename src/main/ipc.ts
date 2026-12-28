@@ -86,6 +86,9 @@ export function handlersFor(app: App): Handlers {
       await shell.openExternal(url);
     },
 
+    "guide:learned": () => app.main.guide?.learned ?? 0,
+    "guide:forget": () => { app.main.guide?.forget(); },
+
     "share:state": () => app.main.sharing.state,
     "share:stop": () => { app.main.sharing.stop(); },
 

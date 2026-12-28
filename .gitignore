@@ -4,3 +4,4 @@ dist-test/
 release/
 .DS_Store
 .wrangler/
+__pycache__/

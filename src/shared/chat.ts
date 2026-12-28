@@ -12,6 +12,7 @@ export function applyEvent(list: ChatItem[], e: AgentEvent): void {
       if (last?.kind === e.type) list[list.length - 1] = { ...last, text: last.text + e.delta } as ChatItem;
       else list.push({ kind: e.type, text: e.delta });
       break;
+    case "understood": { const at = list.findLastIndex((i) => i.kind === "user"); if (at >= 0) list[at] = { ...list[at], understood: { intent: e.intent, sure: e.sure, ...(e.chosen && { chosen: true }) } } as ChatItem; break; }
     case "notice": list.push({ kind: "notice", text: e.text }); break;
     case "image": list.push({ kind: "image", path: e.path, caption: e.caption }); break;
     case "tool-start": list.push({ kind: "tool", id: e.id, name: e.name, title: e.title, status: "running", summary: "", output: "" }); break;

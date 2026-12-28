@@ -1,0 +1,171 @@
+# Written by another AI (qwen3:4b), which also chose the labels. Some labels are doubtful.
+talk | Hey, what's up? I was just trying out this website builder app and it's really cool!
+talk | Thanks so much for the help today—your AI assistant made my site look professional!
+talk | Wow, your app is so intuitive! I didn't expect it to be this smooth.
+talk | Goodbye! Hope to use this app again soon—I'm making a new site next week.
+talk | Hey there! I love how easy this is—no coding needed, just drag and drop.
+talk | Thanks for the awesome site I built today—your app is a game-changer!
+talk | Hey, this app is so helpful—I can create websites in minutes!
+talk | Goodbye, I'm going to share this with a friend who needs a website too!
+talk | Wow, your AI is great—I didn't know it could do that!
+talk | Thanks for making my site look so professional—it's perfect for my business!
+know | Hey, can you help me figure out what's the best way to start a website without coding?
+know | I'm not too good with math, could you explain how to calculate the area of a triangle?
+know | What's the translation of 'hello' in Spanish?
+know | Could you write a short email for me to send to my client about launching a new service?
+know | How do I say 'good morning' in French?
+know | Can you help me make a quick poem for my birthday?
+know | What's the square root of 16?
+know | How do I say 'thank you' in German?
+know | Could you translate this phrase 'what's up' into Japanese?
+know | I need a short poem about the ocean for my friend's birthday.
+web | Hey, can you check the current weather in Seattle? I'm heading out soon and want to know if it's gonna rain.
+web | What's the latest news on the stock market? My broker said it's going to be a rollercoaster today.
+web | Can you tell me the price of a new MacBook Air? I'm thinking about upgrading my laptop.
+web | How's the NBA standings looking? I missed the last game and need to know who's on top.
+web | What's the opening time for the local coffee shop? I'm running late and need to grab a quick coffee.
+web | Can you search for the best deals on running shoes? I'm trying to get a new pair before the weekend.
+web | Is the weather going to be good for hiking this weekend? I've been planning a trail run.
+web | Can you find out the opening hours for the museum? I want to check if I can visit before lunch.
+web | What's the current price of gasoline at my local gas station? I need to fill up before my trip.
+web | Can you look up the latest scores for the football game? I'm so excited to see the final result.
+explain | Hey, what does this CSS file 'styles.css' actually do? I just added it and my site's not looking right.
+explain | Can you tell me what this JavaScript function 'calculateTotal' is supposed to do? I'm not sure if it's working
+explain | What's up with this 'index.html' file? I'm not sure if it's the main one or if I need to change something.
+explain | I'm confused about the 'login.js' file. Does it handle user authentication or is it just some placeholder?
+explain | Can you help me figure out what this 'contactForm.html' does? I think it's supposed to send emails but it's a
+explain | What does this 'data.js' file actually do? I'm trying to add some user data but it's not showing up.
+explain | I'm not sure if this 'navbar.html' file is the right one to use for the navigation bar. Any thoughts?
+explain | What's the purpose of this 'apiService.js' file? I'm trying to connect to an API but I don't know how.
+explain | Can you explain what this 'users.json' file is for? I'm trying to store user data but it's not working.
+explain | What does this 'productList.js' do? I'm trying to show products on the page but it's not loading correctly.
+find | Hey, where's the CSS file for the login page?
+find | Can you show me where I put the header component?
+find | I think I'm missing the footer file—where is it?
+find | Where's the JavaScript for the contact form?
+find | Is there a folder called 'utils' or something like that?
+find | Can you search for 'form' in all the files?
+find | Where's the config file for the API endpoint?
+find | I'm trying to find the 'navbar' component—anywhere?
+find | Is there a 'styles' folder with CSS files?
+find | Search for 'auth' in the project to find the login code.
+change | Hey AI, can you add a contact form to the homepage? I want people to be able to email me easily.
+change | The navigation menu on my site is super messy. Can you reorganize the links so they're in a clean, simple list
+change | My button says 'Submit' but it's not doing anything. Fix that please!
+change | The website's color scheme is too dark, it looks like a bad mood. Can you change it to something more friendly
+change | This website keeps crashing when I try to add new products. Can you fix the error so it doesn't happen again
+change | The checkout page has a weird space between the text and the button. Can you remove that and make it look nice
+change | The website's footer has all the links but they're hidden. Can you make them visible and linkable?
+change | I added a new section to the site but the images are all blurry. Can you improve the image quality?
+change | The form validation message says 'Email is required' but I don't have an email field. Can you fix that?
+change | The website's loading time is super slow. Can you speed it up so it's not frustrating to use?
+run | Hey, can you run this project for me? I'm trying to see what it does.
+run | Run the server so I can check the site live. Thanks!
+run | Could you build the project and run the tests? I want to make sure it's all good.
+run | I need to install the latest version of React for this project. Can you do that?
+run | Let's run the project and start the server. I'm ready to test it out!
+run | Can you run the tests and build the project? I want to make sure it's working.
+run | Hey, can you start the server and run the project? I'm stuck on this.
+run | I need to install some packages for this project—can you help me do that?
+run | Can you run the project and tests for me? I'm trying to get it all set up.
+run | Let's build the project and run the tests so I can see if it's working.
+git | Hey, I'm trying to figure out how to commit my website changes but I'm not sure what's going on with the Git.
+git | So, I just made some changes to my website and now I need to commit them but I'm not sure how the Git works.
+git | Can you explain to me how to commit and push my website changes so I don't mess up?
+git | I made a few tweaks to my site and now I want to commit them but I don't know what a commit even is.
+git | I'm confused about what a commit does in Git for my website project. Could you clarify that for me?
+git | I've got some changes to my website and I need to push them to the server but I don't know how to commit first
+git | I'm trying to use Git with my website but I don't get what a branch is or how it works.
+git | I'm working on a website and I just changed something but I'm not sure what changed and how to commit it.
+git | Can you tell me what changed in my Git repo so I can see what I need to commit?
+git | I've got a lot of changes to my website and I'm not sure how to commit them properly. Could you help me with a
+open | Hey, can you show me my website homepage?
+open | Can you open my website project folder for me?
+open | I need to see the latest design of my site—could you display that?
+open | Show me the picture I made for the landing page, please!
+open | Okay, open my website and show me the main page—quick!
+open | Can you show me the website code file I saved last week?
+open | Let me see the last page I created for the website—can you do that?
+open | Display the picture I used for the header section of my site!
+open | Open my website and show me the latest page—I need to check it!
+open | Can you show me the website file that’s in the 'projects' folder?
+share | Hey AI, can you make my website work on home Wi-Fi so I can open it on my phone?
+share | Okay, AI, could you set up my website to be accessible on home Wi-Fi so I can view it on my phone?
+share | Can you help me make sure my website is reachable via home Wi-Fi so I can open it on my phone?
+share | Could you make my website available on home Wi: Wi-Fi so I can see it on my phone?
+share | Help me get my website to be visible on home Wi-Fi so I can check it on my phone?
+share | AI, can you set my website to be accessible through home Wi-Fi for my phone?
+share | Hey, can you make my website accessible on home Wi-Fi so I can open it on my phone?
+share | I need help making my website reachable on home Wi-Fi so I can see it on my phone?
+share | Could you configure my website to work on home Wi-Fi so I can open it on my phone?
+share | Can you make sure my website is on home Wi-Fi so I can access it from my phone?
+unshare | Hey, can you stop sharing my site on Wi-Fi? I don't want anyone hacking into it.
+unshare | Please stop sharing my website on Wi-Fi. I'm not a tech guy, so I don't want to get hacked.
+unshare | I'm not a programmer, so can you stop sharing my website on Wi-Fi? I'm scared of people hacking it.
+unshare | Hey, I don't want my website shared on Wi-Fi. Can you stop that?
+unshare | My site is private, can you stop sharing it on Wi and not let hackers in?
+unshare | Can you stop sharing my website on Wi-Fi? I don't want people to get into it.
+unshare | I'm not a tech person, can you stop sharing my site on Wi-Fi? I'm worried about hackers.
+unshare | Hey, can you stop sharing my website on Wi-Fi? I'm not a programmer, so I don't want it hacked.
+unshare | Can you stop sharing my site on Wi-Fi? I don't want anyone hacking into it.
+unshare | I'm a total newbie, can you stop sharing my website on Wi-Fi? I don't want hackers to get in.
+look | Hey, what's open in the app right now?
+look | Show me what's currently open in the app.
+look | Can you tell me what files I have open in the AI web builder?
+look | What's the current state of the app? Like, what pages are open?
+look | Hey, what's the terminal showing?
+look | What does the terminal output look like right now?
+look | Can you give me the terminal output from the app?
+look | What's the error message in the preview window?
+look | What errors are showing up in the preview?
+look | Show me the error messages from the preview window.
+ui | Hey, can you show me the sidebar? I need to see my code blocks.
+ui | Show the preview panel, please—I’m trying to check how my site looks.
+ui | Hide the terminal window, I don’t need to see that right now.
+ui | Can you close the tab with the chat history? It’s taking up space.
+ui | Make the editor font bigger—my eyes are getting tired from small text.
+ui | Could you hide the settings panel? I’m just editing the website now.
+ui | Show the terminal, I need to run a command to fix a bug.
+ui | Close the tab with the latest draft—I don't want to lose work.
+ui | Make the font size in the editor bigger, it's too small.
+ui | Hide the preview panel so I can focus on writing code.
+project | Hey, can you switch over to my other project called 'Boba Cafe' instead? I need to fix some stuff there.
+project | I'm working on 'Skyline Apartments' right now, but could you hop over to 'Tiny House' for a sec? Just need to…
+project | Ugh, I'm stuck on this website. Maybe switch to 'Travel Blog' for a bit? I have a few ideas there.
+project | I've been on 'Eco-Friendly Shop' for too long. Let's switch to 'Pet Rescue' – I need to add a donation button!
+project | Can you move to 'Garden Planner' for me? I'm trying to make a website for my garden but it's getting messy.
+project | I'm done with 'Book Store' – let's go to 'Adventure Game'! I need to fix the login section.
+project | Hey, I'm working on 'Budget Tracker' but maybe switch to 'Food Delivery'? I have some ideas there.
+project | I'm stuck on 'Fitness App' – can you switch to 'Plant Care' for a bit? I need to add a new feature.
+project | I've been working on 'Restaurant Menu' for hours. Let's switch to 'School Project' – I need to fix the form.
+project | Hey, can you switch to 'Solar Power Tracker'? I'm feeling overwhelmed with 'Weather App' right now.
+mac | Hey AI, can you open Safari for me? I need to check that website.
+mac | Hey, can you open Spotify? I want to listen to my playlist.
+mac | I need to close Safari. I'm done with that browser right now.
+mac | Please open Spotify, I'm trying to find a new song.
+mac | Can you close Spotify? I don't want to listen to music anymore.
+mac | Alright, let's open Safari so I can check that site.
+mac | Help me close Spotify—I'm getting too distracted by music.
+mac | Open Safari, I need to look up something quick.
+mac | Can you close Safari? I'm done with this browser.
+mac | Okay, let's open Spotify for a bit—I need to chill out.
+remember | Hey, remember I like to drink coffee with a splash of milk? Just thought I'd remind you!
+remember | Oh, and I prefer dark chocolate over milk chocolate. Don't forget that!
+remember | I'm always on the go, so please remember I need my coffee to be brewed fast!
+remember | Wait, I need to be reminded I have a small cat named Whiskers who loves to play with strings!
+remember | Also, remember I don't like loud noises, so keep the website quiet when I'm working!
+remember | Oh, and I prefer my websites to be in dark mode to reduce eye strain!
+remember | I like to have a glass of water with lemon when I'm working on websites!
+remember | Don't forget I have a habit of checking emails every 15 minutes!
+remember | I prefer my websites to be minimalist with clean lines and no fancy animations!
+remember | And remember, I usually work best in the evenings after dinner!
+follow | yep, that's the one
+follow | try the blue one
+follow | nope, the red one
+follow | wait, is it the green one?
+follow | nah, the yellow one
+follow | oh, right, the blue one
+follow | sorry, the green one
+follow | ok, the red one
+follow | try again, blue
+follow | yeah, that's it

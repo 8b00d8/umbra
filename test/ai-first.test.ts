@@ -63,7 +63,7 @@ test("chats are kept per AI, survive a restart and can be deleted", () => {
   assert.deepEqual([again.load(a.meta.id).items, again.load(a.meta.id).history], [a.items, a.history]);
   assert.equal(new ChatStore(base, "/other").list().length, 0);
   again.remove(a.meta.id); assert.throws(() => again.load(a.meta.id), /no longer exists/); assert.equal(new ChatStore(base, "/project").list().length, 1);
-  const dir = path.join(base, readdirSync(base)[0]!); writeFileSync(path.join(dir, `${b.meta.id}.json`), "{broken"); assert.throws(() => again.load(b.meta.id), /could not be read/);
+  const dir = path.join(base, readdirSync(base).find((f) => f !== "key")!); writeFileSync(path.join(dir, `${b.meta.id}.json`), "{broken"); assert.throws(() => again.load(b.meta.id), /could not be read/);
   writeFileSync(path.join(dir, "index.json"), "nonsense"); assert.equal(new ChatStore(base, "/project").list().length, 0);
 });
 test("saved chats leave out secrets and unfinished steps", () => {

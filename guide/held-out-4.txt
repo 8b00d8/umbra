@@ -1,0 +1,171 @@
+# Written by another AI (qwen3:4b), which also chose the labels. Some labels are doubtful.
+talk | hi hows that
+talk | thx for helping
+talk | cool site you made
+talk | bye later
+talk | nice job on the game
+talk | thanks for the tip
+talk | greetings from me
+talk | goodbye for now
+talk | great work on the website
+talk | thanks for the help
+know | What color is sky during sunset
+know | How many sides does a triangle have
+know | Translate hello to spanish
+know | Write a quick email to my friend
+know | What is 2 plus 2
+know | How to say thank you in french
+know | Make a short poem about rain
+know | How many planets are in our solar system
+know | What does water feel like
+know | Say hello in japanese
+web | Need weather for tomorrow
+web | Show me latest news
+web | Check current prices for laptops
+web | Find today's football scores
+web | What are stores open hours
+web | Search online for good coffee shops
+web | Tell me weather in Paris now
+web | Check latest stock prices
+web | Find opening hours for museums
+web | Show me new movie releases
+explain | What does my game start file do
+explain | Is my login code working
+explain | What does this script file do
+explain | How does my button click event work
+explain | What is this CSS file for
+explain | Does my game loop run correctly
+explain | What does my character move code do
+explain | Is this HTML file okay
+explain | Why does my button not show
+explain | What is this file doing
+find | Where is my homepage file
+find | Show me all files in project
+find | Find game code file
+find | Search for player in files
+find | What files have images
+find | Where is settings file
+find | Show me project files
+find | Search for button in code
+find | Where is login page
+find | What files contain game data
+change | add a green button
+change | change the font size
+change | fix the broken link
+change | remove the red banner
+change | the button looks wrong
+change | make the page faster
+change | add a login button
+change | change the color scheme
+change | fix the logo image
+change | remove the footer
+run | Run the project
+run | Run tests
+run | Start server
+run | Do build
+run | Install packages
+run | Run project now
+run | Check tests
+run | Start server fast
+run | Build app
+run | Install new packages
+git | commit changes
+git | push to origin
+git | new branch name
+git | what changed last commit
+git | branch name for this change
+git | git commit message
+git | create branch for feature
+git | check what changed
+git | branch name for new feature
+git | push after commit
+open | show website
+open | open page
+open | show my site
+open | display file
+open | show picture
+open | open website
+open | show homepage
+open | open my game
+open | show current page
+open | show latest file
+share | make my website work on home wi fi
+share | can you make my website reachable on home wi fi so i can open it on my phone
+share | i need my website on home wi fi for my phone
+share | show me how to make my website work on home wi fi
+share | make website accessible on home wi fi for phone use
+share | help website work on home wi fi so i can see it on my phone
+share | make website reachable on home wi fi for mobile
+share | can you make website open on home wi fi from my phone
+share | help me get website working on home wi fi for phone
+share | make website available on home wi fi so i can use it on my phone
+unshare | stop sharing website on wifi
+unshare | turn off wifi sharing
+unshare | stop wifi sharing website
+unshare | no wifi sharing please
+unshare | wifi sharing website stop
+unshare | stop website sharing wifi
+unshare | stop sharing my website wifi
+unshare | turn off wifi website sharing
+unshare | stop wifi sharing website please
+unshare | no wifi sharing website
+look | what opens here now
+look | show me terminal output
+look | what errors in preview
+look | show active tabs
+look | terminal what shows
+look | preview errors please
+look | what is running
+look | what tabs open
+look | terminal output now
+look | preview errors
+ui | Show the preview panel
+ui | Hide the terminal panel
+ui | Close the settings tab
+ui | Make the editor font bigger
+ui | Show the sidebar panel
+ui | Hide the chats panel
+ui | Close the preview tab
+ui | Make the editor font smaller
+ui | Show the terminal panel
+ui | Hide the settings panel
+project | switch to project two
+project | new project needs more focus
+project | let me switch to project three
+project | switch to project five
+project | project four is ready for test
+project | switch to project one
+project | project two is stuck
+project | switch to project seven
+project | project six needs help
+project | switch to project nine
+mac | open Safari
+mac | quit Spotify
+mac | open Safari please
+mac | close Spotify now
+mac | open Safari for this site
+mac | quit Spotify because music is loud
+mac | open Safari fast
+mac | close Spotify so I can hear
+mac | open Safari to check email
+mac | quit Spotify when I finish
+remember | Remember i love blue
+remember | Always use my old phone for testing
+remember | I prefer tea over coffee
+remember | Save my name as Alex
+remember | Use my nickname for my games
+remember | My favorite number is 7
+remember | Never show my real name
+remember | I like simple games
+remember | My phone is old and slow
+remember | I want my site to look clean
+follow | You can't do that. The buttons need to be inside a container.
+follow | Okay I'll try again. I need to put this button inside a div first.
+follow | That button is too big. Make it smaller.
+follow | It's fixed now. The button fits perfectly.
+follow | The game is broken. I can't click anything.
+follow | Try adding this code to the button. It should work.
+follow | The website looks good. Keep it simple.
+follow | The game has a bug. The character jumps too high.
+follow | I like this design. Make it brighter.
+follow | This button works now. Thanks.

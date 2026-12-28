@@ -1,5 +1,6 @@
 import { batch, computed, signal } from "@preact/signals";
 import { applyEvent } from "../../shared/chat";
+import type { Intent } from "../../shared/guide";
 import type { AgentEvent, Approval, Attachment, Change, ChatItem, ChatMeta, ChatMode, ChatView, PlanStep } from "../../shared/types";
 import { call, on } from "../api";
 import { layout, refreshGit, settings, workspace } from "../state";
@@ -86,7 +87,7 @@ function problemsFor(path: string): string[] {
   return monaco.editor.getModelMarkers({ resource: uriOf(path) }).filter((m) => m.severity >= monaco.MarkerSeverity.Warning).map((m) => `${path}:${m.startLineNumber}: ${m.message}`);
 }
 
-export async function send(text: string, as: ChatMode = mode.value, extra: Attachment[] = attachments.value): Promise<boolean> {
+export async function send(text: string, as: ChatMode = mode.value, extra: Attachment[] = attachments.value, intent?: Intent): Promise<boolean> {
   if (busy.value || !text.trim()) return false;
   if (!workspace.value) { toast("Open a folder first"); return false; }
   if (dirty.value.size && as === "agent") {
@@ -100,8 +101,13 @@ export async function send(text: string, as: ChatMode = mode.value, extra: Attac
     busy.value = true; activity.value = "Thinking"; attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
     plan.value = [];
   });
-  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn }); return true; }
+  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn, intent }); return true; }
   catch (error) { batch(() => { busy.value = false; activity.value = ""; items.value = [...items.value, { kind: "end", reason: "error", message: (error as Error).message }]; }); return true; }
+}
+/** The user says what a message was about: it is asked again that way, and Umbra's own model remembers it. */
+export async function correct(item: Extract<Item, { kind: "user" }>, intent: Intent): Promise<void> {
+  if (busy.value) { queued.value = []; await call("ai:cancel"); for (let i = 0; busy.value && i < 100; i++) await new Promise((r) => setTimeout(r, 50)); }
+  await send(item.text, mode.value, [], intent);
 }
 export async function resume(): Promise<void> {
   if (busy.value) return;

@@ -35,5 +35,6 @@ if (process.argv.includes("--tests")) {
     }),
   ]);
   for (const f of ["index.html", "icon.png", "sw.js"]) copyFileSync(join(root, "src/phone", f), join(root, "dist/phone", f));
+  copyFileSync(join(root, "src/main/ai/guide.bin"), join(root, "dist/guide.bin"));
   copyFileSync(join(root, "src/renderer/index.html"), join(root, "dist/ui/index.html"));
 }

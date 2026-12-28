@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 
-const IGNORED = /(^|\/)(node_modules|__pycache__|\.venv|\.build|DerivedData)(\/|$)|\.[0-9a-f]{8}\.tmp$|(^|\/)\.DS_Store$/;
+const IGNORED = /(^|\/)(node_modules|__pycache__|\.venv|\.build|DerivedData)(\/|$)|^\.umbra(\/|$)|\.[0-9a-f]{8}\.tmp$|(^|\/)\.DS_Store$/;
 
 export interface WatchHandlers { onFiles(paths: string[], bulk: boolean): void; onGit(): void; onError(message: string): void }
 

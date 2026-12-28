@@ -1,7 +1,7 @@
 // Drives the built app the way a person would. Needs Playwright: `node test/e2e.mjs [scenario...]`
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { createRequire } from "node:module";
@@ -416,9 +416,12 @@ scenarios.projects = async (started) => {
   await page.getByRole("tab", { name: name(two) }).click(); await shown(two); await second.getByRole("button", { name: /Don't (run|allow)|Decline|Deny/ }).first().click(); assert.ok(existsSync(path.join(two, "two.txt")));
   await second.locator(".reply", { hasText: "Hello." }).waitFor();
   await until("old notice gone", async () => await page.getByText(`${name(two)} needs your answer`).count() === 0);
+  // the chat and a note of what was done are in the folder itself, unseen, and go where the folder goes
+  const note = readFileSync(path.join(one, ".umbra/history.md"), "utf8"); assert.match(note, /\*\*You:\*\* slow/); assert.match(note, /Finished in the background/); assert.ok(!(await page.evaluate(() => window.umbra.invoke("fs:list", [""]))).value.some((e) => e.name === ".umbra"));
+  cpSync(path.join(one, ".umbra"), path.join(three, ".umbra"), { recursive: true });
   // keys, menu and the searchable list
   await x.menu("project.1"); await shown(one); await x.menu("project.next"); await shown(two); await x.menu("project.previous"); await shown(one);
-  await x.menu("palette.projects"); await page.getByPlaceholder("Go to a project").fill(name(three).slice(-6)); await page.keyboard.press("Enter"); await shown(three);
+  await x.menu("palette.projects"); await page.getByPlaceholder("Go to a project").fill(name(three).slice(-6)); await page.keyboard.press("Enter"); await shown(three); let third; await until("third view", async () => !!(third = (await views())[three])); await third.locator(".reply", { hasText: "Finished in the background." }).waitFor({ timeout: 12000 });
   // opening an open folder only goes to it
   await page.evaluate((p) => window.umbra.invoke("ws:open", [p]), one); await shown(one); assert.equal(await page.locator(".project").count(), 3); await shot("projects");
   await page.locator(".project", { hasText: name(three) }).hover(); await page.getByRole("button", { name: `Close ${name(three)}` }).click(); await until("closed", async () => await page.locator(".project").count() === 2);
@@ -470,7 +473,7 @@ scenarios.local = async (started) => {
   await until("the shell moved", async () => /src/.test(await page.locator(".xterm-rows").first().innerText()));
   await ask("make a folder named assets", 3); assert.ok(existsSync(path.join(dir, "assets/icons"))); assert.equal(await page.locator(".approval").count(), 0);
   await ask("what is open?", 4); assert.match(web, /Git: branch main/); assert.match(web, /End of the terminal:[\s\S]*cd src/);
-  await ask("make the text bigger", 5); await until("font", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.fontSize === 17);
+  const asks = ai.bodies.length; await ask("make the text bigger", 5); const sized = ai.bodies.length === asks; await until("font", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.fontSize === (sized ? 15 : 17));
   await shot("console");
   // a command the user did not ask to see stays hidden, and typing goes on where it was
   await page.getByRole("button", { name: "Hide terminal" }).click(); await page.evaluate(() => window.umbra.invoke("settings:set", [{ trust: true }])); await page.reload();
@@ -479,10 +482,16 @@ scenarios.local = async (started) => {
   assert.match(web, /hidden terminal[\s\S]*served42/); assert.equal(await page.locator(".xterm-rows").count(), 0); assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Message"); assert.equal(await page.locator(".approval").count(), 0);
   await ask("start the server again", before + 2); assert.match(web, /second43/); assert.doesNotMatch(web, /served42/); assert.equal(await page.locator(".xterm-rows").count(), 0); // not typed into the running one
   // the website is on the Wi-Fi after one sentence, and off after one click
-  await ask("put it on my wifi", before + 3); const address = /http:\/\/[\d.]+:\d+\//.exec(web)?.[0]; assert.ok(address, web); assert.equal((await fetch(address)).status, 200); await shot("on-wifi");
+  await ask("put it on my wifi", before + 3); const address = /http:\/\/[\d.]+:\d+\//.exec(await page.locator(".reply").last().innerText())?.[0]; assert.ok(address); assert.ok(!ai.bodies.some((b) => JSON.stringify(b.messages.at(-1)).includes("on my wifi")), "done without the big model");
+  assert.equal(await page.locator(".understood").count(), 1); assert.equal(await page.locator(".understood").innerText(), "Put on the Wi-Fi"); assert.equal((await fetch(address)).status, 200); await shot("on-wifi");
   await page.getByRole("button", { name: "On your Wi-Fi" }).click(); await page.getByRole("menuitem", { name: "Stop sharing" }).click(); await page.getByRole("button", { name: "On your Wi-Fi" }).waitFor({ state: "detached" }); await assert.rejects(fetch(address));
+  // a wrong guess is corrected with one click, and it is remembered
+  await ask("what is gravity", before + 4); assert.equal(ai.bodies.at(-1).tools, undefined);
+  await page.locator(".understood").click(); await page.getByRole("menuitem", { name: "Look into the project" }).waitFor(); await shot("understood"); await page.getByRole("menuitem", { name: "Look into the project" }).click(); await until("asked again", async () => await page.locator(".reply .actions").count() === before + 5);
+  assert.ok(ai.bodies.at(-1).tools.some((t) => t.function.name === "read_file")); assert.ok(!ai.bodies.at(-1).tools.some((t) => t.function.name === "web_search")); assert.equal((await page.evaluate(() => window.umbra.invoke("guide:learned", []))).value >= 1, true);
+  await page.evaluate(() => window.umbra.invoke("guide:forget", [])); assert.equal((await page.evaluate(() => window.umbra.invoke("guide:learned", []))).value, 0);
   await page.evaluate(() => window.umbra.invoke("settings:set", [{ trust: false }])); await page.reload(); await page.getByRole("button", { name: "Smart" }).waitFor();
-  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.equal(await page.locator(".composer").count(), 0); await page.keyboard.press("1"); await page.waitForTimeout(200); assert.equal(await page.locator(".approval").count(), 1, "typing on does not answer"); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().waitFor(); await page.waitForTimeout(700); await page.keyboard.press("3"); await until("9 replies", async () => await page.locator(".reply .actions").count() === 9); assert.ok(existsSync(path.join(dir, "README.md")));
+  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.equal(await page.locator(".composer").count(), 0); await page.keyboard.press("1"); await page.waitForTimeout(200); assert.equal(await page.locator(".approval").count(), 1, "typing on does not answer"); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().waitFor(); await page.waitForTimeout(700); await page.keyboard.press("3"); await until("11 replies", async () => await page.locator(".reply .actions").count() === 11); assert.ok(existsSync(path.join(dir, "README.md")));
   // each step stays readable: the call, its result, and an edit with its lines
   await until("idle", async () => await page.getByRole("button", { name: "Send" }).count() === 1); await ask("fix the bug in the code"); await page.locator(".todo .completed", { hasText: "Find the bug" }).waitFor(); await page.locator(".activity", { hasText: /Fix it….*esc to stop/ }).waitFor();
   await page.locator(".tool", { hasText: "Read(src/math.ts)" }).waitFor(); await page.locator(".edited .add", { hasText: "return a - b" }).waitFor(); await page.locator(".outcome", { hasText: "Added 1 line, removed 1" }).waitFor(); await page.locator(".result", { hasText: /bin[\s\S]*more lines/ }).waitFor();

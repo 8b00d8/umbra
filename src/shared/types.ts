@@ -1,3 +1,4 @@
+import type { Intent, Understood } from "./guide";
 // Data contracts shared by the main process, preload bridge and renderer.
 // All paths crossing this boundary are POSIX-style and relative to the open folder.
 
@@ -80,6 +81,8 @@ export interface Settings {
   trust: boolean;
   /** Local AIs tell what they have done and what comes next while they work. */
   narrate: boolean;
+  /** Umbra's own small model reads messages to local AIs first and tells them what to do. */
+  guide: boolean;
   /** AIs may search the internet and read web pages. */
   web: boolean;
   /** Folders that are open, each with the AI last used in it. */
@@ -116,6 +119,8 @@ export interface ChatRequest {
   activeFile?: string;
   attachments: Attachment[];
   problems?: string[];
+  /** What the user says the message is about, after it was understood wrongly. */
+  intent?: Intent;
   /** Marks this message, so that the edits made after it can be undone together. */
   turn?: string;
 }
@@ -152,6 +157,7 @@ export interface Approval {
 export type ToolStatus = "running" | "ok" | "error" | "denied" | "cancelled";
 export type StopReason = "done" | "cancelled" | "step-limit" | "refused" | "truncated" | "error";
 export type AgentEvent =
+  | ({ type: "understood" } & Understood)
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   | { type: "notice"; text: string }
@@ -167,7 +173,7 @@ export type AgentEvent =
 
 /** One entry of a visible conversation. */
 export type ChatItem =
-  | { kind: "user"; text: string; attachments: Attachment[]; turn?: string }
+  | { kind: "user"; text: string; attachments: Attachment[]; turn?: string; understood?: Understood }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "notice"; text: string }

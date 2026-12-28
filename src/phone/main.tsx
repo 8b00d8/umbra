@@ -7,6 +7,7 @@ import { signal } from "@preact/signals";
 import { ArrowUp, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
 import { NEXT_THINK, THINKS, callOf, changeOf, sizeOf } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
+import { CHOICES, INTENTS, type Intent } from "../shared/guide";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { Approval, ApprovalDecision, Change, ChatItem, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
@@ -141,12 +142,19 @@ function Picture({ path, caption }: { path: string; caption?: string }) {
   useEffect(() => { call("fs:image", path).then(setSrc, (e) => setError((e as Error).message)); }, [path]);
   return error ? <p class="note">{error}</p> : <figure>{src && <img src={src} alt={caption || path} />}<figcaption>{caption || path}</figcaption></figure>;
 }
+/** How Umbra's own model read the message. A tap corrects it. */
+function Understood({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
+  const u = item.understood!, newest = state.value?.view.items.findLast((i) => i.kind === "user") === item;
+  if (!newest) return null;
+  const pick = (intent: Intent) => { close(); void attempt(() => call("ai:send", { text: item.text, mode: "agent", attachments: [], turn: crypto.randomUUID?.() ?? String(Math.random()), intent })); };
+  return <button class="understood" disabled={state.value?.busy} onClick={() => { sheet.value = { title: "What did you mean?", body: () => <>{CHOICES.map((c) => <Line key={c} title={INTENTS[c]} on={c === u.intent} run={() => pick(c)} />)}</> }; }}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+}
 function Item({ item, last }: { item: ChatItem; last: boolean }) {
   switch (item.kind) {
-    case "user": return <div class="user">{item.attachments.map((a) => <small key={a.path}>{a.path}</small>)}{item.text}</div>;
+    case "user": return <><div class="user">{item.attachments.map((a) => <small key={a.path}>{a.path}</small>)}{item.text}</div>{item.understood && <Understood item={item} />}</>;
     case "text": return <div class="reply"><Markdown text={item.text} /></div>;
     case "thinking": return null;
-    case "notice": return item.text.startsWith("Done: ") ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
+    case "notice": return /^Done: |: done\.( Now starting on: |$)/.test(item.text) ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
     case "image": return <Picture path={item.path} caption={item.caption} />;
     case "tool": return item.name === "update_plan" ? null : <Tool item={item} />;
     case "end": return <div class={`end ${item.reason}`}><p>{item.message ?? (item.reason === "cancelled" ? "Stopped" : "Ended")}</p>{last && !state.value?.busy && ["error", "step-limit", "truncated"].includes(item.reason) && <button class="btn" onClick={() => void attempt(() => call("ai:continue"))}>{item.reason === "error" ? "Try again" : "Continue"}</button>}</div>;

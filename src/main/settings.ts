@@ -16,6 +16,7 @@ export const DEFAULTS: Settings = {
   editMode: "auto",
   smartCommands: true,
   trust: false,
+  guide: true,
   web: true,
   narrate: true,
   openProjects: [],

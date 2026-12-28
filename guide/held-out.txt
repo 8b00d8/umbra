@@ -1,0 +1,196 @@
+# Messages the model never trains on. "intent | message"
+talk | hello
+talk | hey whats up
+talk | thank you so much
+talk | good job man
+talk | hi there how are you doing today
+talk | ok cool
+talk | you are amazing i love it
+talk | good night
+talk | who are you
+talk | are you there
+talk | lol that is funny
+talk | morning! hope you slept well
+know | what is the capital of japan
+know | write me a birthday message for my mom
+know | how do airplanes stay in the air
+know | whats 15 percent of 240
+know | translate good morning to arabic
+know | give me five names for a coffee shop
+know | explain black holes like im five
+know | who invented the telephone
+know | how do i cook rice without it sticking
+know | what is the difference between html and css
+know | tell me a joke
+know | can you write an email to my teacher saying im sick
+know | how many days are in a leap year
+know | what does api mean
+know | i need an idea for a gift for my dad
+know | is it better to run in the morning or at night
+know | help me understand photosynthesis
+know | what is a good password
+web | whats the weather in riyadh tomorrow
+web | how much is the new iphone right now
+web | search the internet for the best cheap laptops
+web | who won the match yesterday
+web | latest news about spacex
+web | look up opening hours of ikea jeddah
+web | what is the bitcoin price
+web | google how to renew a passport online
+web | is there a new version of node out
+web | find me a hotel in dubai for next weekend
+web | whats happening in the world today
+web | check online if the store is open
+web | what time does the el clasico start tonight
+web | usd to sar exchange rate today
+web | go on the web and see what people say about this phone
+explain | what is this project about
+explain | what does this website do
+explain | explain the code in app.js
+explain | how does the login work in my app
+explain | tell me what is inside the readme
+explain | can you go through my project and tell me what you think
+explain | what is this function for
+explain | summarize this folder for me
+explain | is my code any good
+explain | read index.html and tell me what it does
+explain | why is the cart total calculated twice in my code
+explain | which framework is this site using
+explain | walk me through how the server file works
+find | where are you right now
+find | which files are in here
+find | find the file with the prices
+find | where is the logo saved
+find | list everything in the images folder
+find | which file has the phone number in it
+find | what folder am i in
+find | search my project for the word discount
+find | is there a contact page in this folder
+find | how many html files do i have
+find | show me the list of files
+find | where do we set the background color
+change | make the header blue
+change | add a contact page to my website
+change | the button is too small
+change | fix the bug in the checkout
+change | change the title to nour coffee
+change | i want a dark theme
+change | create a new page called about
+change | remove the second paragraph
+change | build me a todo app
+change | the menu does not work on the phone
+change | add login with a password
+change | make it look more professional
+change | rename the function add to sum
+change | put the logo in the middle
+change | the prices are wrong they should be in riyal
+change | secure the website please
+change | i dont like the colors do something nicer
+change | write a script that renames all my photos
+change | delete the old banner from the home page
+change | the images load very slow can you do something about it
+run | run the tests
+run | start the server
+run | install the packages it needs
+run | build the project
+run | run npm install
+run | check if the tests pass
+run | execute main.py
+run | launch the dev server
+run | stop the server
+run | run the linter and tell me the result
+run | try running it and see if there is an error
+run | make a folder called backup in the terminal
+git | what did i change today
+git | commit my changes
+git | show me the diff
+git | which branch am i on
+git | undo the last commit
+git | push it to github
+git | what is not committed yet
+git | make a new branch for the shop
+git | write a commit message for this
+open | open the website
+open | its a website open it
+open | launch the site so i can see it
+open | open index.html
+open | show me the logo
+open | can you open the readme for me
+open | let me see how the page looks
+open | open the picture in the assets folder
+open | preview the shop
+open | go to app.js
+open | show me the website you just made
+open | open lumen
+open | bring up the about page
+share | put the website on my wifi
+share | put it online only on my wifi so i can access it from my iphone
+share | i want to open it on my phone
+share | share the site with my ipad
+share | make the page available to other devices at home
+share | how can i see this website on my iphone
+share | host it on my local network
+share | give me a link i can open on my phone
+share | let my brother see the site he is on the same wifi
+unshare | stop sharing the website
+unshare | take the site off the wifi
+unshare | turn off the wifi link
+unshare | i dont want it on my network anymore
+unshare | make the website private again on the network
+unshare | stop hosting it
+look | what is open right now
+look | what do you see on my screen
+look | what does the terminal say
+look | which tabs are open
+look | is there an error in the preview
+look | look at the app and tell me what is open
+look | what was the last output in the terminal
+look | can you see what i have selected
+ui | show the terminal
+ui | hide the sidebar
+ui | close all tabs
+ui | make the text bigger
+ui | open settings
+ui | close the preview
+ui | get rid of the terminal i dont want to see it
+ui | switch to the editor layout
+ui | show my chats
+ui | turn on word wrap
+ui | close this tab
+ui | the font is tiny in the editor make it 18
+project | switch to my other project
+project | go to the lumen project
+project | open the shop project
+project | change to the project called bakery
+project | take me to the other folder i had open
+project | lets work on the portfolio project now
+project | go back to the previous project
+mac | open safari
+mac | turn off spotify
+mac | quit claude
+mac | launch photoshop
+mac | close chrome for me
+mac | open the calculator app
+mac | kill the music app
+mac | turn off claude code
+mac | start lm studio
+remember | remember that i like dark colors
+remember | my name is omar dont forget it
+remember | from now on always answer short
+remember | keep in mind that my shop is called nour
+remember | note for later i use tailwind
+remember | save this preference i want arabic comments
+follow | yes do it
+follow | try again
+follow | continue
+follow | no not that one
+follow | why
+follow | it still doesnt work
+follow | do the same for the other one
+follow | thats not what i asked for
+follow | go ahead
+follow | the second one
+follow | what about the other page
+follow | undo that
+follow | ok now the next one
+follow | are you done

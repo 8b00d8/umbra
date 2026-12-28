@@ -24,6 +24,7 @@ The app is signed ad hoc, not notarized. A copy you build yourself opens normall
 The chat is the main screen. A workspace with tabs, pictures, a live web preview and a terminal opens beside it when there is something to show. **Chat** and **Editor** at the top switch between this and a classic editor layout (⇧⌘L). Chats can be renamed and exported as Markdown from their ⋯ menu.
 
 - **Every AI can operate the app.** It sees what is open and selected, problems in open files, the terminal and errors of the web preview. It can run commands out of sight, open files and pictures, show or hide panels, change how the app looks, go to another project, and open or quit apps on your Mac. It is told what really happened, including when something did not work.
+- **Umbra has a very small model of its own.** It reads each message to a local AI first, in a few milliseconds, and decides what it is about: just an answer, the internet, the project or the app. The big model then gets only what it needs and is told where to start. Clear requests, such as "open the website", "hide the terminal" or "put it on my Wi-Fi", are done at once without the big model. Under your newest message you see how it was understood. Click that to correct it: Umbra asks again the right way and remembers. What it learns stays on your computer, and Settings, **Permissions** can delete it or turn the model off. It reads English; for other languages, simpler rules decide. How it is made is in `guide/`.
 - **A website on your Wi-Fi in one sentence.** Say "put it on my Wi-Fi" and the AI gives you an address to open on your iPhone. Umbra serves only that website's folder, read only, without hidden files or files that usually hold secrets, to devices in the same network, until you stop it under the message box or quit. It needs no terminal and no administrator password.
 - **Every AI has its own space:** its own chats for each folder, its own instructions, and its own notes of what you asked it to remember. Edit the last two in Settings.
 - **No project needed.** Pick an AI on the first screen and Umbra uses a folder named `Umbra` in your home folder.
@@ -115,7 +116,7 @@ Choose how much the AI may do alone, under the message box:
 
 In every mode, an edit is refused if the file changed in the meantime or has unsaved edits, and reading files that usually hold secrets (`.env`, keys) needs approval. Unreviewed edits are not kept after you quit.
 
-Chats are saved as plain files in the app's own folder (`~/Library/Application Support/Umbra/chats`), readable only by your user account. Contents of files that usually hold secrets are left out, but anything else in a chat, such as command output or a key you type yourself, is stored as it is. Deleting a chat removes its file.
+Chats are saved in the project itself, as plain files in a hidden folder named `.umbra`, readable only by your user account. They move with the folder, and opening the folder brings them back, also on another Mac. `.umbra/history.md` is a short, readable note of everything the AIs were asked and did there; local AIs get its end when a new chat starts. Git leaves the folder out, so your chats are not published with the project. Umbra does not show it among your files, and never puts it on the Wi-Fi. Chats of earlier versions move there when you open their project. If you copy or send a project folder to someone, delete `.umbra` first when they should not read your chats. A chat that was not written by your own Umbra never opens by itself. Contents of files that usually hold secrets are left out, but anything else in a chat, such as command output or a key you type yourself, is stored as it is. Deleting a chat removes its file.
 
 Approved commands run with your full user permissions; there is no sandbox. Read them before you allow them.
 
@@ -133,6 +134,7 @@ npm run test:e2e
 src/shared/    Types and the typed IPC contract
 src/main/      Privileged process: files, Git, terminal, preview server, settings
 src/main/ai/   Agent loop, tools, app controls, saved chats, staged changes, provider adapters
+guide/         Training of Umbra's own small model, and the messages it is tested with
 src/preload/   The only bridge between the two processes (allow-listed channels)
 src/renderer/  Interface: editor, chat, panels, styles
 ```

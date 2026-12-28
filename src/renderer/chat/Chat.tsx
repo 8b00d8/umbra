@@ -19,7 +19,8 @@ import { Avatar } from "../ui/Avatar";
 import { chooseModel, findLocalModels, isLocal, modelLists } from "./models";
 import { Markdown } from "./Markdown";
 import { CLAUDE, memberOf } from "./group";
-import { activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, queued, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
+import { CHOICES, INTENTS } from "../../shared/guide";
+import { correct, activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, enterAi, focusRequest, items, mode, newChat, pending, plan, queued, resolveChanges, resume, rewind, send, usage, type Item } from "./store";
 
 const ICONS = { read_file: FileText, list_files: Search, search: Search, edit_file: Pencil, write_file: Pencil, delete_file: Trash2, run_command: Terminal, update_plan: ListChecks, ask_ai: MessagesSquare, web_search: Globe, read_page: Globe, open_file: AppWindow, control_app: AppWindow, show_image: Picture, remember: Bookmark } as Record<string, typeof FileText>;
 
@@ -112,13 +113,21 @@ function UserActions({ item }: { item: Extract<Item, { kind: "user" }> }) {
     <IconButton small label="Copy message" onClick={() => copy(item.text)}><Copy size={13} /></IconButton></div>;
 }
 
+/** How Umbra's own model read a message. One click corrects it, and it learns from that. */
+function UnderstoodLine({ item }: { item: Extract<Item, { kind: "user" }> }) {
+  const u = item.understood!, newest = items.value.findLast((i) => i.kind === "user") === item;
+  if (!newest && !u.chosen) return null;
+  const pick = (e: MouseEvent) => openMenu(e, CHOICES.map((c) => ({ label: INTENTS[c], hint: c === u.intent ? "this is what it did" : undefined, run: () => void attempt(() => correct(item, c)) })));
+  return <button class="understood" title="Not what you meant? Click to correct it. Umbra remembers." onClick={newest ? pick : undefined}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+}
+
 function Row({ item, last }: { item: Item; last: boolean }) {
   switch (item.kind) {
-    case "user": return <div class="said"><UserActions item={item} /><div class="user">{item.attachments.length > 0 && <div class="chips">{item.attachments.map((a) => <span class="chip"><FileBadge path={a.path} />{chip(a)}</span>)}</div>}<p>{item.text}</p></div></div>;
+    case "user": return <div class="said"><UserActions item={item} /><div class="user">{item.attachments.length > 0 && <div class="chips">{item.attachments.map((a) => <span class="chip"><FileBadge path={a.path} />{chip(a)}</span>)}</div>}<p>{item.text}</p></div>{item.understood && <UnderstoodLine item={item} />}</div>;
     case "text": return <div class="reply"><Markdown text={item.text} />{!(last && busy.value) && <ReplyActions text={item.text} />}</div>;
     case "thinking": return <Thinking text={item.text} live={last && busy.value} />;
     case "image": return <ImageCard path={item.path} caption={item.caption} />;
-    case "notice": return isConsole() && item.text.startsWith("Done: ") ? <div class="reply"><div class="md">{item.text}</div></div> : <div class="notice"><CircleAlert size={13} />{item.text}</div>;
+    case "notice": return isConsole() && /^Done: |: done\.( Now starting on: |$)/.test(item.text) ? <div class="reply"><div class="md">{item.text}</div></div> : <div class="notice"><CircleAlert size={13} />{item.text}</div>;
     case "tool": return item.name === "update_plan" && item.status !== "error" ? null : isConsole() ? <CallRow item={item} /> : <ToolRow item={item} />;
     case "end": return <EndRow item={item} />;
   }

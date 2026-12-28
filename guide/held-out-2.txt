@@ -1,0 +1,120 @@
+# Written before the last round of training and never used to choose anything.
+know | why do onions make you cry
+know | how do birds know where to fly in winter
+know | can you help me with my math homework 12 times 14
+know | what should i say to a customer who is angry
+know | how do submarines go up and down
+know | what is the healthiest oil for frying
+know | write a caption for a photo of the beach
+know | is coffee good for you
+know | whats another word for important
+know | how long should i boil pasta
+know | i have an exam tomorrow and i am nervous what should i do
+know | make this sentence better i am want to buying a car
+know | what is the best age to learn a language
+know | tell me the story of the lion and the mouse
+know | which one is heavier a kilo of iron or a kilo of feathers
+know | how does wifi work
+web | how much are tickets to istanbul next month
+web | is it going to be hot this weekend
+web | what did apple announce yesterday
+web | can you search online for a good font for restaurants
+web | who is winning the league right now
+web | find me the phone number of the nearest pizza place
+web | what are people saying about the new update
+web | when is the next holiday in saudi arabia
+web | gold price now
+web | search the internet and tell me which laptop i should buy
+web | what movies are in the cinema this week
+explain | i forgot what this project does can you remind me
+explain | how is my website built
+explain | what happens in the code when somebody pays
+explain | is there something dangerous in my code
+explain | tell me what you think about the design of my site
+explain | what does styles.css change on the page
+explain | i dont understand this file can you explain it simply
+explain | what is the difference between these two files in my project
+find | in which file is the menu
+find | what is in this folder
+find | where did the pictures go
+find | do i have any videos in here
+find | look for the word sale in all files
+find | what is the name of the file we are in
+find | give me a list of all pages
+change | i want people to be able to order from the site
+change | the text on the first page is hard to read make it darker
+change | when i press the button it should play a sound
+change | put a picture of a cat on the front page
+change | my website looks very old make it modern and add some animations please
+change | the phone number is wrong it should be 0501234567
+change | i added a new page but it is empty can you fill it with something about our story
+change | can you make a small game where you catch falling stars
+change | make the website faster and also fix the menu because it is not opening on the phone
+change | i want it to be in arabic and english
+change | there is too much space between the pictures
+change | so i want you to add a page where customers can write reviews and then the reviews show on the home page
+change | the login is not working when i type my password nothing happens
+change | remove everything about delivery
+change | the logo is blurry on big screens
+change | make a page that shows our opening hours and put a link to it in the menu
+change | turn this into a real shop
+change | i want you to work on the design it looks like a school project
+run | can you start it
+run | install everything and then start the project
+run | check that everything still works
+run | does the project build without errors
+run | run the python file
+run | the server is not running start it please
+git | save my work to github
+git | what is new since yesterday in my code
+git | throw away everything i changed since the last commit
+git | make a commit that says new menu
+git | is everything committed
+open | i want to look at the website
+open | open the page we just made
+open | show me the photo of the shop
+open | let me see the contact page
+open | can you show the style file
+open | open my site in the app
+open | okay show me what it looks like now
+share | i made a new chat and it launched the website now put it on my wifi so i can access it from my iphone
+share | can my wife open the website on her phone at home
+share | how do i open this on my tablet
+share | i need the address so i can type it in safari on my iphone
+share | make the website visible in my home network only not on the internet
+unshare | okay now stop the wifi thing
+unshare | nobody should be able to open it from their phone anymore
+unshare | end the wifi sharing
+look | tell me what is on my screen
+look | what error is the terminal showing
+look | what page am i looking at
+ui | i want to see the terminal
+ui | put the terminal away
+ui | the letters in the code are too small
+ui | open the settings of umbra
+ui | close the tabs i dont need them
+ui | hide the left side
+project | go to the other project
+project | i want to work on my restaurant project now
+project | switch over to the clinic project please
+mac | can you turn off whatsapp
+mac | open the photos app on my mac
+mac | shut down lm studio
+mac | please start chrome
+remember | dont forget that our brand color is green
+remember | you should know that i am not a developer so use easy words from now on
+remember | remember my wifi is slow so keep images small
+follow | yes that one please
+follow | no i said the other page
+follow | ok continue with the rest
+follow | it did not change anything
+follow | still not working
+follow | good now do the next thing
+follow | what do you mean by that
+follow | you forgot the last part
+talk | hey you
+talk | how is it going today
+talk | wow you did a really good job
+talk | thanks that is all for today
+talk | what are you able to do
+talk | haha nice one

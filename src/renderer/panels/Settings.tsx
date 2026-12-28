@@ -112,6 +112,8 @@ export function SettingsView() {
       {page === "Permissions" && <>
         <Setting title="Smart commands" detail="Harmless commands, such as listing files or making a folder in the project, run without asking. Everything else still asks."><Toggle label="Smart commands" on={s.smartCommands} onChange={(v) => set({ smartCommands: v })} /></Setting>
         <Setting title="Work on its own" detail="Commands run without asking. Umbra still asks before one that deletes folders, publishes, or touches things outside the project. Needs smart commands and edits that are written immediately."><Toggle label="Work on its own" on={s.trust} onChange={(v) => set(v ? { trust: true, smartCommands: true, editMode: "auto" } : { trust: false })} /></Setting>
+        <Setting title="Umbra's own model" detail="A very small model inside Umbra reads messages to local AIs first. It decides whether they need files, the internet or nothing, and does simple things in the app at once. It learns when you correct it. It uses almost no memory, and nothing leaves this computer."><Toggle label="Umbra's own model" on={s.guide} onChange={(v) => set({ guide: v })} /></Setting>
+        {s.guide && <Learned />}
         <Setting title="Updates while working" detail="Local AIs tell you when a part is ready and what they start on next."><Toggle label="Updates while working" on={s.narrate} onChange={(v) => set({ narrate: v })} /></Setting>
         <Setting title="Internet" detail="AIs can search the web and read pages. What they search for is sent to DuckDuckGo or Wikipedia."><Toggle label="Internet" on={s.web} onChange={(v) => set({ web: v })} /></Setting>
         <Setting title="File edits" detail="Edits written at once can be undone from the chat."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
@@ -128,7 +130,15 @@ export function SettingsView() {
         <Setting title="Quick key" detail={`${quick?.key ?? "A key"} brings Umbra forward from any app, and puts it away again.${s.quickKey && quick && !quick.active ? " It does not work right now, probably because another app uses the same key." : ""}`}><Toggle label="Quick key" on={s.quickKey} onChange={(v) => set({ quickKey: v })} /></Setting>
         <Updates />
         <Setting title="Umbra" detail={`Version ${version}`}><button class="btn" onClick={() => void attempt(() => call("preview:external", "https://github.com/8b00d8/umbra"))}>View source</button></Setting>
-        <Setting title="Your data" detail="Chats and settings are stored on this computer as unencrypted files. API keys are stored separately."><span /></Setting></>}
+        <Setting title="Your data" detail="Chats are in each project, in a hidden folder named .umbra. Settings are in the app's own folder. Both are unencrypted files; API keys are stored separately."><span /></Setting></>}
     </div></div>
   );
+}
+
+/** What Umbra's own model learned from the user, and a way to take it back. */
+function Learned() {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => { void call("guide:learned").then(setN, () => {}); }, []);
+  if (!n) return null;
+  return <Setting title="What it learned" detail={`From ${n} of your messages. They are kept only on this computer.`}><button class="btn" onClick={() => void attempt(async () => { await call("guide:forget"); setN(0); })}>Forget</button></Setting>;
 }

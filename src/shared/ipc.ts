@@ -53,6 +53,9 @@ export interface Api {
 
   "preview:start"(): string;
   "preview:external"(url: string): void;
+  /** How many messages Umbra's own model has learned from. */
+  "guide:learned"(): number;
+  "guide:forget"(): void;
   /** The website that is open to the Wi-Fi now. */
   "share:state"(): T.ShareState | null;
   "share:stop"(): void;
@@ -126,7 +129,7 @@ export const CHANNELS: Channel[] = [
   "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
   "git:createBranch", "git:deleteBranch", "git:log", "git:sync", "git:suggestMessage",
   "term:create", "term:write", "term:resize", "term:busy", "term:kill",
-  "preview:start", "preview:external", "share:state", "share:stop",
+  "preview:start", "preview:external", "guide:learned", "guide:forget", "share:state", "share:stop",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
   "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",

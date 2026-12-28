@@ -1,3 +1,4 @@
+import { isIntent } from "../shared/guide";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -410,7 +411,7 @@ export class Remote {
       }
       default: {
         if (!ALLOWED.has(channel as Channel)) throw new UserError("This cannot be done from a phone");
-        if (channel === "ai:send") { const r = args[0] ?? {}; args = [{ text: String(r.text ?? ""), mode: r.mode === "ask" ? "ask" : "agent", turn: String(r.turn ?? ""), attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({ path: String(a?.path ?? "") })) }]; if (!args[0].text.trim()) throw new UserError("The message is empty"); }
+        if (channel === "ai:send") { const r = args[0] ?? {}; args = [{ text: String(r.text ?? ""), mode: r.mode === "ask" ? "ask" : "agent", turn: String(r.turn ?? ""), ...(isIntent(r.intent) && { intent: r.intent }), attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({ path: String(a?.path ?? "") })) }]; if (!args[0].text.trim()) throw new UserError("The message is empty"); }
         if (channel === "claude:start") for (const t of app.terminals.list()) if (t.kind === "claude") app.terminals.kill(t.id);
         const value: any = await (app.handlers[channel as Channel] as (...a: any[]) => unknown)(...args);
         if (/^chats:(enter|open|new|delete)$/.test(channel!)) { app.tell("chat:opened", { view: app.view(), ai: app.settings.get().activeProvider }); this.sync(app); }

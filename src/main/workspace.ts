@@ -12,7 +12,7 @@ const IMAGES: Record<string, string> = {
   ".webp": "image/webp", ".ico": "image/x-icon", ".avif": "image/avif", ".bmp": "image/bmp",
 };
 /** Never walked for search, quick-open or AI context when the project is not a git repository. */
-const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".build", "target", ".next", "DerivedData", "Pods", ".cache"]);
+const SKIP_DIRS = new Set([".git", ".umbra", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".build", "target", ".next", "DerivedData", "Pods", ".cache"]);
 const MAX_FILES = 20000;
 
 /** All file access for one open folder. Every path is confined to `root`, symlinks included. */
@@ -67,7 +67,7 @@ export class Workspace {
     const base = this.rel(dir);
     const out: Entry[] = [];
     for (const item of await fs.readdir(abs, { withFileTypes: true })) {
-      if (item.name === ".git" || item.name === ".DS_Store") continue;
+      if (item.name === ".git" || item.name === ".umbra" || item.name === ".DS_Store") continue;
       let isDir = item.isDirectory();
       if (item.isSymbolicLink()) isDir = await fs.stat(path.join(abs, item.name)).then((s) => s.isDirectory(), () => false);
       out.push({ name: item.name, path: base ? `${base}/${item.name}` : item.name, kind: isDir ? "dir" : "file" });
@@ -185,7 +185,7 @@ export class Workspace {
       const names = [...new Set(stdout.split("\0").filter(Boolean))];
       const present = await Promise.all(names.slice(0, MAX_FILES).map((n) =>
         fs.lstat(path.join(this.root, n)).then((s) => s.isFile(), () => false)));
-      return names.filter((_, i) => present[i]).sort();
+      return names.filter((n, i) => present[i] && !n.startsWith(".umbra/")).sort();
     } catch { /* not a repository, or git is not installed */ }
     const out: string[] = [];
     const queue = [""];
