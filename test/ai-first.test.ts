@@ -96,7 +96,7 @@ test("Claude Code reaches the app only with its token, and never from a web page
     assert.equal((await post({}, {})).status, 403); assert.equal((await post({}, { Authorization: "Bearer x" })).status, 403); assert.equal((await post({}, { ...headers, Origin: "https://evil.example" })).status, 403);
     assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion, "2025-06-18");
     assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
-    assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["open_file", "show_image", "control_app"]);
+    assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["open_file", "show_image", "control_app", "schedule"]);
     assert.equal((await rpc("tools/call", { name: "open_file", arguments: { path: "a" } })).result.content[0].text, 'open_file {"path":"a"}');
     assert.deepEqual((await rpc("tools/call", { name: "bad" })).result, { content: [{ type: "text", text: "nope" }], isError: true });
     assert.equal((await rpc("other")).error.code, -32601); assert.equal((await fetch(url, { method: "POST", headers, body: "{" })).status, 400);

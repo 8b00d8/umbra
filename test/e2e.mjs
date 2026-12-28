@@ -24,7 +24,7 @@ function project(files) {
 async function launch(name, dir, settings = {}, onStart, env = {}, files = {}, args = []) {
   const data = temp("data");
   for (const [f, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(data, f)), { recursive: true }); writeFileSync(path.join(data, f), text, { mode: 0o755 }); }
-  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, ...settings }));
+  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, trust: false, news: "", ...settings }));
   const app = await _electron.launch({
     executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : []), ...args],
     env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash", ...env },
@@ -453,6 +453,40 @@ if (process.env.UMBRA_GGUF) scenarios.models = async (started) => {
   }
   await page.getByRole("button", { name: "Use them again" }).click(); await until("back", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.providers.some((p) => p.id === "lmstudio"));
   await page.reload(); await page.locator(".settings, .chat").first().waitFor(); await page.waitForTimeout(500); assert.equal(await page.getByText("Move your local model").count(), 0); return x;
+};
+// Fewer questions, folders outside the project, and tasks.
+const call = (id, name, args) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] }];
+const say = (t) => [{ choices: [{ delta: { content: t } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }];
+/** Gives the prepared answers one after another. */
+const fakeAi = async (answers) => {
+  const server = http.createServer((q, r) => { let raw = ""; q.on("data", (d) => { raw += d; }).on("end", () => {
+    if (q.method === "GET") return r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "m" }] }));
+    const next = answers.shift(); if (!next) return r.writeHead(500).end("no answer left");
+    r.writeHead(200, { "content-type": "text/event-stream" }); for (const e of next) r.write(`data: ${JSON.stringify(e)}\n\n`); r.end("data: [DONE]\n\n");
+  }); });
+  await new Promise((k) => server.listen(0, "127.0.0.1", k)); return { url: `http://127.0.0.1:${server.address().port}/v1`, close: () => { server.closeAllConnections(); server.close(); } };
+};
+scenarios.tasks = async (started) => {
+  const away = project({ "docs/old.txt": "before" }), docs = path.join(away, "docs"), dir = project(FILES);
+  const ai = await fakeAi([
+    call("1", "run_command", { command: "node -e \"require('fs').writeFileSync('made.txt','42')\"", reason: "Make it" }), say("The script ran."),
+    call("2", "write_file", { path: path.join(docs, "new.txt"), content: "from Umbra" }), say("Saved in docs."),
+    call("3", "schedule", { action: "add", do: "Say what changed in this project", time: "12:00" }), say("Every day at 12."),
+    say("Nothing changed today."),
+  ]);
+  const x = await launch("tasks", dir, { layout: "ai", trust: undefined, news: undefined, editMode: "auto", activeProvider: "local", providers: [{ id: "local", name: "Local", kind: "openai", baseUrl: ai.url, model: "m", effort: "medium" }] }, started), { page, shot } = x;
+  const send = async (text) => { await page.getByLabel("Message", { exact: true }).fill(text); await page.keyboard.press("Enter"); };
+  await page.getByText("Umbra now runs commands and scripts by itself").waitFor(); await shot("tasks-news");
+  await send("run the script that makes the file"); await page.getByText("The script ran.").waitFor(); assert.equal(readFileSync(path.join(dir, "made.txt"), "utf8"), "42"); assert.equal(await page.locator(".approval").count(), 0);
+  await send(`write new.txt into ${docs}`); await page.locator(".approval").getByText(docs).waitFor(); await shot("tasks-folder"); assert.ok(!existsSync(path.join(docs, "new.txt")));
+  await page.waitForTimeout(800); await page.getByRole("button", { name: "Always allow this folder" }).click(); await page.getByText("Saved in docs.").waitFor(); assert.equal(readFileSync(path.join(docs, "new.txt"), "utf8"), "from Umbra");
+  await send("every day at 12 say what changed in this project"); await page.getByText("Set up this task?").waitFor(); await shot("tasks-ask"); await page.waitForTimeout(800); await page.getByRole("button", { name: "Set it up" }).click(); await page.getByText("Every day at 12.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
+  await page.getByRole("button", { name: "Send on WhatsApp" }).click(); await page.getByLabel("To", { exact: true }).fill("0151 2345678"); await page.locator(".task-form textarea").fill("Good morning"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText(/needs its country code/).waitFor();
+  await page.getByLabel("To", { exact: true }).fill("+49 151 23456789"); await page.getByRole("button", { name: "Sun", exact: true }).click(); await shot("tasks-form"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText("WhatsApp to +4915123456789: Good morning").waitFor(); await shot("tasks-list");
+  await page.getByRole("button", { name: "Do it now" }).first().click(); await page.getByText("Nothing changed today.").waitFor(); await page.getByText(/Done by Local in/).waitFor(); await shot("tasks-done");
+  const saved = JSON.parse(readFileSync(path.join(x.data, "tasks.json"), "utf8")); assert.equal(saved.length, 2); assert.deepEqual(saved.find((t) => t.kind === "whatsapp").days, [1, 2, 3, 4, 5, 6]);
+  await page.getByRole("tab", { name: "Permissions" }).click(); await page.locator(".folders code", { hasText: docs }).waitFor(); await shot("tasks-permissions"); ai.close(); return x;
 };
 scenarios.restore = async (started) => {
   const one = project({ "one.txt": "first" }), two = project({ "two.txt": "second" });

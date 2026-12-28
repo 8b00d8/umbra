@@ -11,6 +11,7 @@ import { enterAi } from "../chat/store";
 import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
 import { ModelsPage } from "./ModelsPage";
+import { TasksPage } from "./TasksPage";
 import { PhonePage } from "./PhonePage";
 import { Avatar } from "../ui/Avatar";
 import { install, update } from "../ui/Update";
@@ -83,7 +84,7 @@ function Updates() {
     {u.version ? <button class="btn primary" disabled={u.step !== "idle"} onClick={install}>{u.step === "idle" ? "Update and restart" : "Updating…"}</button> : <><button class="btn" onClick={() => void attempt(async () => { if (!(await call("update:look")).version) toast("No newer Umbra in Downloads"); })}>Look now</button> <button class="btn" onClick={() => void attempt(() => call("update:choose"))}>Choose file…</button></>}</Setting>;
 }
 
-const PAGES = ["Models", "AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
+const PAGES = ["Models", "Tasks", "AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
 export const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
 
 export function SettingsView() {
@@ -102,6 +103,7 @@ export function SettingsView() {
       <h1>Settings</h1>
       <nav class="pages" role="tablist" aria-label="Settings sections">{PAGES.map((x) => <button key={x} role="tab" aria-selected={x === page} class={x === page ? "active" : ""} onClick={() => { settingsPage.value = x; }}>{x}</button>)}</nav>
       {page === "Models" && <ModelsPage />}
+      {page === "Tasks" && <TasksPage />}
       {page === "AI providers" && <>
         <p class="lead">{secure ? "API keys are encrypted by your operating system and sent only to their provider." : "Secure storage is not available on this computer, so API keys are kept in memory and forgotten when you quit."} Messages, and files an AI reads, go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.</p>
         <div class="providers">{s.providers.map((p) => <ProviderCard key={p.id} p={p} active={p.id === s.activeProvider} open={p.id === opened} toggle={() => setOpened(opened === p.id ? "" : p.id)} keyState={keyStates.value[p.id] ?? "none"} refresh={refresh} />)}</div>
@@ -114,12 +116,13 @@ export function SettingsView() {
         <button class="btn" onClick={() => void attempt(() => savePrompt())}><Plus size={13} />Add prompt</button></>}
       {page === "Permissions" && <>
         <Setting title="Smart commands" detail="Harmless commands, such as listing files or making a folder in the project, run without asking. Everything else still asks."><Toggle label="Smart commands" on={s.smartCommands} onChange={(v) => set({ smartCommands: v })} /></Setting>
-        <Setting title="Work on its own" detail="Commands run without asking. Umbra still asks before one that deletes folders, publishes, or touches things outside the project. Needs smart commands and edits that are written immediately."><Toggle label="Work on its own" on={s.trust} onChange={(v) => set(v ? { trust: true, smartCommands: true, editMode: "auto" } : { trust: false })} /></Setting>
+        <Setting title="Work on its own" detail="Commands and scripts run without asking, and files outside the project can be read. Umbra still asks before it deletes folders, publishes, uses passwords or private data, or changes the Mac's settings. Needs smart commands and edits that are written immediately."><Toggle label="Work on its own" on={s.trust} onChange={(v) => set(v ? { trust: true, smartCommands: true, editMode: "auto" } : { trust: false })} /></Setting>
         <Setting title="Umbra's own model" detail="A very small model inside Umbra reads messages to local AIs first. It decides whether they need files, the internet or nothing, and does simple things in the app at once. It learns when you correct it. It uses almost no memory, and nothing leaves this computer."><Toggle label="Umbra's own model" on={s.guide} onChange={(v) => set({ guide: v })} /></Setting>
         {s.guide && <Learned />}
         <Setting title="Updates while working" detail="Local AIs tell you when a part is ready and what they start on next."><Toggle label="Updates while working" on={s.narrate} onChange={(v) => set({ narrate: v })} /></Setting>
         <Setting title="Internet" detail="AIs can search the web and read pages. What they search for is sent to DuckDuckGo or Wikipedia."><Toggle label="Internet" on={s.web} onChange={(v) => set({ web: v })} /></Setting>
         <Setting title="File edits" detail="Edits written at once can be undone from the chat."><select class="field" value={s.editMode} onChange={(e) => set({ editMode: e.currentTarget.value as Settings["editMode"] })}><option value="review">Review every edit</option><option value="auto">Write immediately, except protected files</option></select></Setting>
+        <Setting title="Folders outside the project" detail="AIs may read and change files in these without asking. A folder is added when you allow it for good."><div class="folders">{s.folders.map((f) => <div key={f}><code>{f}</code><IconButton small label={`Do not allow ${f} any more`} onClick={() => set({ folders: s.folders.filter((x) => x !== f) })}><Trash2 size={13} /></IconButton></div>)}{!s.folders.length && <small>None yet</small>}</div></Setting>
         <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={8} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting></>}
       {page === "Editor" && <>
         <Setting title="Layout" detail="You can also switch at the top of the window."><select class="field" value={s.layout} onChange={(e) => set({ layout: e.currentTarget.value as Settings["layout"] })}><option value="ai">Chat in the middle</option><option value="code">Editor in the middle</option></select></Setting>

@@ -5,6 +5,7 @@ import { UserError, messageOf } from "../errors";
 import { runShell } from "../exec";
 import type { Git } from "../git";
 import { search } from "../search";
+import { isPrivate, listOutside, outside, readOutside, realOf, within, writeOutside } from "./outside";
 import { APP_TOOLS, NO_ADMIN, locate, needsAdmin, runAppTool, type AppToolContext } from "./app-tools";
 import type { JsonSchema, ToolCall, ToolDef } from "./provider";
 
@@ -20,12 +21,12 @@ const schema = (properties: JsonSchema["properties"], required: string[]): JsonS
 export const ASK_AI: ToolDef = { name: "ask_ai", description: "Ask another AI that the user has set up in Umbra, and get its answer. Use it when the user asks for another AI or a second opinion, or when another view would clearly help with something hard. The other AI can read the project's files but does not see this conversation, so put everything it needs in the question. Its answer can be wrong: judge it, and tell the user what came from it.", schema: schema({ question: str("The complete question"), ai: str("Its name, such as Ollama, LM Studio or Claude Code. A wrong name returns the list of those available") }, ["question", "ai"]) };
 
 export const TOOLS: ToolDef[] = [
-  { name: "list_files", description: "List project files (git-ignored files are omitted). Call it without arguments to see everything.", schema: schema({ glob: str("Optional: a folder, or a glob pattern to narrow the list. Leave it out to list everything. A pattern without a slash matches file names at any depth") }, []) },
-  { name: "read_file", description: "Read a text file with line numbers. Returns up to 2000 lines per call; use start_line to continue. Reflects your own pending edits.", schema: schema({ path: str("Path relative to the project root"), start_line: { type: "integer", description: "First line, from 1" }, end_line: { type: "integer", description: "Last line, inclusive" } }, ["path"]) },
+  { name: "list_files", description: "List project files (git-ignored files are omitted). Call it without arguments to see everything.", schema: schema({ glob: str("Optional: a folder, or a glob pattern to narrow the list. A full path such as ~/Documents lists a folder outside the project. Leave it out to list everything. A pattern without a slash matches file names at any depth") }, []) },
+  { name: "read_file", description: "Read a text file with line numbers. Returns up to 2000 lines per call; use start_line to continue. Reflects your own pending edits.", schema: schema({ path: str("Path relative to the project root, or a full path such as ~/Desktop/notes.txt for a file outside it"), start_line: { type: "integer", description: "First line, from 1" }, end_line: { type: "integer", description: "Last line, inclusive" } }, ["path"]) },
   ...APP_TOOLS,
   { name: "search", description: "Search file contents across the project. Returns path:line: text.", schema: schema({ query: str("Text or regular expression"), regex: { type: "boolean", description: "Treat query as a JavaScript regular expression" }, glob: str("Only search files matching this glob") }, ["query"]) },
   { name: "edit_file", description: "Replace an exact piece of text in an existing file. old_text must match the file exactly, including whitespace and without line numbers, and must be unique unless replace_all is true.", schema: schema({ path: str("Path relative to the project root"), old_text: str("Exact text to replace"), new_text: str("Replacement text"), replace_all: { type: "boolean", description: "Replace every occurrence" } }, ["path", "old_text", "new_text"]) },
-  { name: "write_file", description: "Create a file, or replace the whole content of an existing one. Prefer edit_file for changes to existing files.", schema: schema({ path: str("Path relative to the project root"), content: str("Complete file content") }, ["path", "content"]) },
+  { name: "write_file", description: "Create a file, or replace the whole content of an existing one. Prefer edit_file for changes to existing files.", schema: schema({ path: str("Path relative to the project root, or a full path such as ~/Desktop/notes.txt for a file outside it"), content: str("Complete file content") }, ["path", "content"]) },
   { name: "delete_file", description: "Delete a file.", schema: schema({ path: str("Path relative to the project root") }, ["path"]) },
   { name: "run_command", description: "Run a shell command in the project root, such as tests, builds or linters. Each call starts in the project root, so cd has no lasting effect; to use the terminal the user sees, call control_app with run_in_terminal. Harmless commands run at once; for the others the app asks the user. Do not start servers or other programs that never exit, and do not edit files with it.", schema: schema({ command: str("Shell command"), reason: str("One short sentence telling the user why this is needed"), timeout_seconds: { type: "integer", description: "Default 120, maximum 600" } }, ["command", "reason"]) },
   { name: "web_search", description: "Search the internet. Use it for news, prices, weather, current facts, or anything you are not sure about. Then call read_page on the best result before you answer.", schema: schema({ query: str("What to search for") }, ["query"]) },
@@ -47,6 +48,8 @@ export interface ToolContext extends AppToolContext {
   location?: string;
   signal: AbortSignal;
   approveSecret(path: string): Promise<boolean>;
+  /** Whether a file or folder outside the project may be read or changed. Not there for AIs that only answer. */
+  approveOutside?(real: string, write: boolean): Promise<boolean>;
   onOutput(chunk: string): void;
   onPlan(steps: PlanStep[]): void;
   onImage(path: string, caption?: string): void;
@@ -73,6 +76,7 @@ export function titleOf(call: ToolCall): string {
     case "show_image": return `Show ${i.path ?? "image"}`;
     case "control_app": return ({ look: "Look at the app", show: `Show ${i.target}`, hide: `Hide ${i.target}`, open_preview: `Preview ${i.target}`, share_wifi: `Share on Wi-Fi ${i.target ?? ""}`.trim(), stop_sharing: "Stop sharing", open_app: `Open ${i.target}`, quit_app: `Quit ${i.target}`, read_terminal: "Read the terminal", run_in_terminal: `Terminal: ${i.target}`, read_preview: "Check the web page", command: `${i.target}`, set: `Set ${i.target}`, switch_project: `Go to ${i.target}`, switch_tab: `Switch to ${i.target}`, close_tab: `Close ${i.target}`, close_all_tabs: "Close all tabs", layout: `Switch to ${i.target === "code" ? "Code" : "AI"} layout` } as Record<string, string>)[i.action ?? ""] ?? "Control the app";
     case "ask_ai": return `Ask ${i.ai || "another AI"}`;
+    case "schedule": return ({ add: `Set up a task${i.time ? ` for ${i.time}` : ""}`, list: "Look at the tasks", remove: "Remove a task", pause: "Pause a task", resume: "Resume a task" } as Record<string, string>)[i.action ?? ""] ?? "Tasks";
     case "remember": return `Remember: ${i.note ?? ""}`;
     case "search": return `Search "${i.query ?? ""}"`;
     case "edit_file": return `Edit ${i.path ?? ""}`;
@@ -111,7 +115,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<ToolOut
   if (!tool) return fail(`There is no tool named "${call.name}"`);
   const problem = validate(call.input, tool.schema);
   if (problem) return fail(problem);
-  if (ctx.mode === "ask" && (WRITES.has(call.name) || ["run_in_terminal", "open_app", "quit_app", "set", "command"].includes(String(call.input.action)))) return fail("The user is in Ask mode, which is read-only. Describe the change instead, or suggest switching to Agent mode.");
+  if (ctx.mode === "ask" && (WRITES.has(call.name) || ["run_in_terminal", "open_app", "quit_app", "set", "command", "add", "remove", "pause", "resume"].includes(String(call.input.action)))) return fail("The user is in Ask mode, which is read-only. Describe the change instead, or suggest switching to Agent mode.");
   try { return await execute(call, ctx); }
   catch (error) {
     if (ctx.signal.aborted) return { status: "cancelled", content: "Cancelled by the user", summary: "Cancelled" };
@@ -125,6 +129,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : word.e
 
 async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
   const input = call.input as any;
+  const away = ctx.approveOutside && ["list_files", "read_file", "write_file", "edit_file", "delete_file"].includes(call.name) ? outside(ctx.ws, call.name === "list_files" ? input.glob : input.path, call.name === "write_file") : null;
+  if (away) return elsewhereOnDisk(call.name, input, away, ctx);
   switch (call.name) {
     case "list_files": {
       const names = new Set(await ctx.ws.files());
@@ -151,6 +157,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       const body = lines.slice(start - 1, end).map((l, i) => `${start + i}\t${l}`).join("\n");
       return keep(ok(body + (end < lines.length ? `\n[Showing lines ${start}-${end} of ${lines.length}]` : ""), start === 1 && end === lines.length ? plural(lines.length, "line") : `Lines ${start}–${end} of ${lines.length}`));
     }
+    case "schedule": return ok(await runAppTool(call.name, input, ctx), "Done");
     case "open_file": case "show_image": case "control_app": {
       const result = await runAppTool(call.name, input, ctx);
       // Small models open a file and believe they have read it, so during work on the code they get it as well.
@@ -368,6 +375,39 @@ function byLines(text: string, want: string, put: string): [string, string] | nu
 }
 
 /** Stages an edit, applies it in auto mode, and tells the model exactly which of the two happened. */
+/** Files outside the open folder. They are not part of the project's review, so the folder is approved instead. */
+async function elsewhereOnDisk(tool: string, input: any, abs: string, ctx: ToolContext): Promise<ToolOutcome> {
+  const real = await realOf(abs), writes = tool !== "read_file" && tool !== "list_files";
+  if (within(ctx.ws.root, real)) throw new UserError(`${abs} leads into the project. Use its path there: ${ctx.ws.rel(real)}`);
+  if (tool === "delete_file") throw new UserError(`Files outside the project are not deleted from here. Move it to the Trash with run_command: mv "${abs}" ~/.Trash/`);
+  if (!await ctx.approveOutside!(real, writes)) return { status: "denied", content: `The user did not allow this for ${abs}. Continue without it.`, summary: "Not allowed" };
+  if (tool === "list_files") { const list = await listOutside(real); return ok(list.length ? `In ${abs} (outside the project):\n${list.join("\n")}` : `${abs} is empty`, plural(list.length, "entry").replace("entrys", "entries")); }
+  const text = await readOutside(real);
+  if (tool === "read_file") {
+    if (text === null) throw new UserError(`File not found: ${abs}`);
+    const lines = text.split("\n"), start = Math.max(1, input.start_line ?? 1), end = Math.min(lines.length, input.end_line ?? lines.length, start + 1999);
+    if (start > lines.length) throw new UserError(`The file has only ${lines.length} lines`);
+    ctx.seen?.add(real);
+    const out = ok(lines.slice(start - 1, end).map((l, i) => `${start + i}\t${l}`).join("\n") + (end < lines.length ? `\n[Showing lines ${start}-${end} of ${lines.length}]` : ""), plural(end - start + 1, "line"));
+    return isPrivate(real) || isSecret(real) ? { ...out, saved: "(contents not stored in the saved chat because this file may contain secrets)" } : out;
+  }
+  let after: string;
+  if (tool === "write_file") {
+    if (text?.trim() && ctx.seen && !ctx.seen.has(real)) { ctx.seen.add(real); return { status: "error", content: `${abs} already exists and you have not read it, so nothing was written. ${text.length < 12000 ? `It contains:\n${text}` : "Read it first."}`, summary: "Read it first" }; }
+    after = input.content;
+  } else {
+    if (text === null) throw new UserError(`File not found: ${abs}`);
+    if (!input.old_text) throw new UserError("old_text must not be empty");
+    const [from, to] = text.includes(input.old_text) ? [input.old_text, input.new_text] as [string, string] : closeMatch(text, input.old_text, input.new_text) ?? ["", ""], count = from ? text.split(from).length - 1 : 0;
+    if (!count) throw new UserError("old_text was not found in the file, so nothing was changed. Read the file and copy the text exactly.");
+    if (count > 1 && !input.replace_all) throw new UserError(`old_text appears ${count} times, so nothing was changed. Include the lines around it, or set replace_all.`);
+    after = input.replace_all ? text.split(from).join(to) : text.replace(from, () => to);
+  }
+  if (after === text) return ok("The file already has this content. Nothing changed.", "No change");
+  const kept = await writeOutside(ctx.ws, real, after); ctx.seen?.add(real);
+  return ok(`Written to ${abs}.${kept ? ` The version from before is in ${kept}.` : ""}`, text === null ? "new file · written" : "written");
+}
+
 async function stage(ctx: ToolContext, path: string, after: string | null): Promise<ToolOutcome> {
   const change = await ctx.changes.stage(path, after);
   if (!change) return ok("The file already has this content. Nothing changed.", "No change");

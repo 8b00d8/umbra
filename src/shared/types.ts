@@ -88,6 +88,10 @@ export interface Settings {
   smartCommands: boolean;
   /** Commands run without asking, except those that could do damage that cannot be undone. */
   trust: boolean;
+  /** Folders outside the project that AIs may read and change without asking. */
+  folders: string[];
+  /** Something that changed with an update and that the user has not been told yet. */
+  news: "" | "own";
   /** Local AIs tell what they have done and what comes next while they work. */
   narrate: boolean;
   /** Umbra's own small model reads messages to local AIs first and tells them what to do. */
@@ -112,6 +116,24 @@ export interface Settings {
   quickKey: boolean;
   recents: string[];
 }
+/** Something Umbra does at a set time. */
+export interface Task {
+  id: string;
+  /** "ask": an AI does what `text` says, in the folder `root`. "whatsapp": `text` is sent to the number `to`. */
+  kind: "ask" | "whatsapp";
+  text: string; to?: string; root?: string;
+  /** HH:MM */
+  time: string;
+  /** 0 is Sunday. Empty means every day. */
+  days: number[];
+  /** Only once, on this day (YYYY-MM-DD). */
+  date?: string;
+  on: boolean;
+  /** Everything up to here is done or does not count. */
+  seen: number;
+  last?: { at: number; ok: boolean; text: string };
+}
+export type TaskInput = Pick<Task, "kind" | "text" | "to" | "root" | "time" | "days" | "date"> & { id?: string };
 export interface OpenProject { root: string; ai: string }
 /** An open folder, as its tab shows it. */
 export interface ProjectTab { root: string; name: string; active: boolean; state: "idle" | "working" | "waiting" | "done" }
@@ -154,7 +176,7 @@ export interface ChangeContent { change: Change; before: string; after: string }
 export type ApprovalDecision = "allow" | "allow-session" | "apply-and-allow" | "deny";
 export interface Approval {
   id: string;
-  kind: "command" | "read-secret" | "ask-ai";
+  kind: "command" | "read-secret" | "ask-ai" | "folder" | "task";
   /** ask-ai: who is asked. */
   target?: string;
   detail: string;

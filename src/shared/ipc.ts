@@ -117,6 +117,14 @@ export interface Api {
   "changes:reject"(ids: string[]): T.Change[];
   "changes:undo"(id: string): T.Change;
 
+  "tasks:list"(): T.Task[];
+  "tasks:put"(task: T.TaskInput): T.Task;
+  "tasks:remove"(id: string): void;
+  "tasks:turn"(id: string, on: boolean): void;
+  "tasks:run"(id: string): void;
+  /** Whether macOS lets Umbra press keys, which sending a WhatsApp message needs. Asks the user for it when wanted. */
+  "tasks:allowed"(ask: boolean): boolean;
+
   "remote:status"(): RemoteStatus;
   "remote:set"(patch: { on?: boolean; awake?: boolean }): RemoteStatus;
   "remote:code"(): RemoteStatus;
@@ -136,6 +144,7 @@ export interface Api {
 export type Channel = keyof Api;
 
 export const CHANNELS: Channel[] = [
+  "tasks:list", "tasks:put", "tasks:remove", "tasks:turn", "tasks:run", "tasks:allowed",
   "ws:pick", "ws:open", "ws:current", "ws:close", "ws:home", "projects:list", "projects:open", "projects:close",
   "fs:list", "fs:read", "fs:write", "fs:create", "fs:move", "fs:trash", "fs:import", "fs:reveal", "fs:files", "fs:image", "fs:search", "fs:replace",
   "git:status", "git:init", "git:diff", "git:stage", "git:unstage", "git:discard", "git:commit", "git:branches", "git:switch",
@@ -178,6 +187,7 @@ export interface Events {
   "remote:changed": RemoteStatus;
   "update:changed": T.UpdateState;
   "models:changed": T.ModelJob[];
+  "tasks:changed": T.Task[];
   "share:changed": T.ShareState | null;
   "ws:changed": T.Workspace | null;
   "menu": string;
@@ -186,7 +196,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "tasks:changed", "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

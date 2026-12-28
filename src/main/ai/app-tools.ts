@@ -1,6 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { UiAction } from "../../shared/types";
+import type { Task, UiAction } from "../../shared/types";
+import { whenOf } from "../../shared/when";
+import { daysOf, type Tasks } from "../tasks";
 import { UserError } from "../errors";
 import type { Workspace } from "../workspace";
 import type { ChangeStore } from "./changes";
@@ -27,9 +29,16 @@ export const APP_TOOLS: ToolDef[] = [
     "set: change how the app looks. target: fontSize=8..32, tabSize=1..8, wordWrap=true/false or minimap=true/false.",
     "layout: target ai (chat in the middle) or code (editor in the middle).",
   ].join("\n"), schema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["look", "read_terminal", "run_in_terminal", "read_preview", "open_app", "quit_app", "switch_project", "command", "set", "show", "hide", "open_preview", "share_wifi", "stop_sharing", "switch_tab", "close_tab", "close_all_tabs", "layout"], description: "What to do" }, target: { type: "string", description: "What to do it to" } } } },
+  { name: "schedule", description: "Do something at a set time, once or again and again, as in \"every day at 12\". It runs while Umbra is open. Actions: add, list, remove, pause, resume. For a WhatsApp message give whatsapp, and do is the exact message. For anything else do is the full instruction an AI gets at that time. Umbra asks the user to confirm.", schema: { type: "object", required: ["action"], properties: {
+    action: { type: "string", enum: ["add", "list", "remove", "pause", "resume"], description: "What to do" }, do: { type: "string", description: "add: the instruction, or the exact message for WhatsApp" }, time: { type: "string", description: "add: 24 hours, such as 12:00" },
+    days: { type: "string", description: "add: every day (default), weekdays, or days such as mon, wed" }, date: { type: "string", description: "add: only for something that happens once: YYYY-MM-DD" }, whatsapp: { type: "string", description: "add: the phone number with country code that gets the message, exactly as the user gave it" }, id: { type: "string", description: "remove, pause, resume: the task's id from list" } } } },
 ];
 
 export interface AppToolContext {
+  /** Things to do at a set time. Not there for AIs that only answer. */
+  tasks?: Tasks;
+  /** Shows the user a task before it is set up. */
+  approveTask?(what: string): Promise<boolean>;
   ws: Workspace; changes: ChangeStore;
   /** Performs the action in the window and resolves to a description of the result. */
   ui(action: UiAction): Promise<string>;
@@ -113,7 +122,30 @@ async function server(ctx: AppToolContext, page: string): Promise<string> {
 export const needsAdmin = (command: string, said = ""): boolean => /(^|[;&|(]\s*)(sudo|doas|su)\b/.test(command.trim()) && !/\b(sudo|administrator|admin|root)\b/i.test(said.replace(/\b(no|not|without|don.?t|cannot|can.?t)\b[^.!?]*/gi, ""));
 export const NO_ADMIN = "This needs an administrator password, which the user does not have. Do not try sudo again and do not ask for a password. Do it without: to open a website on the phone or in the Wi-Fi, call control_app with action share_wifi; to install a tool, install it inside the project, or run it with npx.";
 
+async function schedule(input: any, ctx: AppToolContext): Promise<string> {
+  const { tasks } = ctx;
+  if (!tasks || !ctx.approveTask) throw new UserError("Tasks cannot be set up from here");
+  const line = (t: Task) => `${t.id}: ${whenOf(t)}${t.on ? "" : " (paused)"}: ${t.kind === "whatsapp" ? `WhatsApp to +${t.to}: ` : ""}${t.text}${t.last ? ` [last: ${t.last.ok ? "done" : "failed"}, ${t.last.text}]` : ""}`;
+  if (input.action === "list") return tasks.all().map(line).join("\n") || "There are no tasks.";
+  if (input.action !== "add") {
+    if (!input.id) throw new UserError("Give the id of the task. Call schedule with action list to see it.");
+    const t = tasks.find(input.id);
+    if (input.action === "remove") { tasks.remove(t.id); return `Removed: ${line(t)}`; }
+    if (input.action === "resume" && !await ctx.approveTask(`${whenOf(t)}\n${t.kind === "whatsapp" ? `WhatsApp message to +${t.to}:\n` : ""}${t.text}`)) throw new UserError("The user did not want this");
+    tasks.turn(t.id, input.action === "resume"); return `${input.action === "pause" ? "Paused" : "On again"}: ${line(t)}`;
+  }
+  if (!input.time) throw new UserError("add needs a time, such as 12:00. If the user did not say when, ask.");
+  if (!input.do?.trim()) throw new UserError("add needs do: the instruction, or the message");
+  if (/whats ?app/i.test(ctx.said ?? "") && !input.whatsapp && !/open whats ?app\W*$/i.test(input.do)) throw new UserError("For a WhatsApp message give whatsapp: the phone number with its country code. If the user did not give the number, ask for it.");
+  const given = { kind: input.whatsapp ? "whatsapp" as const : "ask" as const, text: String(input.do), to: input.whatsapp, root: ctx.ws.root, time: String(input.time), days: daysOf(input.days), date: input.date || undefined };
+  const t = tasks.prepare(given);
+  if (!await ctx.approveTask(`${whenOf(t)}\n${t.kind === "whatsapp" ? `WhatsApp message to +${t.to}:\n` : ""}${t.text}`)) throw new UserError("The user did not want this task");
+  const made = tasks.put(given);
+  return `Set up. ${line(made)}\nTell the user in one or two sentences: when it runs, that Umbra must be open and the Mac awake then${t.kind === "whatsapp" ? " and unlocked, that macOS may ask once whether Umbra may control the computer (Accessibility), which is needed to press Enter," : ""} and that all tasks are under Tasks in the sidebar.`;
+}
+
 export async function runAppTool(name: string, input: any, ctx: AppToolContext): Promise<string> {
+  if (name === "schedule") return schedule(input, ctx);
   if (name === "control_app") {
     const { action, target } = input;
     if (!["look", "close_all_tabs", "read_terminal", "read_preview", "share_wifi", "stop_sharing"].includes(action) && !target) throw new UserError(`${action} needs a target`);

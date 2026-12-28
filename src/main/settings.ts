@@ -16,7 +16,9 @@ export const DEFAULTS: Settings = {
   activeProvider: "anthropic",
   editMode: "auto",
   smartCommands: true,
-  trust: false,
+  trust: true,
+  folders: [],
+  news: "",
   guide: true,
   web: true,
   narrate: true,
@@ -57,6 +59,8 @@ export class SettingsStore {
     this.data = { ...structuredClone(DEFAULTS), ...pick(saved) };
     // Settings from before the app could judge commands: the old default asked about everything.
     if (saved.smartCommands === undefined) this.data.editMode = "auto";
+    // "Smart" was the start for everybody and still asked before most commands. Who chose to review everything keeps that.
+    if (Object.keys(saved).length && saved.news === undefined && this.data.editMode === "auto" && this.data.smartCommands) { if (saved.trust !== true) this.data.news = "own"; this.data.trust = true; }
     // Presets added in later versions appear for existing users.
     for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id) && !(this.data.ownOnly && OTHER_APPS.includes(p.id))) { if (p.id === "umbra") this.data.providers.unshift({ ...p }); else this.data.providers.push({ ...p }); }
   }
@@ -95,6 +99,10 @@ function pick(input: Record<string, any>): Partial<Settings> {
       out[key] = value.filter((p: any) => typeof p?.root === "string" && typeof p?.ai === "string").slice(0, 30).map((p: any) => ({ root: p.root, ai: p.ai }));
     } else if (key === "prompts") {
       out[key] = value.filter((p: any) => typeof p?.name === "string" && typeof p?.text === "string" && p.name.trim() && p.text.trim()).slice(0, 100).map((p: any) => ({ name: p.name.trim().slice(0, 40), text: p.text.slice(0, 8000) }));
+    } else if (key === "folders") {
+      out[key] = value.filter((p: any) => typeof p === "string" && path.isAbsolute(p)).slice(0, 200);
+    } else if (key === "news") {
+      out[key] = value === "own" ? value : "";
     } else if (key === "layout") {
       out[key] = value === "code" ? "code" : "ai";
     } else out[key] = value;

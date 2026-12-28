@@ -41,6 +41,7 @@ export class Models {
 
   /** The address of the engine, which is started when it is not running. */
   ready(): Promise<string> {
+    if (this.stopped) return Promise.reject(new UserError("Umbra is closing")); // else it could still get the address of an engine that is ending
     return this.starting ??= this.start().catch((e) => { this.starting = null; throw e; });
   }
   get running(): boolean { return !!this.child; }

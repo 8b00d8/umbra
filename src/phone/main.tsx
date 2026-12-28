@@ -162,9 +162,9 @@ function Item({ item, last }: { item: ChatItem; last: boolean }) {
 }
 function Question({ a }: { a: Approval }) {
   const s = state.value!, decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d)), many = pending.value.length, claude = a.reason?.startsWith("Claude Code");
-  return <div class="question"><b>{a.kind === "command" ? "Run this?" : a.kind === "read-secret" ? "Let it read this file? It may hold secrets." : `Send this to ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}?`}</b>
+  return <div class="question"><b>{a.kind === "command" ? "Run this?" : a.kind === "read-secret" ? "Let it read this file? It may hold secrets." : a.kind === "task" ? "Set up this task?" : a.kind === "folder" ? "Let it use this place outside the project?" : `Send this to ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}?`}</b>
     {a.reason && <p>{a.reason}</p>}<pre>{a.detail}</pre>
-    <div class="answers">{([[a.kind === "command" ? many && !claude ? "Accept edits and run" : "Run" : "Allow", a.kind === "command" && many && !claude ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ["Don't allow", "deny"]] as [string, ApprovalDecision][]).map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i>{label}</button>)}</div></div>;
+    <div class="answers">{([[a.kind === "command" ? many && !claude ? "Accept edits and run" : "Run" : "Allow", a.kind === "command" && many && !claude ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ...(a.kind === "folder" && !a.risky ? [["Always allow this folder", "allow-session"]] : []), ["Don't allow", "deny"]] as [string, ApprovalDecision][]).map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i>{label}</button>)}</div></div>;
 }
 const Questions = () => <>{state.value?.approvals.map((a) => <Question key={a.id} a={a} />)}</>;
 

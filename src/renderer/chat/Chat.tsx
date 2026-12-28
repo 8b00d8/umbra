@@ -183,8 +183,8 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
   const n = a.kind === "command" ? pending.value.length : 0; // live: edits can be resolved while this is open
   const el = useRef<HTMLDivElement>(null), [at, setAt] = useState(0), calm = useRef(Date.now());
   const options: [string, ApprovalDecision][] = [
-    ...(n ? [[`Accept ${n === 1 ? "edit" : "edits"} and run`, "apply-and-allow"], ["Run anyway", "allow"]] as [string, ApprovalDecision][] : [[a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : "Allow", "allow"]] as [string, ApprovalDecision][]),
-    ...(a.kind === "command" && !n ? [[a.risky || a.reason?.startsWith("Claude Code") ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] as [string, ApprovalDecision][] : []), ["Don't allow", "deny"]];
+    ...(n ? [[`Accept ${n === 1 ? "edit" : "edits"} and run`, "apply-and-allow"], ["Run anyway", "allow"]] as [string, ApprovalDecision][] : [[a.kind === "command" ? "Run" : a.kind === "ask-ai" ? "Ask" : a.kind === "task" ? "Set it up" : "Allow", "allow"]] as [string, ApprovalDecision][]),
+    ...(a.kind === "command" && !n ? [[a.risky || a.reason?.startsWith("Claude Code") ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] as [string, ApprovalDecision][] : []), ...(a.kind === "folder" && !a.risky ? [["Always allow this folder", "allow-session"]] as [string, ApprovalDecision][] : []), [a.kind === "task" ? "No" : "Don't allow", "deny"]];
   const decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d));
   useEffect(() => { if (!document.activeElement || document.activeElement === document.body) el.current?.focus(); }, []);
   const onKey = (e: KeyboardEvent) => {
@@ -201,7 +201,7 @@ function ApprovalCard({ approval: a }: { approval: Approval }) {
   };
   return (
     <div class="approval" role="alertdialog" aria-label="Approval needed" tabIndex={-1} ref={el} onKeyDown={onKey}>
-      <b>{a.kind === "command" ? "Run this command?" : a.kind === "ask-ai" ? `Ask ${memberOf(a.target!).name}?` : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b>
+      <b>{a.kind === "command" ? "Run this command?" : a.kind === "ask-ai" ? `Ask ${memberOf(a.target!).name}?` : a.kind === "task" ? "Set up this task?" : a.kind === "folder" ? `Let ${provider() ? personaOf(provider()!).name : "the AI"} use this ${a.risky && a.reason?.startsWith("This") ? "file" : "folder"} outside the project?` : `Let ${provider() ? personaOf(provider()!).name : "the AI"} read this file?`}</b>
       <pre>{a.detail}</pre>
       {a.reason && <p>{a.reason}</p>}
       {a.kind === "read-secret" && <p>It may contain passwords or keys. Its contents will be sent to {provider()?.name ?? "your AI provider"}.</p>}

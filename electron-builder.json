@@ -18,7 +18,7 @@
     "extraResources": [{ "from": "build/engine-mac", "to": "engine" }],
     "darkModeSupport": true,
     "files": ["dist/**", "package.json", "THIRD-PARTY.md", "licenses/**", "!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
-    "extendInfo": { "NSDownloadsFolderUsageDescription": "Umbra looks here for new versions of itself.", "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
+    "extendInfo": { "NSAppleEventsUsageDescription": "Umbra presses Enter in WhatsApp to send the messages you scheduled.", "NSDesktopFolderUsageDescription": "Your AI reads or writes files here when you ask it to.", "NSDocumentsFolderUsageDescription": "Your AI reads or writes files here when you ask it to.", "NSDownloadsFolderUsageDescription": "Umbra looks here for new versions of itself.", "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
   },
   "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"], "extraResources": [{ "from": "build/engine-linux", "to": "engine" }] }
 }

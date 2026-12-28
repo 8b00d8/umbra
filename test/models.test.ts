@@ -45,8 +45,8 @@ test("models of Ollama move in with everything they need, and shared parts stay 
   const m = make(home), found = await m.found(); assert.deepEqual(found.map((f) => f.name).sort(), ["hf.co/maker/Two-GGUF:Q4_K_M", "one:8b"]);
   assert.equal(await m.bring(one), "one:8b"); assert.ok(!existsSync(one)); assert.ok(existsSync(two)); assert.ok(existsSync(path.join(dir, "blobs", `sha256-${sha("shared text")}`))); assert.ok(!existsSync(path.join(dir, "blobs", `sha256-${sha(gguf("one"))}`)));
   await m.bring(two); assert.ok(!existsSync(path.join(dir, "blobs", `sha256-${sha("shared text")}`))); assert.deepEqual((await m.list()).map((x) => x.name), ["hf.co/maker/Two-GGUF:Q4_K_M", "one:8b"]);
-  // the engine keeps to this computer and can be started again
-  const at = await m.ready(); assert.match(at, /^http:\/\/127\.0\.0\.1:\d+$/); m.stop(); await assert.rejects(m.ready().then((b) => fetch(b)), () => true);
+  // the engine keeps to this computer, and is not used after it was stopped
+  const at = await m.ready(); assert.match(at, /^http:\/\/127\.0\.0\.1:\d+$/); m.stop(); await assert.rejects(m.ready(), /closing/);
 });
 
 test("an incomplete model of Ollama stays where it is", real, async () => {

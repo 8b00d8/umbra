@@ -1,12 +1,14 @@
+import { Tasks } from "./tasks";
+import { whatsapp } from "./ai/mac";
 import { randomUUID } from "node:crypto";
-import { app, BaseWindow, dialog, globalShortcut, net, Notification, powerMonitor, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
+import { app, systemPreferences, BaseWindow, dialog, globalShortcut, net, Notification, powerMonitor, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEvent } from "../shared/chat";
 import type { Events, EventName } from "../shared/ipc";
-import type { AgentEvent, Approval, ApprovalDecision, ChatItem, ChatRequest, PlanStep, ChatView, GroupView, ProjectTab, Settings } from "../shared/types";
+import type { AgentEvent, Approval, ApprovalDecision, ChatItem, ChatRequest, PlanStep, ChatView, GroupView, ProjectTab, Settings, Task } from "../shared/types";
 import { Agent } from "./ai/agent";
 import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
@@ -84,6 +86,25 @@ export class Main {
     engine: app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(app.getAppPath(), "build", process.platform === "darwin" ? "engine-mac" : "engine-linux"), data: app.getPath("userData"), home: app.getPath("home"), memory: os.totalmem(),
     changed: (jobs) => { for (const { space } of this.tabs) space?.tell("models:changed", jobs); },
   });
+  /** Things Umbra does at a set time. */
+  readonly tasks = new Tasks({
+    file: path.join(app.getPath("userData"), "tasks.json"), run: (task) => this.runTask(task),
+    changed: (list) => { for (const { space } of this.tabs) space?.tell("tasks:changed", list); },
+    tell: (task) => { if (Notification.isSupported()) new Notification({ title: task.last!.ok ? "Task done" : "Task not done", body: `${task.text.slice(0, 80)}\n${task.last!.text}` }).show(); },
+  });
+  /** Whether macOS lets Umbra press keys in other apps. */
+  maySend(ask: boolean): boolean { return process.platform !== "darwin" || systemPreferences.isTrustedAccessibilityClient(ask); }
+  private async runTask(t: Task): Promise<string | null> {
+    if (t.kind === "whatsapp") return whatsapp(t.to!, t.text, () => this.maySend(false));
+    const space = this.spaceOf(t.root!), p = space?.project;
+    if (!space || !p) throw new UserError(`The folder is not there any more: ${t.root}`);
+    if (p.agent.busy || p.team.busy) return null;
+    space.tell("chat:opened", { view: space.openChat(null), ai: space.settings.get().activeProvider });
+    await space.send({ text: t.text, mode: "agent", attachments: [] });
+    const end = p.chat?.items.findLast((i) => i.kind === "end");
+    if (end?.kind === "end" && p.chat?.items.at(-1) === end) throw new UserError(end.message ?? "The AI did not finish");
+    return `Done by ${space.settings.provider().name.replace(" (local)", "")} in ${path.basename(p.ws.root)}. The chat says what came of it`;
+  }
   /** Only Umbra's own local models, or LM Studio and Ollama as well. Their chats and preferences go on with Umbra's own. */
   onlyOwn(on: boolean): void {
     const now = this.settings.get(), gone = (id: string) => OTHER_APPS.includes(id);
@@ -353,8 +374,8 @@ export class App {
   }
 
   /** Asks on every screen; the first answer counts. */
-  private confirm(command: string): Promise<boolean> {
-    const id = randomUUID(), approval: Approval = { id, kind: "command", detail: command, reason: "Claude Code wants to do this" };
+  private confirm(command: string, kind: Approval["kind"] = "command"): Promise<boolean> {
+    const id = randomUUID(), approval: Approval = { id, kind, detail: command, reason: "Claude Code wants to do this" };
     return new Promise((resolve) => {
       const done = (yes: boolean) => {
         if (!this.asked.delete(id)) return;
@@ -381,10 +402,10 @@ export class App {
       const m = await project.team.find(String(input.ai), "claude-code", true);
       return `${m.name} answered:\n${await project.team.ask(m, String(input.question), AbortSignal.timeout(300000), () => {})}`;
     }
-    return runAppTool(name, input, { ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action), share: this.main.sharing,
+    return runAppTool(name, input, { tasks: this.main.tasks, approveTask: (what) => this.confirm(what, "task"), ws: project.ws, changes: project.changes, ui: (action) => this.ui.request(action), share: this.main.sharing,
       approveCommand: async (command, _why, terminal) => { // Claude Code has no approval card in the chat, so the window asks
         const { smartCommands, trust, editMode, protectedPatterns } = this.settings.get();
-        if (trust && editMode === "auto" && !isRisky(command)) return true;
+        if (trust && editMode === "auto" && !isRisky(command, this.settings.get().folders)) return true;
         return (smartCommands && await isSafe(command, project.ws, protectedPatterns, terminal)) || this.confirm(command);
       } });
   });
@@ -479,7 +500,8 @@ export class App {
         this.emit("settings:changed", this.settings.get()); this.main.share(this);
       },
       ui: (action) => this.ui.request(action),
-      share: this.main.sharing,
+      share: this.main.sharing, tasks: this.main.tasks,
+      allowFolder: (dir) => { this.settings.set({ folders: [...this.settings.get().folders.filter((f) => f !== dir), dir] }); this.emit("settings:changed", this.settings.get()); this.main.share(this); },
       guide: () => this.settings.get().guide ? this.main.guide : null,
       notes: () => chats.notes(1500),
     });
@@ -518,7 +540,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); main?.models.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
+  app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); main?.models.stop(); main?.tasks.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
     const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: [] }); });
   void app.whenReady().then(start);
 }
@@ -544,5 +566,6 @@ async function start(): Promise<void> {
   main.updateQuickKey();
   void main.remote.start();
   void main.updates.start();
+  main.tasks.start(); powerMonitor.on("resume", () => void main.tasks.check());
   app.on("activate", () => { if (!main.window) main.createWindow(); else if (!main.window.isVisible()) main.window.show(); });
 }

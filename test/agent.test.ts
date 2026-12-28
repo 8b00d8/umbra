@@ -24,7 +24,7 @@ async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Re
   const events: AgentEvent[] = [], ui: UiAction[] = [], notes: string[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => DEFAULTS.protectedPatterns, isDirty: (p) => o.dirty?.includes(p) ?? false, trash: async (abs) => rmSync(abs), onUpdate: () => {} });
   const agent: Agent = new Agent({
-    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review", smartCommands: o.smart ?? false }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
+    ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, editMode: o.editMode ?? "review", smartCommands: o.smart ?? false, trust: false }), dirtyFiles: () => o.dirty ?? [], local: () => o.local ?? false,
     identity: () => ({ name: "Testy", instructions: "Be brief.", memory: "- Likes tea" }), remember: (n) => { notes.push(n); },
     ui: async (a) => { ui.push(a); if (a.type === "control" && a.target === "gone") throw new Error("No tab is open for gone"); return "Shown."; },
     provider: () => createProvider(config(kind, server.url), "key"),
@@ -179,7 +179,7 @@ test("open_file opens real files and never guesses silently", async () => {
   await t.ask("go to app");
   assert.equal(t.tool("1").status, "error"); assert.match(t.tool("1").summary, /Did you mean src\/app\.js\?/);
   assert.deepEqual(t.ui, [{ type: "open-file", path: "src/app.js", line: 2 }]);
-  assert.match(t.tool("3").summary, /outside the open folder/); t.server.close();
+  assert.ok(t.events.some((e) => e.type === "approval" && e.approval.kind === "read-secret" && e.approval.detail === "/etc/passwd")); t.server.close(); // a private place is asked about
 });
 test("list_files accepts folder names", async () => {
   const t = await setup([LS("1", "list_files", { glob: "src/" }), LS("2", "list_files", { glob: "." }), LS("3", "list_files", { glob: "nope" }), openaiText("ok")], { files: { "src/a.js": "", "b.js": "" } });

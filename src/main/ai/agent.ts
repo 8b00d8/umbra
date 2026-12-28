@@ -1,3 +1,7 @@
+import { stat } from "node:fs/promises";
+import { basename, dirname } from "node:path";
+import type { Tasks } from "../tasks";
+import { isPrivate, isWide, outside, within } from "./outside";
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, Approval, ApprovalDecision, ChatRequest, PlanStep, Settings, StopReason, UiAction } from "../../shared/types";
 import { UserError, messageOf } from "../errors";
@@ -37,6 +41,8 @@ How to work:
 - Make only the changes the request needs.
 - edit_file and write_file normally produce proposals that the user reviews as diffs. The tool result says whether an edit was written to disk or is still waiting. Describe it the same way.
 - Do not ask for permission in the chat. The app runs harmless commands at once and asks the user itself about the others.
+- Files outside the project can be used with their full path, such as ~/Documents/notes.txt. The app asks the user when that is needed.
+- For something that should happen at a set time, use schedule.
 - Commands run against the files on disk, so pending edits are not included unless the user applies them.
 - For recent facts, or when you are not sure, use web_search and read_page, and name the pages you used.
 - Verify your work with the project's own tests or build when that is useful.
@@ -66,6 +72,8 @@ Which tool:
 - "run it", "test it", or a command you need for the work: run_command. It runs hidden. Never ask for permission in the chat: the app asks by itself when that is needed.
 - A server or program that keeps running: control_app with action run_in_terminal. It also runs hidden. When the user wants to see the terminal: control_app with action show and target terminal.
 - "put it on my Wi-Fi", "I want to open it on my iPhone": control_app with action share_wifi and the folder of the website as target. That is all it takes: no command, no installation, no password. Then give the user the address. "stop sharing": action stop_sharing.
+- "every day at 12 do X", "at 6 send Y on WhatsApp", "what are my tasks": schedule.
+- Files outside the project, such as ~/Desktop or ~/Documents: list_files, read_file and write_file with the full path.
 - The user has no administrator password. Never use sudo and never ask for a password: find a way without it.
 - "what did I change": git_diff.
 - News, weather, prices, "look it up", anything recent or that you are not sure of: web_search, then read_page on the best result. Say where it is from.
@@ -155,6 +163,9 @@ export function obviousTool(text: string): "list_files" | "control_app" | "remem
   return null;
 }
 
+/** "every day at 12", "tomorrow at 6 pm", "each Monday": something for later. */
+export const TIMED = (text: string): boolean => /\b(every|each) (single )?(day|morning|noon|evening|night|week|weekday|hour|(mon|tues|wednes|thurs|fri|satur|sun)day)s?\b|\b(daily|weekly|remind me)\b|\b(tomorrow|tonight|today)?\s*\bat (\d{1,2}([:.]\d{2})?\s*(am|pm|o.?clock)|\d{1,2}:\d{2}|noon|midnight)\b|\b(tomorrow|tonight) at \d{1,2}\b|\b(scheduled?|my) tasks?\b/i.test(text) && !/\b(function|code|cron|component|css|website|page|bug)\b/i.test(text);
+
 export interface AgentDeps {
   ws: Workspace; git: Git; changes: ChangeStore;
   settings(): Settings;
@@ -166,6 +177,9 @@ export interface AgentDeps {
   /** Who the active AI is, what the user told it, and what it noted in earlier chats. */
   identity(): { name: string; instructions: string; memory: string };
   remember(note: string): void;
+  tasks?: Tasks;
+  /** The user lets AIs use a folder outside the project from now on. */
+  allowFolder?(dir: string): void;
   share?: ToolContext["share"];
   /** Umbra's own small model. Null when it is turned off. */
   guide?(): Guide | null;
@@ -237,6 +251,7 @@ export class Agent {
     if (!guide) { this.before = null; return; }
     if (r.intent) guide.learn(r.text, r.intent);
     else if (last && notTheWeb(r.text)) guide.learn(last.text, "web", 1, true);
+    if (!r.intent && TIMED(r.text)) { this.pace = "work"; this.only = null; this.before = { text: r.text, intent: null }; return; } // for later, so nothing is done at once
     const read = r.intent ? { intent: r.intent, sure: 1 } : guide.read(r.text), sure = !!read && read.sure >= SURE;
     if (read) this.deps.emit({ type: "understood", intent: read.intent, sure, ...(r.intent && { chosen: true }) });
     let intent = sure ? read.intent : null;
@@ -555,6 +570,7 @@ export class Agent {
           approveCommand: (command, why, terminal) => this.approveCommand(command, why, terminal),
           seen: this.deps.local() ? this.seen : undefined, works: this.works(this.request?.text ?? ""), said: this.request?.text, web: this.web, pageLimit: this.deps.local() ? 7000 : 20000,
           approveSecret: (path) => this.approveSecret(path),
+          ...(!this.deps.readOnly && { approveOutside: (real: string, write: boolean) => this.approveOutside(real, write), tasks: this.deps.tasks, approveTask: async (what: string) => await this.ask({ kind: "task", detail: what }) !== "deny" }),
           onOutput: (chunk) => emit({ type: "tool-output", id: call.id, chunk }),
           onPlan: (steps) => {
             // A model that works without a word still lets the user follow: its own plan says what is done.
@@ -570,7 +586,7 @@ export class Agent {
         });
         emit({ type: "tool-end", id: call.id, status: outcome.status, title, summary: outcome.summary });
       }
-      if (outcome.status === "ok" && ["edit_file", "write_file"].includes(call.name)) this.changed.add(this.deps.ws.rel(String(call.input.path)));
+      if (outcome.status === "ok" && ["edit_file", "write_file"].includes(call.name) && !outside(this.deps.ws, call.input.path)) this.changed.add(this.deps.ws.rel(String(call.input.path)));
       if (outcome.status === "error" && this.deps.local()) {
         const help = TOOLS.some((t) => t.name === call.name) ? HELP[call.name] : `The tools you have are: ${TOOLS.map((t) => t.name).join(", ")}.`;
         if (help) outcome.content += `\n\n${help}`;
@@ -587,7 +603,7 @@ export class Agent {
   }
   private async approveCommand(command: string, reason: string, terminal = false): Promise<boolean> {
     if (this.deps.readOnly) return false; // nobody is asked while several AIs answer
-    const { smartCommands, trust, editMode, protectedPatterns } = this.deps.settings(), risky = isRisky(command);
+    const { smartCommands, trust, editMode, protectedPatterns } = this.deps.settings(), risky = isRisky(command, this.deps.settings().folders);
     if (smartCommands && await isSafe(command, this.deps.ws, protectedPatterns, terminal)) return true;
     const pending = this.deps.changes.pending();
     // A remembered command still asks when unapplied edits would make its result misleading.
@@ -618,6 +634,23 @@ export class Agent {
     return allowed;
   }
 
+  private async approveOutside(real: string, write: boolean): Promise<boolean> {
+    const { trust, editMode, folders } = this.deps.settings(), secret = isPrivate(real) || isSecret(real), key = `${write ? "write" : "read"} ${real}`;
+    if (secret) {
+      if (this.allowedSecrets.has(key)) return true;
+      const yes = await this.ask(write ? { kind: "folder", detail: real, reason: "This belongs to the settings or the private data of your Mac.", risky: true } : { kind: "read-secret", detail: real }) !== "deny";
+      if (yes) this.allowedSecrets.add(key);
+      return yes;
+    }
+    if (!write && trust && editMode === "auto") return true;
+    const dir = await stat(real).then((s) => s.isDirectory(), () => false) ? real : dirname(real), wide = isWide(dir);
+    if (folders.some((f) => within(f, dir)) || this.allowedSecrets.has(`folder ${dir}`)) return true;
+    const answer = await this.ask({ kind: "folder", detail: dir, reason: `To ${write ? "write" : "read"} ${basename(real)}`, ...(wide && { risky: true }) });
+    if (answer === "allow-session" && !wide) this.deps.allowFolder?.(dir);
+    if (answer !== "deny" && wide) this.allowedSecrets.add(key);
+    return answer !== "deny";
+  }
+
   private location(): string {
     const folder = `the project folder ${this.deps.ws.root}`;
     return this.activeFile ? `You are in ${folder}. The file open in the editor is ${this.activeFile}.` : `You are in ${folder}. No file is open in the editor, so you are not inside any file.`;
@@ -627,6 +660,7 @@ export class Agent {
   private async compose(r: ChatRequest, before = this.history): Promise<{ text: string; saved?: string }> {
     const parts: string[] = [], hidden = new Map<string, string>(), told = (tag: string) => before.some((m) => m.role === "user" && m.text.includes(tag));
     if (!told("<about_you>")) { const about = this.introduction(); if (about) parts.push(about); }
+    const timed = r.mode === "agent" && !this.deps.readOnly && TIMED(r.text);
     if (this.pace !== "work" || this.intent === "web") return { text: [...parts, r.text].join("\n\n") };
     if (!told("<project>")) parts.push(await this.projectOverview());
     const decisions = this.deps.readOnly ? [] : this.deps.changes.takeDecisions();
@@ -657,7 +691,8 @@ export class Agent {
     if (this.deps.local() && r.mode === "agent" && !this.deps.readOnly && !told("<code>") && this.works(r.text)) { const code = await this.code(); if (code) parts.push(code); }
     if (r.mode === "ask" && !this.deps.readOnly) parts.push("The user is in Ask mode: answer without changing files or running commands.");
     const advice = this.intent && this.deps.local() ? hint(this.intent, namedIn(r.text, await this.deps.ws.files())) : null;
-    if (advice) parts.push(`<guide>\n${advice}\n</guide>`);
+    if (timed) parts.push("<guide>\nThe user names a time. If something should be done then, or again and again, call schedule with action add. Do not do it now. A WhatsApp message needs the phone number with its country code: if it is missing, ask for it.\n</guide>");
+    else if (advice) parts.push(`<guide>\n${advice}\n</guide>`);
     parts.push(r.text);
     const text = parts.join("\n\n");
     return hidden.size ? { text, saved: parts.map((p) => hidden.get(p) ?? p).join("\n\n") } : { text };
