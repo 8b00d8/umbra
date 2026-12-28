@@ -199,17 +199,21 @@ export type AgentEvent =
   | { type: "plan"; steps: PlanStep[] }
   | { type: "approval"; approval: Approval }
   | { type: "approval-closed"; id: string }
-  | { type: "usage"; input: number; output: number }
-  | { type: "end"; reason: StopReason; message?: string };
+  /** `room` is how much a local model can hold. */
+  | { type: "usage"; input: number; output: number; room?: number }
+  /** `ms` is how long the AI worked on the message. */
+  | { type: "end"; reason: StopReason; message?: string; ms?: number; tokens?: number };
 
 /** One entry of a visible conversation. */
 export type ChatItem =
   | { kind: "user"; text: string; attachments: Attachment[]; turn?: string; understood?: Understood }
   | { kind: "text"; text: string }
-  | { kind: "thinking"; text: string }
+  | { kind: "thinking"; text: string; at?: number; ms?: number }
   | { kind: "notice"; text: string }
   | { kind: "image"; path: string; caption?: string }
-  | { kind: "tool"; id: string; name: string; title: string; status: ToolStatus; summary: string; output: string }
+  | { kind: "tool"; id: string; name: string; title: string; status: ToolStatus; summary: string; output: string; at?: number; ms?: number }
+  /** The end of a finished answer. */
+  | { kind: "took"; ms: number; tokens: number }
   | { kind: "end"; reason: Exclude<StopReason, "done">; message?: string };
 export interface ChatMeta { id: string; /** The AI this chat belongs to. */ provider: string; title: string; updated: number }
 /** One AI's answer in a group chat. */

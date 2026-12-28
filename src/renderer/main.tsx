@@ -1,6 +1,7 @@
 import "@fontsource-variable/jetbrains-mono/wght.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
+import "../shared/term.css";
 import { render } from "preact";
 import { useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
@@ -14,7 +15,7 @@ import { Chat } from "./chat/Chat";
 import { Together } from "./chat/Together";
 import { ClaudeCode } from "./chat/ClaudeCode";
 import { findLocalModels } from "./chat/models";
-import { activity, busy, changes, chats, clearChat, enterAi, enterProject, pending } from "./chat/store";
+import { activity, busy, changes, chat, chats, items, clearChat, enterAi, enterProject, pending } from "./chat/store";
 import { cursor, diffRefresh, EditorArea, Mark } from "./editor/EditorArea";
 import { configureTypeScript, monaco, refreshLib, registerInlineAi } from "./editor/monaco";
 import { activeTab, docs, hasStage, live, openFile, pageInFront, refreshImages, saveAll, syncFromDisk, tabs, activeId } from "./editor/tabs";
@@ -63,11 +64,12 @@ function TitleBar() {
     <header class={`titlebar quiet ${isMac ? "mac" : ""}`}>
       <IconButton label={`Sidebar (${keys("Mod+B")})`} onClick={() => run("view.sidebar")}><PanelLeft size={16} /></IconButton>
       <ProjectTabs />
-      <span class="grow" />
-      <LayoutSwitch />
-      <IconButton label="Open something" onClick={(e) => openMenu(e, [
-        { label: "Web page", hint: keys("Mod+Shift+V"), run: () => run("view.preview") }, { label: "Terminal", hint: keys("Mod+J"), run: () => run("view.terminal") }, { label: "File…", hint: keys("Mod+P"), run: () => run("palette.files") }])}><Plus size={17} /></IconButton>
-      {hasStage.value && <IconButton label={`Workspace (${keys("Mod+\\")})`} onClick={() => run("view.stage")}><PanelRight size={16} /></IconButton>}
+      <span class="grow title">{layout.screen.value === "chat" ? chat.value?.title : ""}</span>
+      {layout.screen.value === "chat" && items.value.length > 0 && <button class="words" title={keys("Mod+Shift+N")} onClick={() => run("ai.new")}>new chat</button>}
+      <button class="words" aria-haspopup="menu" onClick={(e) => openMenu(e, [
+        { label: "Files", hint: keys("Mod+Shift+E"), run: () => openView("explorer") }, { label: "Terminal", hint: keys("Mod+J"), run: () => run("view.terminal") }, { label: "Web page", hint: keys("Mod+Shift+V"), run: () => run("view.preview") }, { label: "Go to file…", hint: keys("Mod+P"), run: () => run("palette.files") }, "-",
+        { label: "Code editor", hint: keys("Mod+Shift+L"), run: () => run("view.layout") }, { label: "Settings", hint: keys("Mod+,"), run: () => run("settings.open") }])}>open</button>
+      {hasStage.value && <IconButton label={`Workspace (${keys("Mod+\\")})`} onClick={() => run("view.stage")}><PanelRight size={15} /></IconButton>}
     </header>
   );
   return (

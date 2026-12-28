@@ -24,6 +24,14 @@ export const pending = computed(() => changes.value.filter((c) => c.state === "p
 /** Written while the AI was busy. They are sent one after the other. */
 export const queued = signal<string[]>([]);
 export const usage = signal({ input: 0, output: 0 });
+/** The work on the current message: when it began, and how much was written. `more` is an estimate until the model counts it. */
+export const work = signal({ since: 0, written: 0, more: 0 });
+/** How full a local model's memory is. */
+export const memory = signal<{ used: number; room: number } | null>(null);
+/** A list to choose from, in the place of the message box. */
+export interface Pick { title: string; detail?: string; empty?: string; options: { label: string; hint?: string; on?: boolean; run(): void }[] }
+export const picker = signal<Pick | null>(null);
+const begin = () => { work.value = { since: Date.now(), written: 0, more: 0 }; };
 export const mode = signal<ChatMode>("agent");
 export const attachments = signal<Attachment[]>([]);
 export const draft = signal("");
@@ -50,14 +58,15 @@ function flush() {
 function apply(list: Item[], e: AgentEvent): void {
   applyEvent(list, e);
   switch (e.type) {
-    case "text": activity.value = "Writing"; break;
-    case "thinking": activity.value = "Thinking"; break;
+    case "text": case "thinking": activity.value = e.type === "text" ? "Writing" : "Thinking"; work.value = { ...work.value, more: work.value.more + e.delta.length / 4 }; break;
     case "tool-start": activity.value = e.name === "run_command" ? `Running ${e.title}` : e.title; break;
     case "tool-end": activity.value = "Thinking"; break;
     case "plan": plan.value = e.steps; break;
     case "approval": approvals.value = [...approvals.value, e.approval]; activity.value = "Waiting for you"; layout.chat.value = true; break;
     case "approval-closed": approvals.value = approvals.value.filter((a) => a.id !== e.id); break;
-    case "usage": usage.value = { input: usage.value.input + e.input, output: usage.value.output + e.output }; break;
+    case "usage": usage.value = { input: usage.value.input + e.input, output: usage.value.output + e.output }; work.value = { ...work.value, written: work.value.written + e.output, more: 0 };
+      if (e.room) memory.value = { used: e.input + e.output, room: e.room };
+      break;
     case "end":
       // What waited is sent now. After a stop or an error it goes back to the message box instead.
       if (queued.value.length) {
@@ -74,7 +83,7 @@ on("chat:started", ({ item }) => {
   if (item?.kind === "user" && item.turn && items.value.some((i) => i.kind === "user" && i.turn === item.turn)) return;
   if (!item && busy.value) return;
   flush();
-  batch(() => { items.value = item ? [...items.value, item] : items.value.filter((i, n, all) => !(i.kind === "end" && n === all.length - 1)); if (item) plan.value = []; busy.value = true; activity.value = "Thinking"; });
+  batch(() => { items.value = item ? [...items.value, item] : items.value.filter((i, n, all) => !(i.kind === "end" && n === all.length - 1)); if (item) plan.value = []; busy.value = true; activity.value = "Thinking"; begin(); });
 });
 on("chat:opened", ({ view, ai }) => {
   const { chat: shown, screen } = layout, was = [shown.value, screen.value] as const;
@@ -89,6 +98,7 @@ function problemsFor(path: string): string[] {
 
 export async function send(text: string, as: ChatMode = mode.value, extra: Attachment[] = attachments.value, intent?: Intent): Promise<boolean> {
   if (busy.value || !text.trim()) return false;
+  if (/^!\s*\S/.test(text)) return shell(text.replace(/^!\s*/, ""));
   if (!workspace.value) { toast("Open a folder first"); return false; }
   if (dirty.value.size && as === "agent") {
     const choice = await choose("Save before the AI works?", `The AI works with saved files. Unsaved: ${[...dirty.value].join(", ")}`, [{ label: "Save All and Send", value: "save", kind: "primary" }, { label: "Send Without Saving", value: "send" }]);
@@ -98,11 +108,17 @@ export async function send(text: string, as: ChatMode = mode.value, extra: Attac
   const turn = crypto.randomUUID();
   batch(() => {
     items.value = [...items.value, { kind: "user", text, attachments: extra, turn }];
-    busy.value = true; activity.value = "Thinking"; attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
+    busy.value = true; activity.value = "Thinking"; begin(); attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
     plan.value = [];
   });
   try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn, intent }); return true; }
   catch (error) { batch(() => { busy.value = false; activity.value = ""; items.value = [...items.value, { kind: "end", reason: "error", message: (error as Error).message }]; }); return true; }
+}
+/** A command the user typed with "!". It runs at once, and the AI sees what came of it. */
+async function shell(command: string): Promise<boolean> {
+  if (!workspace.value) { toast("Open a folder first"); return false; }
+  layout.chat.value = true; layout.screen.value = "chat";
+  try { await call("ai:shell", command); return true; } catch (error) { toastError(error); return false; }
 }
 /** The user says what a message was about: it is asked again that way, and Umbra's own model remembers it. */
 export async function correct(item: Extract<Item, { kind: "user" }>, intent: Intent): Promise<void> {
@@ -111,7 +127,7 @@ export async function correct(item: Extract<Item, { kind: "user" }>, intent: Int
 }
 export async function resume(): Promise<void> {
   if (busy.value) return;
-  batch(() => { busy.value = true; activity.value = "Thinking"; items.value = items.value.filter((i, n, all) => !(i.kind === "end" && n === all.length - 1)); });
+  batch(() => { busy.value = true; activity.value = "Thinking"; begin(); items.value = items.value.filter((i, n, all) => !(i.kind === "end" && n === all.length - 1)); });
   await call("ai:continue");
 }
 export const cancel = () => void call("ai:cancel").catch(toastError);
@@ -180,7 +196,7 @@ on("chats:changed", (list) => {
 });
 export function clearChat(): void {
   queue = [];
-  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; queued.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; });
+  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; queued.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; memory.value = null; picker.value = null; });
 }
 
 export async function resolveChanges(action: "apply" | "reject" | "undo", ids: string[]): Promise<void> {

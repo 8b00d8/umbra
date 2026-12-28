@@ -25,6 +25,14 @@ const isMeta = (m: any): m is ChatMeta => typeof m?.id === "string" && /^[\w-]+$
 /** A real folder, or nothing yet. A link could lead the chats somewhere else. */
 const plain = (p: string): boolean => { try { return lstatSync(p).isDirectory(); } catch { return true; } };
 
+/** The newest chats of a project that is not open. It only looks: nothing is moved or written. */
+export function glimpse(root: string, many: number): ChatMeta[] {
+  try {
+    const list = JSON.parse(readFileSync(path.join(root, HIDDEN, "chats", "index.json"), "utf8"));
+    return Array.isArray(list) ? list.filter(isMeta).sort((a, b) => b.updated - a.updated).slice(0, many).map((m) => ({ id: m.id, provider: m.provider, title: m.title.slice(0, 200), updated: m.updated })) : [];
+  } catch { return []; }
+}
+
 /** Saved conversations of one project. Every chat belongs to one AI. They are in a hidden folder of the project, so they move with it. */
 export class ChatStore {
   private dir: string;

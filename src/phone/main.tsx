@@ -1,22 +1,25 @@
 import "@fontsource-variable/jetbrains-mono";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
+import "../shared/term.css";
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
-import { ArrowUp, ArrowUpCircle, Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleDot, File, Folder, GitCompare, LoaderCircle, LogOut, MessageSquare, Paperclip, Plus, Share, SquareTerminal, Square, Trash2, X } from "lucide-preact";
-import { NEXT_THINK, THINKS, callOf, changeOf, sizeOf } from "../shared/chat";
+import { ArrowUp, ArrowUpCircle, Bell, BellOff, Check, ChevronLeft, ChevronRight, Ellipsis, File, Folder, LoaderCircle, LogOut, Paperclip, Plus, Share, Square, Trash2, X } from "lucide-preact";
+import { NEXT_THINK, THINKS, changeOf } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
 import { CHOICES, INTENTS, type Intent } from "../shared/guide";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
-import type { Approval, ApprovalDecision, Change, ChatItem, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
+import type { PhoneProject } from "../shared/phone";
+import { DiffLines, End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
+import type { Approval, ApprovalDecision, Change, ChatItem, ChatMeta, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
 import { PhotoButton } from "./PhotoButton";
 import { Term } from "./Term";
 import { UpdateBar, Updates, updateText, updating } from "./Update";
-import { activity, attachments, attempt, call, connect, draft, goTo, link, note, pair, pending, say, screen, send, setScreen, state, tab, useAi, type Tab } from "./store";
+import { activity, all, attachments, attempt, call, connect, draft, enter, forget, goTo, leave, link, look, newChat, note, pair, pending, place, projects, queued, say, screen, send, setScreen, state, tab, toggleAll, useAi, visit, visitChat, work, type Tab } from "./store";
 
 const copy = (text: string) => { // the modern way needs https, which a home network does not have
   const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();
@@ -45,31 +48,27 @@ function Sheet() {
 const Line = ({ icon, title, detail, on, end, run }: { icon?: ComponentChildren; title: string; detail?: string; on?: boolean; end?: ComponentChildren; run(): void }) =>
   <button class={`line-row ${on ? "on" : ""}`} onClick={run}>{icon}<span><b>{title}</b>{detail && <small>{detail}</small>}</span>{end ?? (on && <Check size={17} />)}</button>;
 
+const open = (title: string, body: () => ComponentChildren) => { sheet.value = { title, body }; };
 /** What reached Downloads while the Mac sat in the back is found now. */
-const showUpdates = () => { sheet.value = { title: "Update Umbra", body: () => <Updates /> }; void call("phone:look").catch(() => {}); };
-const STATES = { idle: "", working: "Working", waiting: "Needs your answer", done: "Done" };
-function Projects() {
-  const s = state.value;
-  if (!s) return null;
-  const other = s.recents.filter((r) => !s.projects.some((p) => p.root === r));
-  const go = (root: string) => { close(); goTo(root); };
-  return <>
-    {s.projects.map((p) => <Line key={p.root} icon={<i class={`dot ${p.state}`} />} title={p.name} detail={STATES[p.state] || p.root} on={p.root === s.root} run={() => go(p.root)} />)}
-    {other.length > 0 && <h3>Recent</h3>}
-    {other.map((r) => <Line key={r} icon={<Folder size={16} />} title={r.split("/").pop()!} detail={r} run={() => go(r)} />)}
-    <h3>Without a project</h3>
-    <Line icon={<Folder size={16} />} title="Umbra folder" detail="For chatting about anything" run={() => void attempt(async () => { const root = await call("phone:home"); if (root) go(root); })} />
-    <h3>This phone</h3>
-    <Notifications />
-    <Line icon={<ArrowUpCircle size={16} />} title="Update Umbra" detail={updateText()} run={showUpdates} />
-    <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); keep(null); close(); link.value = "unpaired"; }); }} />
-  </>;
-}
+const showUpdates = () => { open("Update Umbra", () => <Updates />); void call("phone:look").catch(() => {}); };
+const ago = (t: number) => { const s = (Date.now() - t) / 1000, d = new Date(t); return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 && d.getDate() === new Date().getDate() ? `${Math.floor(s / 3600)}h` : s < 6 * 86400 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
+const STATES = { idle: "", working: "working", waiting: "needs your answer", done: "done" };
+
+// ---- what this phone and the Mac can do ---------------------------------------
 const WHY = { "needs-https": "They need your Cloudflare website. On your Mac: Settings, iPhone, Anywhere: Cloudflare.", "needs-install": "Add Umbra to the Home Screen first: tap Share, then Add to Home Screen.", blocked: "Blocked. Allow them in the iPhone's Settings, Notifications, Umbra.", unsupported: "This browser cannot show them." };
 function Notifications() {
   const n = notify.value, on = n === "on", can = on || n === "off";
   return <Line icon={on ? <Bell size={16} /> : <BellOff size={16} />} title="Notifications" detail={can ? "When an AI is done or needs your answer" : WHY[n]} end={can ? <i class={`switch ${on ? "on" : ""}`} aria-label={on ? "On" : "Off"} /> : <span />} run={() => { if (can) void attempt(on ? turnOff : turnOn); }} />;
 }
+function ThisPhone() {
+  return <>
+    <Notifications />
+    <Line icon={<ArrowUpCircle size={16} />} title="Update Umbra" detail={updateText()} run={showUpdates} />
+    <Line icon={<Folder size={16} />} title="Umbra folder" detail="For chatting without a project" run={() => void attempt(async () => { const root = await call("phone:home"); if (root) { close(); visit(root); } })} />
+    <Line icon={<LogOut size={16} />} title="Disconnect this phone" detail={location.host} run={() => { if (confirm("Disconnect this phone? You need a new code from your Mac to come back.")) void attempt(async () => { await call("phone:leave"); keep(null); forget(); close(); link.value = "unpaired"; }); }} />
+  </>;
+}
+const showPhone = () => open("This phone", () => <ThisPhone />);
 let hidden = false; try { hidden = !!localStorage.getItem("tip"); } catch { /* private browsing */ }
 const noTip = signal(hidden);
 /** One suggestion at a time, on the empty first screen, until it is followed or put away. */
@@ -103,18 +102,22 @@ function models(id: string): void {
   };
   sheet.value = { title: "Model", body: () => <Models /> };
 }
+const showAis = () => open("AIs", () => <Ais />);
+const showModels = () => { const s = state.value; if (s) models(s.ai); };
+const remove = (c: ChatMeta) => { if (confirm(`Delete "${c.title}"? Your files are not affected.`)) void attempt(() => call("chats:delete", c.id)); };
 function Chats() {
-  const s = state.value;
+  const s = state.value, [query, setQuery] = useState("");
   if (!s) return null;
-  const mine = s.chats.filter((c) => screen.value === "together" ? c.provider === "together" : c.provider === s.ai);
-  const open = (id: string) => { close(); void attempt(() => call(screen.value === "together" ? "group:open" : "chats:open", id)); };
+  const together = screen.value === "together", mine = s.chats.filter((c) => together ? c.provider === "together" : c.provider !== "together"), now = together ? s.group.meta?.id : s.view.meta?.id, found = mine.filter((c) => c.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
-    <Line icon={<Plus size={17} />} title="New chat" run={() => { close(); void attempt(() => screen.value === "together" ? call("group:open", null) : call("chats:new")); }} />
-    {mine.map((c) => <Line key={c.id} title={c.title} detail={new Date(c.updated).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} on={c.id === (screen.value === "together" ? s.group.meta?.id : s.view.meta?.id)} run={() => open(c.id)}
-      end={<span class="more" role="button" aria-label={`Delete ${c.title}`} onClick={(e) => { e.stopPropagation(); if (confirm(`Delete "${c.title}"? Your files are not affected.`)) void attempt(() => call("chats:delete", c.id)); }}><Trash2 size={15} /></span>} />)}
-    {!mine.length && <p class="hint">No saved chats here yet.</p>}
+    <Line icon={<Plus size={17} />} title="New chat" run={() => { close(); void attempt(newChat); }} />
+    {mine.length > 8 && <input class="filter" aria-label="Find a chat" placeholder="Find a chat" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />}
+    {found.map((c) => <Line key={c.id} title={c.title} detail={`${ago(c.updated)}${together ? "" : ` · ${personaOf(s.ais.find((a) => a.id === c.provider) ?? { id: c.provider, name: c.provider }).name}`}`} on={c.id === now} run={() => { close(); visitChat(s.root!, c); }}
+      end={<span class="more" role="button" aria-label={`Delete ${c.title}`} onClick={(e) => { e.stopPropagation(); remove(c); }}><Trash2 size={15} /></span>} />)}
+    {!found.length && <p class="hint">{mine.length ? "No chat matches." : "No saved chats here yet."}</p>}
   </>;
 }
+const showChats = () => open("Chats", () => <Chats />);
 function Power() {
   const s = state.value;
   if (!s) return null;
@@ -122,25 +125,45 @@ function Power() {
   return <><Line title="On its own" detail="Runs commands without asking, except dangerous ones" on={s.power === "own"} run={() => pick("own")} /><Line title="Smart" detail="Asks before most commands" on={s.power === "smart"} run={() => pick("smart")} /><Line title="Asks first" detail="You accept every edit and command" on={s.power === "review"} run={() => pick("review")} /></>;
 }
 
+const showPower = () => open("What it may do by itself", () => <Power />);
+const POWER = { own: "on its own", smart: "smart", auto: "edits alone", review: "asks first" };
+const lastAnswer = () => { const t = state.value?.view.items.findLast((i) => i.kind === "text"); if (t?.kind === "text") copy(t.text); else say("There is no answer yet"); };
+
+/** Everything that can be done by typing "/" or from the menu. */
+interface Command { name: string; also?: string; text: string; run?(): void; put?: string }
+const COMMANDS: Command[] = [
+  { name: "new", also: "clear", text: "Start a new chat", run: () => void attempt(newChat) },
+  { name: "resume", also: "chats", text: "Go on with an earlier chat", run: showChats },
+  { name: "projects", also: "home", text: "All projects", run: leave },
+  { name: "model", text: "Choose the model", run: showModels },
+  { name: "ai", text: "Switch to another AI", run: showAis },
+  { name: "permissions", text: "Choose what it may do by itself", run: showPower },
+  { name: "all", also: "verbose", text: "Show every line and thought, or less", run: () => { toggleAll(); say(all.value ? "Showing everything" : "Showing the short form"); } },
+  { name: "files", text: "Look at the files", run: () => { tab.value = "files"; } },
+  { name: "edits", also: "diff", text: "Look at what the AI edited", run: () => { tab.value = "changes"; } },
+  { name: "terminal", text: "Open a terminal on your Mac", run: () => { tab.value = "terminal"; } },
+  { name: "claude", text: "Go to Claude Code", run: () => setScreen("claude") },
+  { name: "together", text: "Ask all AIs at once", run: () => setScreen("together") },
+  { name: "copy", text: "Copy the last answer", run: lastAnswer },
+  { name: "update", text: "Update Umbra on your Mac", run: showUpdates },
+  { name: "phone", also: "settings notifications", text: "Notifications and this phone", run: showPhone },
+];
+function Menu() {
+  const s = state.value, a = s?.ais.find((x) => x.id === s.ai), go = (run: () => void) => () => { close(); setTimeout(run, 0); };
+  if (!s) return null;
+  return <>
+    <Line title="New chat" run={go(() => void attempt(newChat))} /><Line title="Earlier chats" detail={`${s.chats.length} in this project`} run={go(showChats)} />
+    <h3>The AI</h3>
+    <Line title="Switch AI" detail={screen.value === "claude" ? "Claude Code" : screen.value === "together" ? "Together" : a ? personaOf(a).name : ""} run={go(showAis)} /><Line title="Model" detail={a?.model || "Choose a model"} run={go(showModels)} />
+    <Line title="What it may do by itself" detail={POWER[s.power]} run={go(showPower)} />
+    {a?.local && <Line title={THINKS[a.think][0]} detail={THINKS[a.think][1]} end={<span class="more">Change</span>} run={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))} />}
+    <h3>Here</h3>
+    <Line title="Show every line and thought" end={<i class={`switch ${all.value ? "on" : ""}`} aria-label={all.value ? "On" : "Off"} />} run={toggleAll} /><Line title="Copy the last answer" run={go(lastAnswer)} />
+    <Line title="This phone and updates" run={go(showPhone)} />
+  </>;
+}
+
 // ---- conversation -----------------------------------------------------------
-const Diff = ({ rows }: { rows: Row[] }) => <pre class="diff">{rows.map((r, i) => <span key={i} class={r.kind}>{r.kind === "gap" ? "⋯" : `${r.kind === "add" ? "+" : r.kind === "del" ? "−" : " "} ${r.text}`}</span>)}</pre>;
-/** Seconds since the AI began. */
-function Clock() {
-  const [start] = useState(Date.now), [, tick] = useState(0), s = Math.round((Date.now() - start) / 1000);
-  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
-  return s < 1 ? null : <small>{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</small>;
-}
-type ToolItem = Extract<ChatItem, { kind: "tool" }>;
-function Tool({ item }: { item: ToolItem }) {
-  const [open, setOpen] = useState(false);
-  const [what, given] = callOf(item), change = changeOf(item, state.value!.view.items, state.value!.changes), [rows, setRows] = useState<Row[]>([]);
-  useEffect(() => { if (change && change.kind !== "delete") call("changes:content", change.id).then((c) => setRows(diff(c.before, c.after)), () => {}); }, [change?.id, change?.additions, change?.deletions]);
-  const lines = item.output.replace(/\n+$/, "").split("\n"), more = Math.max(rows.length - 12, item.output ? lines.length - 4 : 0), all = open || more < 2;
-  const text = change ? sizeOf(change) : item.status === "running" || item.summary === "Done" || (item.output && item.summary === "Exit code 0") ? "" : item.summary;
-  return <div class={`tool ${item.status}`}><b>{what}{given && <em>({given})</em>}</b>{text && <small>{text}</small>}
-    {item.output && <pre>{(all ? lines : item.status === "running" ? lines.slice(-4) : lines.slice(0, 4)).join("\n")}</pre>}{rows.length > 0 && <Diff rows={all ? rows : rows.slice(0, 12)} />}
-    {more > 1 && <button onClick={() => setOpen(!open)}>{open ? "Show less" : `… ${more} more lines`}</button>}</div>;
-}
 function Picture({ path, caption }: { path: string; caption?: string }) {
   const [src, setSrc] = useState(""), [error, setError] = useState("");
   useEffect(() => { call("fs:image", path).then(setSrc, (e) => setError((e as Error).message)); }, [path]);
@@ -151,37 +174,63 @@ function Understood({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
   const u = item.understood!, newest = state.value?.view.items.findLast((i) => i.kind === "user") === item;
   if (!newest) return null;
   const pick = (intent: Intent) => { close(); void attempt(() => call("ai:send", { text: item.text, mode: "agent", attachments: [], turn: crypto.randomUUID?.() ?? String(Math.random()), intent })); };
-  return <button class="understood" disabled={state.value?.busy} onClick={() => { sheet.value = { title: "What did you mean?", body: () => <>{CHOICES.map((c) => <Line key={c} title={INTENTS[c]} on={c === u.intent} run={() => pick(c)} />)}</> }; }}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+  return <button class="understood" disabled={state.value?.busy} onClick={() => open("What did you mean?", () => <>{CHOICES.map((c) => <Line key={c} title={INTENTS[c]} on={c === u.intent} run={() => pick(c)} />)}</>)}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+}
+function Tool({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
+  const s = state.value!, change = changeOf(item, s.view.items, s.changes), [rows, setRows] = useState<Row[]>([]);
+  useEffect(() => { if (change && change.kind !== "delete") call("changes:content", change.id).then((c) => setRows(diff(c.before, c.after)), () => {}); }, [change?.id, change?.additions, change?.deletions]);
+  return <Step item={item} change={change} rows={rows} all={all.value} asking={s.approvals.length > 0} onOpen={change && (() => { tab.value = "changes"; })} />;
 }
 function Item({ item, last }: { item: ChatItem; last: boolean }) {
+  const busy = !!state.value?.busy;
   switch (item.kind) {
-    case "user": return <><div class="user">{item.attachments.map((a) => <small key={a.path}>{a.path}</small>)}{item.text}</div>{item.understood && <Understood item={item} />}</>;
+    case "user": { const own = /^! /.test(item.text); return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? item.text.slice(2) : item.text}{item.attachments.map((a) => <small key={a.path}>@{a.path}</small>)}</div>{item.understood && <Understood item={item} />}</div>; }
     case "text": return <div class="reply"><Markdown text={item.text} /></div>;
-    case "thinking": return null;
-    case "notice": return /^Done: |: done\.( Now starting on: |$)/.test(item.text) ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
+    case "thinking": return <Thought item={item} live={last && busy} all={all.value} />;
+    case "notice": return isProgress(item.text) ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
     case "image": return <Picture path={item.path} caption={item.caption} />;
     case "tool": return item.name === "update_plan" ? null : <Tool item={item} />;
-    case "end": return <div class={`end ${item.reason}`}><p>{item.message ?? (item.reason === "cancelled" ? "Stopped" : "Ended")}</p>{last && !state.value?.busy && ["error", "step-limit", "truncated"].includes(item.reason) && <button class="btn" onClick={() => void attempt(() => call("ai:continue"))}>{item.reason === "error" ? "Try again" : "Continue"}</button>}</div>;
+    case "took": return <Took item={item} />;
+    case "end": return <End item={item}>{last && !busy && ["error", "step-limit", "truncated"].includes(item.reason) && <button class="act" onClick={() => void attempt(() => call("ai:continue"))}>{item.reason === "error" ? "Try again" : "Continue"}</button>}</End>;
   }
 }
 function Question({ a }: { a: Approval }) {
-  const s = state.value!, decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d)), many = pending.value.length, claude = a.reason?.startsWith("Claude Code");
-  return <div class="question"><b>{a.kind === "command" ? "Run this?" : a.kind === "read-secret" ? "Let it read this file? It may hold secrets." : a.kind === "task" ? "Set up this task?" : a.kind === "folder" ? "Let it use this place outside the project?" : `Send this to ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}?`}</b>
-    {a.reason && <p>{a.reason}</p>}<pre>{a.detail}</pre>
-    <div class="answers">{([[a.kind === "command" ? many && !claude ? "Accept edits and run" : "Run" : "Allow", a.kind === "command" && many && !claude ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ...(a.kind === "folder" && !a.risky ? [["Always allow this folder", "allow-session"]] : []), ["Don't allow", "deny"]] as [string, ApprovalDecision][]).map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i>{label}</button>)}</div></div>;
+  const s = state.value!, decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d)), many = pending.value.length, claude = a.reason?.startsWith("Claude Code"), first = many > 0 && !claude;
+  const [title, ask] = a.kind === "command" ? ["Run command", "Do you want to run this?"] : a.kind === "read-secret" ? ["Read a private file", "It may hold secrets. Do you want to let it?"] : a.kind === "task" ? ["New task", "Do you want to set this up?"] : a.kind === "folder" ? ["Outside the project", "Do you want to let it use this place?"]
+    : [`Ask ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}`, "Do you want to send this question?"];
+  const answers = [[a.kind === "command" && first ? `Yes, and accept the ${many === 1 ? "edit" : "edits"} first` : "Yes", a.kind === "command" && first ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Yes, and always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ...(a.kind === "folder" && !a.risky ? [["Yes, and always allow this folder", "allow-session"]] : []), ["No", "deny"]] as [string, ApprovalDecision][];
+  return <div class="question" role="alertdialog" aria-label={title}><b>{title}</b><pre>{a.detail}</pre>{a.reason && <p>{a.reason}</p>}<h4>{ask}</h4>
+    <div class="answers">{answers.map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i><span>{label}</span></button>)}</div></div>;
 }
 const Questions = () => <>{state.value?.approvals.map((a) => <Question key={a.id} a={a} />)}</>;
 
-function Composer({ hint, busy, photos, onSend, onStop, children }: { hint: string; busy: boolean; photos?: boolean; onSend(text: string): void; onStop(): void; children?: ComponentChildren }) {
-  const box = useRef<HTMLTextAreaElement>(null);
+/** Rows over the keyboard: commands after "/", files after "@". */
+function Hints({ text, put }: { text: string; put(text: string): void }) {
+  const slash = /^\/([^\s/]*)$/.exec(text)?.[1]?.toLowerCase(), at = /(?:^|\s)@([\w./-]*)$/.exec(text)?.[1]?.toLowerCase(), [files, setFiles] = useState<string[]>([]);
+  useEffect(() => { if (at !== undefined) call("fs:files").then(setFiles, () => {}); }, [at !== undefined]);
+  if (slash !== undefined) {
+    const mine: Command[] = [...COMMANDS, ...(state.value?.prompts ?? []).map((p) => ({ name: p.name, text: p.text, put: p.text }))], rank = (c: Command) => { const n = c.name.toLowerCase(); return n.startsWith(slash) ? 0 : c.also?.split(" ").some((x) => x.startsWith(slash)) ? 1 : n.includes(slash) ? 2 : 9; };
+    const found = mine.map((c) => [c, rank(c)] as const).filter((x) => x[1] < 9).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+    return found.length ? <div class="hints" role="listbox" aria-label="Commands">{found.map((c) => <button key={c.name} role="option" onClick={() => { put(c.put ?? ""); c.run?.(); }}><b>/{c.name}</b><span>{c.text}</span></button>)}</div> : null;
+  }
+  if (at === undefined) return null;
+  const found = files.filter((f) => f.toLowerCase().includes(at)).sort((a, b) => a.length - b.length).slice(0, 30);
+  return found.length ? <div class="hints" role="listbox" aria-label="Files">{found.map((f) => <button key={f} role="option" onClick={() => { if (!attachments.value.some((a) => a.path === f)) attachments.value = [...attachments.value, { path: f }]; put(text.replace(/@[\w./-]*$/, "")); }}><b>{f}</b></button>)}</div> : null;
+}
+function Composer({ hint, busy, full, onSend, onStop }: { hint: string; busy: boolean; /** With commands, files and photos. */ full?: boolean; onSend(text: string): void; onStop?(): void }) {
+  const box = useRef<HTMLTextAreaElement>(null), s = state.value, a = s?.ais.find((x) => x.id === s.ai), shell = full && /^!/.test(draft.value);
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(150, el.scrollHeight)}px`; }, [draft.value]);
-  const warm = useRef(""), key = `${state.value?.root}${state.value?.ai}`;
-  const go = () => { const t = draft.value.trim(); if (t && !busy) onSend(t); };
-  return <div class="composer">
-    {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a) => <button key={a.path} onClick={() => { attachments.value = attachments.value.filter((x) => x !== a); }}><Paperclip size={12} />{a.path.split("/").pop()}<X size={12} /></button>)}</div>}
-    <div class="box">{photos ? <PhotoButton onPhoto={(path) => { attachments.value = [...attachments.value, { path }]; }} /> : <span>›</span>}<textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy) { warm.current = key; void call("ai:warm").catch(() => {}); } }} />
-      {busy ? <button class="send stop" aria-label="Stop" onClick={onStop}><Square size={13} fill="currentColor" /></button> : <button class="send" aria-label="Send" disabled={!draft.value.trim()} onClick={go}><ArrowUp size={19} /></button>}</div>
-    {children && <div class="options">{children}</div>}
+  const warm = useRef(""), key = `${s?.root}${s?.ai}`, put = (t: string) => { draft.value = t; if (t) box.current?.focus(); };
+  const go = () => { const t = draft.value.trim(); if (t && t !== "!" && (!busy || full)) onSend(t); };
+  const add = (c: string) => { const t = draft.value; put(c === "@" ? `${t}${t && !t.endsWith(" ") ? " " : ""}@` : t.startsWith(c) ? "" : c); box.current?.focus(); };
+  return <div class={`composer ${shell ? "shell" : ""}`}>
+    {full && <Hints text={draft.value} put={put} />}
+    {attachments.value.length > 0 && <div class="chips">{attachments.value.map((x) => <button key={x.path} aria-label={`Remove ${x.path}`} onClick={() => { attachments.value = attachments.value.filter((y) => y !== x); }}><Paperclip size={12} />{x.path.split("/").pop()}<X size={12} /></button>)}</div>}
+    <div class="box"><span aria-hidden="true">&gt;</span><textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy && full) { warm.current = key; void call("ai:warm").catch(() => {}); } }}
+      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); go(); } }} />
+      {busy && onStop && !draft.value.trim() ? <button class="send stop" aria-label="Stop" onClick={onStop}><Square size={13} fill="currentColor" /></button> : <button class="send" aria-label="Send" disabled={!draft.value.trim()} onClick={go}><ArrowUp size={19} /></button>}</div>
+    {full && s && <div class="quick"><PhotoButton onPhoto={(path) => { attachments.value = [...attachments.value, { path }]; }} /><button aria-label="Commands" onClick={() => add("/")}>/</button><button aria-label="Add a file" onClick={() => add("@")}>@</button><button aria-label="Run a command" onClick={() => add("!")}>!</button><span />
+      <button class={`mode ${s.power}`} onClick={showPower}>{POWER[s.power]}</button><button class="model" onClick={showModels}>{a?.model.split("/").pop() || "choose a model"}</button></div>}
   </div>;
 }
 /** Keeps the newest line in view until the user scrolls up. */
@@ -191,25 +240,21 @@ function Scroll({ deps, children }: { deps: unknown[]; children: ComponentChildr
   useEffect(() => { const w = new ResizeObserver(() => { if (pinned.current && el.current) el.current.scrollTop = 1e9; }); w.observe(el.current!); return () => w.disconnect(); }, []);
   return <div class="messages" ref={el} onScroll={(e) => { const c = e.currentTarget, left = c.scrollHeight - c.scrollTop - c.clientHeight; if (left < 50) pinned.current = true; else if (c.scrollTop < top.current) pinned.current = false; top.current = c.scrollTop; }}>{children}</div>;
 }
+const Hail = ({ of, model, place: where, children }: { of: Persona; model: string; place: string; children?: ComponentChildren }) => <div class="hello"><div class="hail"><h1>{of.name} <small>v{state.value?.update.now}</small></h1><Logo size={4} /><p><span>{model}</span><span>{where}</span></p></div>{children}</div>;
 function Chat() {
-  const s = state.value!, a = s.ais.find((x) => x.id === s.ai), who = a ? personaOf(a) : TOGETHER, list = s.view.items, plan = s.plan, done = plan.filter((p) => p.status === "completed").length;
-  const [steps, setSteps] = useState(false);
-  return <div class="chat" style={{ "--ai": who.color }}>
-    <Scroll deps={[list, s.approvals, s.plan]}>
-      {!list.length && <div class="hello"><Avatar of={who} size={44} /><h1>{who.name}</h1><p>{a?.model || "No model chosen"}<br />{s.name}</p>{a?.ready && who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} onClick={() => void send(t)}>{t}<ChevronRight size={15} /></button>)}<Tip /></div>}
+  const s = state.value!, a = s.ais.find((x) => x.id === s.ai), who = a ? personaOf(a) : TOGETHER, list = s.view.items, plan = s.plan, w = work.value, open = plan.some((p) => p.status !== "completed");
+  return <div class="chat tty" style={{ "--ai": who.color }}>
+    <Scroll deps={[list, s.approvals, s.plan, queued.value, all.value]}>
+      <Hail of={who} model={a?.model || "No model chosen"} place={s.name}>{!list.length && <>{a?.ready ? who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} class="try" onClick={() => void send(t)}><i aria-hidden="true">&gt;</i>{t}</button>) : <button class="try" onClick={showModels}>Choose a model<ChevronRight size={15} /></button>}<p class="tips">Type <b>/</b> for everything you can do, <b>@</b> to add a file.</p><Tip /></>}</Hail>
       {list.map((i, n) => <Item key={n} item={i} last={n === list.length - 1} />)}
-      {s.busy && !s.approvals.length && <p class="activity"><i /><span>{plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")}… <Clock /></span></p>}
+      {s.busy && !s.approvals.length && <Working text={plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")} since={w.since || Date.now()} written={w.written + w.more} about={w.more > 0} />}
+      {plan.length > 0 && (s.busy || open) && <Todo steps={plan} />}
+      {queued.value.map((t, i) => <button key={i} class="queued" onClick={() => { queued.value = queued.value.filter((_, n) => n !== i); draft.value = t; }}>&gt; {t}<small>sent when it is done</small></button>)}
     </Scroll>
     <div class="tray">
-      {plan.length > 0 && done < plan.length && <button class="plan" onClick={() => setSteps(!steps)}><span>{plan.find((p) => p.status === "in_progress")?.title ?? "Plan"}<small>{done} of {plan.length}</small></span>{steps && plan.map((p) => <span key={p.title} class={p.status}>{p.status === "completed" ? <Check size={13} /> : p.status === "in_progress" ? <CircleDot size={13} /> : <Circle size={13} />}{p.title}</span>)}</button>}
-      {pending.value.length > 0 && <button class="review" onClick={() => { tab.value = "changes"; }}><GitCompare size={15} />{pending.value.length} {pending.value.length === 1 ? "edit waits" : "edits wait"} for you<ChevronRight size={15} /></button>}
+      {pending.value.length > 0 && <button class="review" onClick={() => { tab.value = "changes"; }}>{pending.value.length} {pending.value.length === 1 ? "edit waits" : "edits wait"} for you<ChevronRight size={15} /></button>}
       <Questions />
-      {!s.approvals.length && <Composer hint={`Message ${who.name}`} busy={s.busy} photos onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))}>
-        <button class={`mode ${s.power}`} onClick={() => { sheet.value = { title: "How much it may do alone", body: () => <Power /> }; }}><i />{s.power === "own" ? "On its own" : s.power === "smart" ? "Smart" : s.power === "auto" ? "Edits alone" : "Asks first"}</button>
-        <span />
-        {a?.local && <button onClick={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))}>{THINKS[a.think][0]}</button>}
-        <button onClick={() => { if (a) models(a.id); }}>{a?.model.split("/").pop() || "Choose a model"}</button>
-      </Composer>}
+      {!s.approvals.length && <Composer hint={s.busy ? "Add something for afterwards" : `Tell ${who.name} what to do`} busy={s.busy} full onSend={(t) => void send(t)} onStop={() => void attempt(() => call("ai:cancel"))} />}
     </div>
   </div>;
 }
@@ -220,9 +265,9 @@ function Answer({ a, best }: { a: GroupAnswer; best?: boolean }) {
 function Together() {
   const s = state.value!, { rounds, busy } = s.group, last = rounds.at(-1), able = [...(s.claude ? ["claude-code"] : []), ...s.ais.filter((a) => a.ready).map((a) => a.id)];
   const good = last?.answers.filter((a) => a.state === "done") ?? [];
-  return <div class="chat" style={{ "--ai": TOGETHER.color }}>
+  return <div class="chat tty" style={{ "--ai": TOGETHER.color }}>
     <Scroll deps={[s.group]}>
-      {!rounds.length && <div class="hello"><Avatar of={TOGETHER} size={44} /><h1>Together</h1><p>Ask once and every AI answers on its own.<br />{able.length} can answer now.</p></div>}
+      <Hail of={TOGETHER} model="Ask once, every AI answers" place={`${able.length} can answer now`} />
       {rounds.map((r, n) => <div key={n} class="round"><div class="user">{r.question}</div>{r.answers.map((a) => <Answer key={a.ai} a={a} />)}{r.best && <Answer a={r.best} best />}</div>)}
       {!busy && good.length > 1 && !last?.best && <button class="btn wide" onClick={() => void attempt(() => call("group:combine", good[0]!.ai))}>Combine the answers into one</button>}
     </Scroll>
@@ -232,40 +277,79 @@ function Together() {
 function Claude() {
   const s = state.value!, running = s.terminals.find((t) => t.kind === "claude"), [starting, setStarting] = useState(false);
   const start = async (resume: boolean) => { setStarting(true); await attempt(() => call("claude:start", 48, 30, resume)); setStarting(false); };
-  return <div class="chat" style={{ "--ai": CLAUDE_CODE.color }}>
-    {running ? <Term key={running.id} id={running.id} hint="Message Claude Code" claude /> : <div class="messages"><div class="hello"><Avatar of={CLAUDE_CODE} size={44} /><h1>Claude Code</h1><p>Runs on your Mac with your Claude account.<br />{s.name}</p><button disabled={starting} onClick={() => void start(false)}>Start<ChevronRight size={15} /></button><button disabled={starting} onClick={() => void start(true)}>Continue last session<ChevronRight size={15} /></button></div></div>}
+  return <div class="chat tty" style={{ "--ai": CLAUDE_CODE.color }}>
+    {running ? <Term key={running.id} id={running.id} hint="Message Claude Code" claude /> : <div class="messages"><Hail of={CLAUDE_CODE} model="Your Claude account" place={s.name}><button class="try" disabled={starting} onClick={() => void start(false)}><i aria-hidden="true">&gt;</i>Start</button><button class="try" disabled={starting} onClick={() => void start(true)}><i aria-hidden="true">&gt;</i>Continue last session</button></Hail></div>}
     <div class="tray"><Questions /></div>
   </div>;
 }
 
-// ---- the other tabs ---------------------------------------------------------
+// ---- files, edits and terminals ----------------------------------------------
 function Files() {
-  const [dir, setDir] = useState("."), [list, setList] = useState<Entry[] | null>(null), [file, setFile] = useState<FileData | null>(null), path = openPath.value;
+  const [dir, setDir] = useState("."), [list, setList] = useState<Entry[] | null>(null), [file, setFile] = useState<FileData | null>(null), [every, setEvery] = useState<string[]>([]), [query, setQuery] = useState(""), path = openPath.value;
   useEffect(() => { setList(null); void attempt(async () => setList(await call("fs:list", dir))); }, [dir]);
-  useEffect(() => { setFile(null); if (path) void attempt(async () => setFile(await call("fs:read", path))).then(() => {}, () => {}); }, [path]);
-  if (path) return <div class="page"><header><button class="icon" aria-label="Back" onClick={() => { openPath.value = null; }}><ChevronLeft size={20} /></button><b>{path}</b><button class="btn" onClick={() => { attachments.value = [...attachments.value.filter((a) => a.path !== path), { path }]; setScreen("ai"); openPath.value = null; }}>Ask</button></header>
+  useEffect(() => { setFile(null); if (path) void attempt(async () => setFile(await call("fs:read", path))); }, [path]);
+  useEffect(() => { if (query && !every.length) call("fs:files").then(setEvery, () => {}); }, [query]);
+  if (path) return <div class="page"><header><button class="icon" aria-label="Close file" onClick={() => { openPath.value = null; }}><ChevronLeft size={20} /></button><b>{path}</b><button class="act" onClick={() => { attachments.value = [...attachments.value.filter((a) => a.path !== path), { path }]; setScreen("ai"); openPath.value = null; }}>Ask about it</button></header>
     <div class="scroll">{!file ? <p class="hint">Loading…</p> : file.image ? <img class="full" src={file.image} alt={path} /> : file.unsupported ? <p class="hint">{file.unsupported === "binary" ? "This is not a text file." : "This file is too large to show."}</p> : <pre class="code">{file.content || "(empty)"}</pre>}</div></div>;
-  return <div class="page"><header>{dir !== "." && <button class="icon" aria-label="Back" onClick={() => setDir(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ".")}><ChevronLeft size={20} /></button>}<b>{dir === "." ? state.value!.name : dir}</b></header>
-    <div class="scroll">{list?.map((e) => <Line key={e.path} icon={e.kind === "dir" ? <Folder size={17} /> : <File size={17} />} title={e.name} end={e.kind === "dir" ? <ChevronRight size={16} /> : <span />} run={() => { if (e.kind === "dir") setDir(e.path); else openPath.value = e.path; }} />)}{list && !list.length && <p class="hint">This folder is empty.</p>}</div></div>;
+  const q = query.trim().toLowerCase(), hits = q ? every.filter((f) => f.toLowerCase().includes(q)).slice(0, 60) : null;
+  return <div class="page"><input class="filter" type="search" aria-label="Find a file" placeholder="Find a file" value={query} autocapitalize="off" autocorrect="off" spellcheck={false} onInput={(e) => setQuery(e.currentTarget.value)} />
+    <div class="scroll">{hits ? <>{hits.map((f) => <Line key={f} icon={<File size={16} />} title={f.split("/").pop()!} detail={f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : undefined} run={() => { openPath.value = f; }} />)}{!hits.length && <p class="hint">No file matches.</p>}</> : <>
+      {dir !== "." && <Line icon={<ChevronLeft size={16} />} title=".." detail={dir} run={() => setDir(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ".")} />}
+      {list?.map((e) => <Line key={e.path} icon={e.kind === "dir" ? <Folder size={16} /> : <File size={16} />} title={e.name + (e.kind === "dir" ? "/" : "")} end={e.kind === "dir" ? <ChevronRight size={16} /> : <span />} run={() => { if (e.kind === "dir") setDir(e.path); else openPath.value = e.path; }} />)}{list && !list.length && <p class="hint">This folder is empty.</p>}</>}</div></div>;
 }
 function ChangeCard({ c }: { c: Change }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(null), waiting = c.state === "pending";
   const act = (what: string, arg: unknown) => void attempt(async () => { const r = [await call(what, arg)].flat() as Change[]; const bad = r.find((x) => x.error); if (bad) say(bad.error!, true); });
   const look = () => rows ? setRows(null) : void attempt(async () => { const x = await call("changes:content", c.id); setRows(diff(x.before, x.after)); });
-  return <div class="change"><button onClick={look}><b>{c.path}</b><small><i class="plus">+{c.additions}</i> <i class="minus">−{c.deletions}</i>{c.state !== "pending" && ` ${c.state === "applied" ? "written" : c.state}`}{c.kind === "delete" && " deletes the file"}</small></button>
-    {rows && <Diff rows={rows} />}
-    <div class="buttons">{c.state === "pending" ? <><button class="btn" onClick={() => act("changes:reject", [c.id])}>Reject</button><button class="btn primary" onClick={() => act("changes:apply", [c.id])}>Accept</button></> : c.state === "applied" && <button class="btn" onClick={() => act("changes:undo", c.id)}>Undo</button>}</div></div>;
+  useEffect(() => { if (waiting) look(); }, []); // what waits for an answer is shown at once
+  return <div class="change"><button onClick={look}><b>{c.path}</b><small><i class="plus">+{c.additions}</i> <i class="minus">−{c.deletions}</i>{!waiting && ` ${c.state === "applied" ? "written" : c.state}`}{c.kind === "delete" && " deletes the file"}</small></button>
+    {rows && <DiffLines rows={rows} whole />}
+    <div class="buttons">{waiting ? <><button class="btn" onClick={() => act("changes:reject", [c.id])}>Reject</button><button class="btn primary" onClick={() => act("changes:apply", [c.id])}>Accept</button></> : c.state === "applied" && <button class="btn" onClick={() => act("changes:undo", c.id)}>Undo</button>}</div></div>;
 }
 function Changes() {
-  const all = state.value!.changes, waiting = pending.value, rest = all.filter((c) => c.state !== "pending").reverse();
-  return <div class="page"><header><b>Edits by the AI</b>{waiting.length > 1 && <button class="btn primary" onClick={() => void attempt(async () => { const bad = (await call("changes:apply", waiting.map((c) => c.id)) as Change[]).find((c) => c.error); if (bad) say(bad.error!, true); })}>Accept all</button>}</header>
-    <div class="scroll">{waiting.map((c) => <ChangeCard key={c.id} c={c} />)}{rest.length > 0 && <h3>Earlier</h3>}{rest.map((c) => <ChangeCard key={c.id} c={c} />)}{!all.length && <p class="hint">When an AI edits files, you see every change here and can accept or undo it.</p>}</div></div>;
+  const every = state.value!.changes, waiting = pending.value, rest = every.filter((c) => c.state !== "pending").reverse();
+  return <div class="page tty"><div class="scroll">
+    {waiting.length > 1 && <div class="buttons top"><button class="btn primary" onClick={() => void attempt(async () => { const bad = (await call("changes:apply", waiting.map((c) => c.id)) as Change[]).find((c) => c.error); if (bad) say(bad.error!, true); })}>Accept all {waiting.length}</button></div>}
+    {waiting.map((c) => <ChangeCard key={c.id} c={c} />)}{rest.length > 0 && <h3>Earlier</h3>}{rest.map((c) => <ChangeCard key={c.id} c={c} />)}{!every.length && <p class="hint">When an AI edits files, you see every change here and can accept or undo it.</p>}</div></div>;
 }
 function Terminals() {
   const list = state.value!.terminals.filter((t) => t.kind === "shell"), [chosen, setChosen] = useState<string | null>(null), id = list.some((t) => t.id === chosen) ? chosen! : list.at(-1)?.id;
   const add = () => void attempt(async () => setChosen((await call("term:create", 48, 30)).id));
-  return <div class="page"><header><div class="tabs">{list.map((t, i) => <button key={t.id} class={t.id === id ? "on" : ""} onClick={() => setChosen(t.id)}>{t.title} {i + 1}</button>)}</div>{id && <button class="icon" aria-label="End terminal" onClick={() => { if (confirm("End this terminal? What runs in it stops.")) void attempt(() => call("term:kill", id)); }}><Trash2 size={17} /></button>}<button class="icon" aria-label="New terminal" onClick={add}><Plus size={19} /></button></header>
-    {id ? <Term key={id} id={id} hint="Type a command" /> : <div class="messages"><div class="hello"><SquareTerminal size={34} /><h1>Terminal</h1><p>A real terminal on your Mac, in {state.value!.name}.</p><button onClick={add}>Open a terminal<ChevronRight size={15} /></button></div></div>}</div>;
+  return <div class="page">{id && <header><div class="tabs">{list.map((t, i) => <button key={t.id} class={t.id === id ? "on" : ""} onClick={() => setChosen(t.id)}>{t.title} {i + 1}</button>)}</div><button class="icon" aria-label="End terminal" onClick={() => { if (confirm("End this terminal? What runs in it stops.")) void attempt(() => call("term:kill", id)); }}><Trash2 size={17} /></button><button class="icon" aria-label="New terminal" onClick={add}><Plus size={19} /></button></header>}
+    {id ? <Term key={id} id={id} hint="Type a command" /> : <div class="messages tty"><p class="hint">A real terminal on your Mac, in {state.value!.name}.</p><button class="try" onClick={add}><i aria-hidden="true">&gt;</i>Open a terminal</button></div>}</div>;
+}
+
+// ---- the start screen: every project, and what is going on there ---------------
+function Project({ p }: { p: PhoneProject }) {
+  const [more, setMore] = useState(false), shown = more ? p.chats : p.chats.slice(0, 3);
+  return <section class="project"><header><button class="name" onClick={() => visit(p.root)}><i class={`dot ${p.state}`} /><b>{p.name}</b>{STATES[p.state] ? <em class={p.state}>{STATES[p.state]}</em> : <small>{p.root.split("/").slice(-3, -1).join("/")}</small>}</button>
+    <button class="act" aria-label={`New chat in ${p.name}`} onClick={() => visit(p.root, newChat)}>+ new</button></header>
+    {shown.map((c) => <button key={c.id} class="session" onClick={() => visitChat(p.root, c)}><span>{c.title}</span><small>{ago(c.updated)}</small></button>)}
+    {p.chats.length > 3 && <button class="session rest" onClick={() => setMore(!more)}>{more ? "Show less" : `… +${p.chats.length - 3} chats`}</button>}
+    {!p.chats.length && <button class="session rest" onClick={() => visit(p.root)}>No chats yet</button>}</section>;
+}
+function Home() {
+  const s = state.value, list = projects.value, online = link.value === "online", hot = { waiting: 0, working: 1, done: 2, idle: 3 }, order = [...list].sort((a, b) => hot[a.state] - hot[b.state] || Number(b.open) - Number(a.open));
+  const live = order.filter((p) => p.open), rest = order.filter((p) => !p.open), [target, setTarget] = useState<string | null>(null), to = list.find((p) => p.root === (target ?? s?.root)) ?? live[0];
+  useEffect(() => { look(); const t = setInterval(() => { if (!document.hidden) look(); }, 20000); return () => clearInterval(t); }, []);
+  const choose = () => open("In which project?", () => <>{order.map((p) => <Line key={p.root} title={p.name} detail={p.root} on={p.root === to?.root} run={() => { setTarget(p.root); close(); }} />)}</>);
+  const begin = (t: string) => { if (!to) return; draft.value = ""; visit(to.root, async () => {
+      if (state.value!.busy) { draft.value = t; throw new Error("The AI there is still working. Your message is in the box."); }
+      const text = draft.value, files = attachments.value; // what was being written there stays
+      setScreen("ai"); await newChat(); attachments.value = []; await send(t); draft.value ||= text; if (!attachments.value.length) attachments.value = files;
+    }); };
+  return <div class="home tty">
+    <header class="bar"><Logo size={2.4} /><h1>Umbra</h1><small class={online ? "on" : ""}>{online ? "your Mac is connected" : "connecting…"}</small><button class="icon" aria-label="This phone" onClick={showPhone}><Ellipsis size={20} /></button></header>
+    <Offline />
+    <UpdateBar open={showUpdates} />
+    <div class="scroll">
+      <Tip />
+      {live.map((p) => <Project key={p.root} p={p} />)}
+      {rest.length > 0 && <h3>Recent folders</h3>}{rest.map((p) => <Project key={p.root} p={p} />)}
+      {!list.length && <p class="hint">{online ? "No project is open on your Mac yet." : "Looking for your projects…"}</p>}
+    </div>
+    {to && online && <div class="tray"><button class="to" onClick={choose}>New chat in <b>{to.name}</b></button><Composer hint="What should be done?" busy={false} onSend={begin} /></div>}
+  </div>;
 }
 
 // ---- frame ------------------------------------------------------------------
@@ -278,7 +362,7 @@ function Pair() {
     <input aria-label="Code" placeholder="ABCD-EFGH" value={code} maxLength={9} autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck={false} onInput={(e) => setCode(e.currentTarget.value.toUpperCase())} />
     {error && <p class="bad">{error}</p>}<button class="btn primary wide" disabled={busy || code.replace(/\W/g, "").length !== 8}>{busy ? "Connecting…" : "Connect"}</button></form>;
 }
-const TABS: [Tab, string, typeof File][] = [["chat", "Chat", MessageSquare], ["files", "Files", Folder], ["changes", "Edits", GitCompare], ["terminal", "Terminal", SquareTerminal]];
+const TABS: [Tab, string][] = [["chat", "chat"], ["files", "files"], ["changes", "edits"], ["terminal", "terminal"]];
 /** The way to the Mac inside the home network, for when the website cannot be reached. A real link, because only that opens another address from the Home Screen. */
 function AtHome({ small }: { small?: boolean }) {
   const n = near.value, [links, setLinks] = useState<string[]>([]);
@@ -293,25 +377,28 @@ function Wait() {
   useEffect(() => { const t = setTimeout(() => setLong(true), 2500); return () => clearTimeout(t); }, []);
   return <div class="wait"><LoaderCircle class="spin" size={24} /><p>{updating.value ? `Umbra is restarting with ${updating.value}. You are connected again by itself.` : off ? location.protocol === "https:" ? "Your Mac does not answer. It must be on and online, with Umbra open." : "Your Mac does not answer. It must be on, with Umbra open, and in the same network." : "Connecting to your Mac…"}</p>{(off || long) && <AtHome />}</div>;
 }
+const Offline = () => link.value === "offline" ? <p class="offline">{updating.value ? `Umbra is restarting with ${updating.value}…` : "Reconnecting to your Mac…"} <AtHome small /></p> : null;
 function Phone() {
   if (link.value === "unpaired") return <Pair />;
   const s = state.value;
-  if (!s) return <Wait />;
-  const a = s.ais.find((x) => x.id === s.ai), who = screen.value === "claude" ? CLAUDE_CODE : screen.value === "together" || !a ? TOGETHER : personaOf(a), here = s.projects.find((p) => p.root === s.root), elsewhere = s.projects.some((p) => p.root !== s.root && (p.state === "waiting" || p.state === "done"));
-  const projects = () => { sheet.value = { title: "Projects", body: () => <Projects /> }; };
+  if (place.value === "home" && (s || projects.value.length)) return <><Home /><Sheet /></>;
+  if (!s) return <>{place.value === "project" && <header class="bar"><button class="icon" aria-label="All projects" onClick={leave}><ChevronLeft size={22} /></button></header>}<Wait /></>;
+  const a = s.ais.find((x) => x.id === s.ai), who = screen.value === "claude" ? CLAUDE_CODE : screen.value === "together" || !a ? TOGETHER : personaOf(a), here = s.projects.find((p) => p.root === s.root), elsewhere = s.projects.filter((p) => p.root !== s.root && (p.state === "waiting" || p.state === "done")).length;
+  const title = screen.value === "claude" ? "Claude Code" : (screen.value === "together" ? s.group.meta?.title : s.view.meta?.title) ?? "New chat";
   return <>
-    <header class="bar"><button class="where" aria-label="Projects" onClick={projects}>{here && here.state !== "idle" && <i class={`dot ${here.state}`} />}<b>{s.name || "Umbra"}</b><ChevronDown size={15} />{elsewhere && <i class="dot waiting" />}</button>
-      <button class="who" aria-label="AIs" onClick={() => { sheet.value = { title: "AIs", body: () => <Ais /> }; }}><Avatar of={who} /><span>{who.name}</span><ChevronDown size={15} /></button>
-      {screen.value !== "claude" && tab.value === "chat" && <button class="icon" aria-label="Chats" onClick={() => { sheet.value = { title: "Chats", body: () => <Chats /> }; }}><MessageSquare size={18} /></button>}</header>
-    {link.value === "offline" && <p class="offline">{updating.value ? `Umbra is restarting with ${updating.value}…` : "Reconnecting to your Mac…"} <AtHome small /></p>}
+    <header class="bar"><button class="icon" aria-label="All projects" onClick={leave}><ChevronLeft size={22} />{elsewhere > 0 && <em>{elsewhere}</em>}</button>
+      <button class="where" aria-label="Chats" onClick={showChats}><b>{title}</b><small>{here && here.state !== "idle" && <i class={`dot ${here.state}`} />}{s.name} · {who.name}</small></button>
+      <button class="icon" aria-label="New chat" disabled={screen.value === "ai" && !s.view.items.length} onClick={() => void attempt(newChat)}><Plus size={21} /></button>
+      <button class="icon" aria-label="Menu" onClick={() => open("Menu", () => <Menu />)}><Ellipsis size={20} /></button></header>
+    <nav>{TABS.map(([id, name]) => <button key={id} class={tab.value === id ? "on" : ""} aria-current={tab.value === id} onClick={() => { tab.value = id; }}>{name}{id === "changes" && pending.value.length > 0 && <em>{pending.value.length}</em>}{id === "chat" && tab.value !== "chat" && s.approvals.length > 0 && <em>!</em>}</button>)}</nav>
+    <Offline />
     <UpdateBar open={showUpdates} />
-    <main>{!s.root ? <div class="messages"><div class="hello"><Folder size={34} /><h1>Choose a project</h1><p>Your open and recent projects are here.</p><button onClick={projects}>Projects<ChevronRight size={15} /></button></div></div>
+    <main>{!s.root ? <p class="hint">Choose a project first.</p>
       : tab.value === "files" ? <Files key={s.root} /> : tab.value === "changes" ? <Changes /> : tab.value === "terminal" ? <Terminals key={s.root} /> : screen.value === "claude" ? <Claude key={s.root} /> : screen.value === "together" ? <Together /> : <Chat key={s.root} />}</main>
-    <nav>{TABS.map(([id, name, Icon]) => <button key={id} class={tab.value === id ? "on" : ""} aria-current={tab.value === id} onClick={() => { tab.value = id; }}><Icon size={20} /><span>{name}</span>{id === "changes" && pending.value.length > 0 && <em>{pending.value.length}</em>}{id === "chat" && tab.value !== "chat" && s.approvals.length > 0 && <em>!</em>}</button>)}</nav>
     <Sheet />
   </>;
 }
-const Note = () => note.value && <button class={`toast ${note.value.bad ? "bad" : ""}`} aria-live="polite" onClick={() => { const go = note.value?.go; note.value = null; if (go) goTo(go); }}>{note.value.text}{note.value.go && <ChevronRight size={15} />}</button>;
+const Note = () => note.value && <button class={`toast ${note.value.bad ? "bad" : ""}`} aria-live="polite" onClick={() => { const go = note.value?.go; note.value = null; if (go) visit(go); }}>{note.value.text}{note.value.go && <ChevronRight size={15} />}</button>;
 
 // Tapping a button while typing must not close the keyboard first: everything would move away under the finger.
 addEventListener("mousedown", (e) => { if ((e.target as Element).closest("button") && /TEXTAREA|INPUT/.test(document.activeElement?.tagName ?? "")) e.preventDefault(); }, true);
@@ -323,8 +410,9 @@ view?.addEventListener("resize", size); view?.addEventListener("scroll", size); 
 const query = new URLSearchParams(location.search), to = query.get("go");
 if (to) goTo(to); else if (location.hash.length > 1) link.value = "unpaired"; else connect();
 if (to !== null || query.has("pass") && link.value !== "unpaired" && !installed) history.replaceState(null, "", "/");
+if (to) enter();
 const seen = () => { if (!document.hidden) void (navigator as { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {}); };
 document.addEventListener("visibilitychange", seen); seen();
-navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) goTo(e.data.go); });
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) { close(); visit(e.data.go); } });
 void start();
 render(<><Phone /><Note /></>, document.getElementById("root")!);

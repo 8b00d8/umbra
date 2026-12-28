@@ -68,6 +68,8 @@ export interface Api {
   "keys:secure"(): boolean;
 
   "ai:send"(request: T.ChatRequest): void;
+  /** Runs a command that the user typed, and shows it in the chat. */
+  "ai:shell"(command: string): void;
   "ai:continue"(): void;
   "ai:cancel"(): void;
   "ai:approve"(id: string, decision: T.ApprovalDecision): void;
@@ -152,7 +154,7 @@ export const CHANNELS: Channel[] = [
   "term:create", "term:write", "term:resize", "term:busy", "term:kill",
   "preview:start", "preview:external", "guide:learned", "guide:forget", "share:state", "share:stop",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
-  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "models:list", "models:found", "models:bring", "models:search", "models:sizes", "models:download", "models:cancel", "models:remove", "models:jobs", "models:only", "ai:warm", "ai:test", "ai:complete",
+  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "models:list", "models:found", "models:bring", "models:search", "models:sizes", "models:download", "models:cancel", "models:remove", "models:jobs", "models:only", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "remote:status", "remote:set", "remote:code", "remote:remove", "remote:site",

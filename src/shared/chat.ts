@@ -7,19 +7,21 @@ export function applyEvent(list: ChatItem[], e: AgentEvent): void {
     const at = list.findLastIndex((i) => i.kind === "tool" && i.id === id);
     if (at >= 0) list[at] = { ...list[at], ...change(list[at] as Extract<ChatItem, { kind: "tool" }>) } as ChatItem;
   };
+  if (last?.kind === "thinking" && last.at && !last.ms && e.type !== "thinking" && e.type !== "usage") list[list.length - 1] = { ...last, ms: Math.max(1, Date.now() - last.at) };
   switch (e.type) {
     case "text": case "thinking":
       if (last?.kind === e.type) list[list.length - 1] = { ...last, text: last.text + e.delta } as ChatItem;
-      else list.push({ kind: e.type, text: e.delta });
+      else list.push(e.type === "thinking" ? { kind: "thinking", text: e.delta, at: Date.now() } : { kind: "text", text: e.delta });
       break;
     case "understood": { const at = list.findLastIndex((i) => i.kind === "user"); if (at >= 0) list[at] = { ...list[at], understood: { intent: e.intent, sure: e.sure, ...(e.chosen && { chosen: true }) } } as ChatItem; break; }
     case "notice": list.push({ kind: "notice", text: e.text }); break;
     case "image": list.push({ kind: "image", path: e.path, caption: e.caption }); break;
-    case "tool-start": list.push({ kind: "tool", id: e.id, name: e.name, title: e.title, status: "running", summary: "", output: "" }); break;
+    case "tool-start": list.push({ kind: "tool", id: e.id, name: e.name, title: e.title, status: "running", summary: "", output: "", at: Date.now() }); break;
     case "tool-output": patch(e.id, (t) => ({ output: (t.output + e.chunk).slice(-20000) })); break;
-    case "tool-end": patch(e.id, () => ({ status: e.status, title: e.title, summary: e.summary })); break;
+    case "tool-end": patch(e.id, (t) => ({ status: e.status, title: e.title, summary: e.summary, ...(t.at && { ms: Math.max(1, Date.now() - t.at) }) })); break;
     case "end":
       for (let i = 0; i < list.length; i++) { const t = list[i]!; if (t.kind === "tool" && t.status === "running") list[i] = { ...t, status: "cancelled", summary: "Cancelled" }; }
+      if (e.reason === "done" && e.ms) list.push({ kind: "took", ms: e.ms, tokens: e.tokens ?? 0 });
       if (e.reason !== "done") list.push({ kind: "end", reason: e.reason, message: e.message });
   }
 }
@@ -35,7 +37,7 @@ export function toMarkdown(title: string, ai: string, items: ChatItem[]): string
   let speaker = "";
   for (const i of items) {
     const who = i.kind === "user" ? "You" : ai;
-    if (i.kind === "thinking") continue;
+    if (i.kind === "thinking" || i.kind === "took") continue;
     if (who !== speaker) { out.push(`## ${who}`); speaker = who; }
     if (i.kind === "user") { if (i.attachments.length) out.push(`Attached: ${i.attachments.map((a) => `\`${a.path}\``).join(", ")}`); out.push(i.text); }
     else if (i.kind === "text") out.push(i.text.trim());

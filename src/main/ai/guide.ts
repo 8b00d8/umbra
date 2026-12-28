@@ -97,6 +97,8 @@ export class Guide {
 
   /** Null when it cannot read the message, for example in another language. */
   read(text: string): Reading | null {
+    // "Ask Claude Code to check this" names an AI, not an app on the Mac. The big model decides what to ask it.
+    if (/^\W*(?:please |can you |could you |then |and )*ask (?:claude|gemini|gpt|chatgpt|openai|llama|qwen|mistral|gemma|deepseek|another ai|the other ais?)\b/i.test(text)) return this.exact(text);
     const ids = this.net.pieces(text);
     if (!ids.length || ids.filter((i) => i === 1).length / ids.length > 0.3) return this.exact(text);
     const p = this.net.scores(ids).map((v) => Math.log(v + 1e-6)), set = new Set(ids), gist = this.net.gist(ids);

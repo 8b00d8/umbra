@@ -112,6 +112,21 @@ test("secret files need permission and never show up in search", async () => {
   assert.ok(!JSON.stringify(t.server.requests.map((r) => r.body.messages.filter((m: any) => m.role === "tool"))).includes("KEY="));
   assert.match(t.tool("2").summary, /^0 matches/); t.server.close();
 });
+test("what a step found is shown to the user, but never a secret", async () => {
+  const t = await setup([openaiCall("1", "read_file", { path: "a.ts" }), openaiCall("2", "read_file", { path: ".env" }), openaiText("x")], { files: { ".env": "KEY=TOPSECRET", "a.ts": "const one = 1;" }, decide: "allow" });
+  await t.ask("x");
+  const shown = (id: string) => t.events.filter((e) => e.type === "tool-output" && e.id === id).map((e) => (e as { chunk: string }).chunk).join("");
+  assert.match(shown("1"), /const one = 1/); assert.equal(shown("2"), ""); assert.ok(!JSON.stringify(t.events).includes("TOPSECRET"));
+  assert.ok(t.end().ms! >= 0); t.server.close();
+});
+test("a command of the user's own runs at once, with its real result, and the AI knows it", async () => {
+  const t = await setup([openaiText("I saw it")]);
+  await t.agent.shell("echo own$((40+4)); exit 3");
+  assert.equal(t.events.some((e) => e.type === "approval"), false);
+  assert.match(JSON.stringify(t.events), /own44/); assert.equal((t.events.findLast((e) => e.type === "tool-end") as { status: string }).status, "error");
+  assert.equal(t.server.requests.length, 0); assert.equal(t.agent.running, null);
+  await t.ask("what did it say?"); assert.match(JSON.stringify(t.server.requests[0]!.body.messages), /own44/); t.server.close();
+});
 test("truncated output is never executed and is reported", async () => {
   const cut = sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "1", function: { name: "write_file", arguments: '{"path":"x","content":"half"}' } }] } }] }, { choices: [{ delta: {}, finish_reason: "length" }] }, "[DONE]"]);
   const t = await setup([cut, cut, cut]);

@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { ChevronDown, ChevronRight, LoaderCircle, Plus, Trash2 } from "lucide-preact";
 import type { Effort, KeyState, ProviderConfig, Settings } from "../../shared/types";
 import { call } from "../api";
-import { savePrompt } from "../chat/prompts";
+import { savePrompt } from "../chat/commands";
 import { signal } from "@preact/signals";
 import { version } from "../../../package.json";
 import { keyStates, personaOf, refreshKeys, statusOf } from "../ais";

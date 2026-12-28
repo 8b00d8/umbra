@@ -461,6 +461,13 @@ export class App {
     this.main.refresh();
     await run;
   }
+  /** A command the user typed in the chat. */
+  async shell(command: string): Promise<void> {
+    const p = this.project!, item: ChatItem = { kind: "user", text: `! ${command}`, attachments: [] };
+    p.chat ??= p.chats.create(this.settings.get().activeProvider, command);
+    p.chat.items.push(item); this.plan = []; this.emit("chat:started", { item });
+    const run = p.agent.shell(command); this.main.refresh(); await run;
+  }
   /** Keeps the saved copy in step with what the window shows. */
   private record(p: Project, event: AgentEvent): void {
     if (!p.chat) return;

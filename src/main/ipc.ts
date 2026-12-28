@@ -109,6 +109,7 @@ export function handlersFor(app: App): Handlers {
       if (project().agent.busy) throw new UserError("The AI is still working");
       background(app.send(request));
     },
+    "ai:shell": (command) => { project(); if (app.project!.agent.busy) throw new UserError("The AI is still working"); background(app.shell(String(command))); },
     "ai:continue": () => {
       if (project().agent.busy) throw new UserError("The AI is still working");
       app.emit("chat:started", { item: null }); background(project().agent.continue());

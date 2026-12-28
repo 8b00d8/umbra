@@ -21,7 +21,9 @@ export const layout = {
   codeView: persisted<SidebarView>("view", "explorer"),
   codeSidebar: persisted("sidebar", true),
   aiView: persisted<SidebarView>("aiView", "chats"),
-  aiSidebar: persisted("aiSidebar", true),
+  aiSidebar: persisted("aiPanel", false),
+  /** The conversation shows every line of every step and thought. */
+  all: persisted("showAll", false),
   /** AI layout: whether the workspace beside the chat is shown when it has something in it. */
   stage: persisted("stage", true),
   /** AI layout: files and the web page share one panel; this one is in front. */

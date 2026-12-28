@@ -10,7 +10,8 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { net, powerSaveBlocker } from "electron";
 import type { Channel, EventName, Events } from "../shared/ipc";
-import type { Near, PhoneState, RemoteStatus } from "../shared/phone";
+import type { Near, PhoneProject, PhoneState, RemoteStatus } from "../shared/phone";
+import { glimpse } from "./ai/chats";
 import { findClaude } from "./claude-code";
 import { UserError, messageOf } from "./errors";
 import type { App, Main } from "./main";
@@ -21,7 +22,7 @@ import { Site } from "./site";
 /** What a paired phone may use. Keys, the full settings, dialogs on the Mac and everything not listed stay out of reach. */
 const ALLOWED = new Set<Channel>([
   "fs:list", "fs:read", "fs:image", "fs:files", "git:status",
-  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm",
+  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm",
   "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:search",
   "group:ask", "group:combine", "group:cancel", "group:open",
   "changes:content", "changes:apply", "changes:reject", "changes:undo",
@@ -42,7 +43,7 @@ function live(res: http.ServerResponse): Sink {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" });
   return {
     send: (event, payload) => { if (res.writableLength > TOO_SLOW) res.destroy(); else res.write(`data: ${JSON.stringify([event, payload])}\n\n`); },
-    beat: () => { res.write(": here\n\n"); }, end: () => { res.end(); }, onClose: (run) => { res.on("close", run); },
+    beat: () => { res.write("data: [\"here\",0]\n\n"); }, end: () => { res.end(); }, onClose: (run) => { res.on("close", run); },
   };
 }
 /** For ways that do not pass on an open stream. */
@@ -232,7 +233,7 @@ export class Remote {
         return { id: x.id, name: x.name.replace(" (local)", ""), model: x.model, local, ready: key && !!x.model, think: x.think ?? "auto" };
       }),
       ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts,
-      view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
+      view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, running: p?.agent.running ?? null, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
       group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [], update: this.main.updates.state(),
     };
   }
@@ -389,6 +390,11 @@ export class Remote {
   private async call({ project, channel, args = [] }: { project?: unknown; channel?: string; args?: any[] }, device: Device, outside: boolean): Promise<unknown> {
     if (!Array.isArray(args)) throw new UserError("Not allowed");
     if (channel === "phone:home") { this.main.home(false); return this.main.list().find((p) => path.basename(p.root) === "Umbra")?.root; }
+    if (channel === "phone:projects") {
+      const open = this.main.list(), here = (root: string) => this.main.tabs.find((t) => t.root === root)?.space?.project, look = (root: string) => (here(root)?.chats.list() ?? glimpse(root, 20)).slice(0, 20);
+      return [...open.map((p) => ({ root: p.root, name: p.name, state: p.state, open: true, chats: look(p.root) })),
+        ...this.main.settings.get().recents.filter((r) => !open.some((p) => p.root === r)).slice(0, 10).map((r) => ({ root: r, name: path.basename(r), state: "idle" as const, open: false, chats: look(r) }))] satisfies PhoneProject[];
+    }
     if (channel === "phone:key") { if (!this.saved.push) { this.saved.push = newKeys(); this.save(); } return this.saved.push.publicKey; }
     if (channel === "phone:notify") {
       const to = args[0] ? subscription(args[0]) : null;

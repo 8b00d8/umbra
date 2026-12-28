@@ -162,38 +162,38 @@ const scenarios = {
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     // no model yet: an honest failure
     await ask("hi"); await page.getByText("Choose a Mock model in Settings first.").waitFor();
-    loaded = "mock-1"; await page.locator(".end").getByRole("button", { name: "Open Settings" }).click();
+    loaded = "mock-1"; await page.locator(".end").getByRole("button", { name: "Open Settings" }).last().click();
     await page.getByPlaceholder("Paste your key").fill("sk-test-key"); await page.getByRole("button", { name: "Save key" }).click(); await page.getByText(/Key (saved, encrypted|kept until you quit)/).first().waitFor();
     for (const f of ["settings.json", "keys.json"]) if (existsSync(path.join(data, f))) assert.ok(!readFileSync(path.join(data, f), "utf8").includes("sk-test-key"));
     // the loaded model was found and chosen without being asked for
-    await page.locator(".model:not(.edits, .think)", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
-    loaded = "mock-2"; await page.locator(".model:not(.edits, .think)").click(); await page.getByRole("menuitem", { name: /mock-2.*loaded/ }).click(); await page.locator(".model:not(.edits, .think)", { hasText: "mock-2" }).waitFor();
+    await page.locator(".status-bar .model", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
+    loaded = "mock-2"; await page.locator(".status-bar .model").click(); await page.locator(".picker button", { hasText: /mock-2.*loaded/ }).click(); await page.locator(".status-bar .model", { hasText: "mock-2" }).waitFor();
     await menu("ai.new");
     // coordinated edit across files, reviewed before anything is written
     await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "app.ts" }).click(); await page.locator(".view-line", { hasText: "total" }).first().waitFor();
     await page.keyboard.press("Control+Home"); await page.keyboard.press("Shift+End"); await menu("ai.selection"); await page.locator(".composer .chip", { hasText: "app.ts:1" }).waitFor();
     await ask("Rename add to sum everywhere");
-    await page.getByText("Run this command?").waitFor(); await page.getByText("3 changes to review").waitFor(); await page.locator(".todo .completed").waitFor();
-    await page.getByText(/3 unapplied edits are not on disk/).waitFor(); assert.ok(read("src/app.ts").includes("add(1, 2)")); assert.ok(!existsSync(path.join(dir, "src/new.ts")));
+    await page.getByText("Do you want to run this?").waitFor(); await page.getByText("3 edits wait for you").waitFor(); await page.locator(".todo .completed").waitFor();
+    await page.getByText(/3 edits are not on disk yet/).waitFor(); assert.ok(read("src/app.ts").includes("add(1, 2)")); assert.ok(!existsSync(path.join(dir, "src/new.ts")));
     assert.equal(bodies[0].auth, "Bearer sk-test-key"); const sent = bodies[0].messages[1].content; for (const part of ["<project>", '<selection path="src/app.ts" lines="1-1">', "Open file: src/app.ts"]) assert.ok(sent.includes(part), part);
     await page.locator(".change-name", { hasText: "src/app.ts" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("review");
-    await page.getByRole("button", { name: "Reject src/new.ts" }).click(); await page.getByText("2 changes to review").waitFor();
-    await page.getByRole("button", { name: "Accept edits and run" }).click(); await page.getByText("2 written to disk").waitFor();
+    await page.getByRole("button", { name: "Reject src/new.ts" }).click(); await page.getByText("2 edits wait for you").waitFor();
+    await page.getByRole("button", { name: /and accept the edits first/ }).click(); await page.locator(".waiting").waitFor({ state: "detached" });
     assert.ok(read("src/app.ts").includes("sum(1, 2)") && read("src/math.ts").includes("function sum") && !existsSync(path.join(dir, "src/new.ts")));
     await page.locator(".tool .result pre").first().waitFor(); await page.locator(".codeblock").waitFor(); assert.equal(await page.locator(".md img").count(), 0);
     assert.match(bodies[3].messages.at(-1).content, /Exit code 0\n2/); await page.getByText("The check is done.").waitFor();
     // the open editor follows the file, and undo restores it
     await page.locator(".code-link, code.file-link", { hasText: "src/math.ts:1" }).click(); await page.locator(".view-line", { hasText: "function sum" }).waitFor(); await shot("chat");
-    await page.getByRole("button", { name: /2 written to disk/ }).click(); await page.getByRole("button", { name: "Undo src/math.ts" }).click(); await until("undo", () => read("src/math.ts").includes("function add"));
+    await page.getByLabel("Message", { exact: true }).fill("/edits"); await page.keyboard.press("Enter"); await page.locator(".picker button", { hasText: "src/math.ts" }).click(); await page.getByRole("button", { name: "Undo", exact: true }).click(); await until("undo", () => read("src/math.ts").includes("function add"));
     // secrets need permission; declining is respected
-    await ask("what is my key?"); await page.getByText("Let Mock read this file?").waitFor(); await page.getByRole("button", { name: "Don't allow" }).click(); await page.getByText("I could not read it.").waitFor(); assert.ok(!JSON.stringify(bodies).includes("TOPSECRET"));
+    await ask("what is my key?"); await page.getByText("Do you want to let Mock read this?").waitFor(); await page.getByRole("button", { name: /^(\d\.)?\s*No\b/ }).click(); await page.getByText("I could not read it.").waitFor(); assert.ok(!JSON.stringify(bodies).includes("TOPSECRET"));
     await ask("again"); await page.getByText("model exploded").waitFor(); await page.getByRole("button", { name: "Try again" }).waitFor();
     script.push(calls(["open_file", { path: "src/app.ts" }]), say("Opened it.")); await ask("go to app"); await page.locator(".tab.active", { hasText: "app.ts" }).waitFor(); await page.getByText("Opened it.").waitFor();
     // AI commit message and grey inline suggestion
     const reply = (t) => (s) => s.end(JSON.stringify({ choices: [{ message: { content: t } }] }));
     script.push(reply("Rename add to sum")); await menu("view.git"); await page.getByRole("button", { name: "Write message with AI" }).click(); await until("commit message", async () => await page.getByLabel("Commit message").inputValue() === "Rename add to sum");
     await page.evaluate(() => window.umbra.invoke("settings:set", [{ inlineCompletions: true }])); await menu("editor.zoomIn"); // zoom makes the UI re-read settings
-    script.push(reply("completedByAi();"), reply("")); await page.locator(".tab", { hasText: "math.ts" }).last().click(); await page.keyboard.press("Control+End"); await type(page, "\nzz");
+    script.push(reply("completedByAi();"), reply("")); await page.locator(".tab", { hasText: "math.ts" }).first().click(); await page.keyboard.press("Control+End"); await type(page, "\nzz");
     await page.locator(".ghost-text, .ghost-text-decoration", { hasText: "completedByAi" }).first().waitFor(); await page.keyboard.press("Tab"); await page.locator(".view-line", { hasText: "zzcompletedByAi();" }).waitFor(); await menu("file.save");
     ai.closeAllConnections(); ai.close();
     return x;
@@ -220,7 +220,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     const roster = (n) => page.locator(".ai-row", { hasText: n }), last = () => bodies.at(-1).messages.at(-1).content;
     // the chat is the app: nothing else is open until there is something to show
-    await page.locator(".chat-empty h1", { hasText: "First AI" }).waitFor(); assert.equal(await page.locator(".center").isVisible(), false); await page.waitForTimeout(400); await shot("ai-home");
+    await page.locator(".chat-empty h1", { hasText: "First AI" }).waitFor(); assert.equal(await page.locator(".center").isVisible(), false); assert.equal(await page.locator(".sidebar").count(), 0); await page.waitForTimeout(400); await shot("ai-home"); await menu("view.sidebar");
     // the AI opens a picture, a page and closes a tab; each result is what really happened
     script.push(call("show_image", { path: "logo.svg", caption: "The logo" }), call("control_app", { action: "open_preview", target: "index.html" }), say("Here is the logo, and the page beside it.")); await ask("Show me the logo and the page");
     await page.getByText("and the page beside it").waitFor(); await page.locator(".shot img").waitFor(); await page.locator(".tab.active", { hasText: "Web page" }).waitFor();
@@ -240,20 +240,20 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     await roster("First AI").click(); await page.getByText("All tidy.").waitFor(); await page.locator(".chat-list .saved", { hasText: "Show me the logo" }).waitFor();
     script.push(say("Still here.")); await ask("Are you there?"); await page.getByText("Still here.").waitFor(); assert.ok(bodies.at(-1).messages.some((m) => m.content?.includes?.("Show me the logo")));
     // a new chat starts with what it was asked to remember
-    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByText("1 saved preference").waitFor();
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByText("1 note about you").waitFor();
     script.push(say("Orange!")); await ask("My colour?"); await page.getByText("Orange!").waitFor(); assert.match(last(), /Likes orange/); await until("two chats", async () => await page.locator(".chat-list .saved").count() === 2); await shot("ai-chats");
     const options = async (chat, item) => { await page.locator(".chat-list .saved", { hasText: chat }).hover(); await page.getByRole("button", { name: `Options for ${chat}` }).click(); await page.getByRole("menuitem", { name: item }).click(); };
-    await options("My colour?", "Rename…"); await page.locator(".dialog input").fill("Colours"); await page.locator(".dialog").getByRole("button", { name: "Rename" }).click(); await page.locator(".chat-title", { hasText: "Colours" }).waitFor();
+    await options("My colour?", "Rename…"); await page.locator(".dialog input").fill("Colours"); await page.locator(".dialog").getByRole("button", { name: "Rename" }).click(); await page.locator(".titlebar .title", { hasText: "Colours" }).waitFor();
     const out = path.join(temp("export"), "chat.md"); await x.app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, out);
     await options("Colours", "Export…"); await page.getByText("Chat exported").waitFor(); assert.equal(readFileSync(out, "utf8"), "# Colours\n\n## You\n\nMy colour?\n\n## First AI\n\nOrange!\n");
     await options("Colours", "Delete…"); await page.locator(".dialog").getByRole("button", { name: "Delete" }).click(); await until("deleted", async () => await page.locator(".chat-list .saved").count() === 1);
     // reviewing edits and a command, in a small window
     await page.setViewportSize({ width: 1080, height: 720 });
     script.push(call("update_plan", { steps: [{ title: "Change the page", status: "in_progress" }, { title: "Check it", status: "pending" }] }), call("edit_file", { path: "index.html", old_text: "Preview one", new_text: "Hello there" }), call("run_command", { command: "cat index.html > /dev/null", reason: "See if it can be read" }), say("Changed the heading."), say("It can be read too."));
-    await ask("Change the heading"); await page.getByText("Run this command?").waitFor(); await page.locator(".change-name", { hasText: "index.html" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("ai-review");
-    for (const el of [page.getByRole("button", { name: "Accept edits and run" }).or(page.getByRole("button", { name: "Accept edit and run" })), page.getByRole("button", { name: "Don't allow" })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
+    await ask("Change the heading"); await page.getByText("Do you want to run this?").waitFor(); await page.locator(".change-name", { hasText: "index.html" }).click(); await page.locator(".monaco-diff-editor .line-insert").first().waitFor(); await page.waitForTimeout(400); await shot("ai-review");
+    for (const el of [page.getByRole("button", { name: /and accept the edits first/ }).or(page.getByRole("button", { name: /and accept the edit first/ })), page.getByRole("button", { name: /^(\d\.)?\s*No\b/ })]) { const b = await el.boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= 1080 && b.y + b.height <= 720, "reachable in a small window"); }
     assert.ok((await page.locator(".chat").boundingBox()).width >= 360, "the chat keeps its width");
-    await page.getByRole("button", { name: "Accept edit and run" }).click(); await page.getByText("Changed the heading.").waitFor(); assert.ok(readFileSync(path.join(dir, "index.html"), "utf8").includes("Hello there")); await page.locator(".tool", { hasText: "Edit(index.html)" }).waitFor();
+    await page.getByRole("button", { name: /and accept the edit first/ }).click(); await page.getByText("Changed the heading.").waitFor(); assert.ok(readFileSync(path.join(dir, "index.html"), "utf8").includes("Hello there")); await page.locator(".tool", { hasText: "Edit(index.html)" }).waitFor();
     await menu("tab.close"); await page.locator(".ai-row.more").click(); await page.locator(".ai-row", { has: page.getByText("Claude", { exact: true }) }).click(); await page.getByRole("button", { name: "Use Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("ai-setup");
     await page.getByRole("button", { name: "Use Claude Code" }).click(); await page.getByRole("button", { name: "Start Claude Code" }).waitFor(); await page.waitForTimeout(300); await shot("claude-start"); await roster("First AI").click(); await page.setViewportSize({ width: 1440, height: 900 });
     // switching layouts keeps what is open
@@ -299,9 +299,9 @@ const a = process.argv.slice(2), out = (o) => console.log(JSON.stringify({ sessi
 if (!a.includes("-p")) { console.log("claude session " + a[a.indexOf("--resume") + 1]); process.stdin.resume(); }
 else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start", content_block: { type: "text" } }); ev({ type: "content_block_delta", delta: { type: "text_delta", text: "There is a type error in \`src/app.ts:3\`: \`total\` is declared as a string but \`add\` returns a number.\\n\\nFix that first, because nothing else can be checked until it compiles." } }); out({ type: "result", result: "" }); }); }
 `, { mode: 0o755 });
-    const x = await launch("together", dir, { layout: "ai", providers: [provider("qwen", "Qwen"), provider("llama", "Llama")], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, until, shot } = x;
+    const x = await launch("together", dir, { layout: "ai", providers: [provider("qwen", "Qwen"), provider("llama", "Llama")], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, menu, until, shot } = x;
     const roster = (n) => page.locator(".ai-row", { hasText: n }), box = page.getByLabel("Message", { exact: true }), answer = (n) => page.getByRole("article", { name: `${n}'s answer` });
-    await roster("Together").click(); await page.locator(".members .on").nth(2).waitFor(); await page.waitForTimeout(400); await shot("together-home");
+    await page.locator(".chat-empty").waitFor(); await menu("view.sidebar"); await roster("Together").click(); await page.locator(".members .on").nth(2).waitFor(); await page.waitForTimeout(400); await shot("together-home");
     // everyone answers side by side
     await box.fill("What is in this folder, and what should I do first?"); await page.keyboard.press("Enter");
     for (const n of ["Claude Code", "Qwen", "Llama"]) await answer(n).getByRole("button", { name: `Continue with ${n}` }).waitFor();
@@ -321,7 +321,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     await roster("Together").click(); await answer("Claude Code").getByRole("button", { name: "Continue with Claude Code" }).click(); await until("claude resumed", async () => (await page.locator(".claude-code .xterm-rows").innerText().catch(() => "")).includes("claude session 11111111-2222"));
     // an AI asks another one by itself
     await roster("Qwen").click(); await box.fill("ask Llama if add is right"); await page.keyboard.press("Enter"); await page.getByText("Llama agrees with me.").waitFor(); await page.locator(".tool", { hasText: "Ask(Llama" }).waitFor(); await shot("together-ask");
-    await page.getByRole("button", { name: "New chat", exact: true }).click(); await box.fill("ask Claude Code to check"); await page.keyboard.press("Enter"); await page.getByText("Ask Claude Code?").waitFor(); await page.getByText("Is the type error real?").waitFor(); await page.waitForTimeout(200); await shot("ask-approval"); await page.getByRole("button", { name: "Ask", exact: true }).click(); await page.getByText("Claude Code confirmed it.").waitFor(); assert.match(JSON.stringify(bodies.at(-1).messages), /nothing else can be checked/);
+    await page.getByRole("button", { name: "New chat", exact: true }).click(); await box.fill("ask Claude Code to check"); await page.keyboard.press("Enter"); await page.getByText("Do you want to send this question?").waitFor(); await page.getByText("Is the type error real?").waitFor(); await page.waitForTimeout(200); await shot("ask-approval"); await page.locator(".approval").getByRole("button", { name: "Yes", exact: true }).click(); await page.getByText("Claude Code confirmed it.").waitFor(); assert.match(JSON.stringify(bodies.at(-1).messages), /nothing else can be checked/);
     ai.closeAllConnections(); ai.close();
     return x;
   },
@@ -337,7 +337,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     const x = await launch("features", dir, { layout: "ai", editMode: "auto", providers: [{ id: "qwen", name: "Qwen", kind: "openai", baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, model: "mock", effort: "medium" }], activeProvider: "qwen" }, started), { page, menu, until, shot } = x;
     const box = page.getByLabel("Message", { exact: true }), ask = async (t) => { await box.fill(t); await page.keyboard.press("Enter"); }, replies = (k) => until(`${k} replies`, async () => await page.locator(".reply .actions").count() === k);
     // saved prompts: choose with "/", save a message as one, edit in Settings
-    await box.fill("/"); await page.getByRole("listbox", { name: "Prompts" }).waitFor(); await shot("prompts"); await box.fill("/exp"); await page.keyboard.press("Enter"); assert.match(await box.inputValue(), /^Explain this in simple words/);
+    await box.fill("/"); await page.getByRole("listbox", { name: "Commands" }).waitFor(); await shot("prompts"); await box.fill("/exp"); await page.keyboard.press("Enter"); assert.match(await box.inputValue(), /^Explain this in simple words/);
     await ask("Capital of Portugal?"); await replies(1);
     await page.locator(".said").hover(); await page.getByRole("button", { name: "Save as a prompt" }).click(); await page.getByPlaceholder("summary").fill("my capital"); await page.keyboard.press("Enter"); await page.getByText("Saved as /my-capital").waitFor();
     await box.fill("/my"); await page.keyboard.press("Tab"); assert.equal(await box.inputValue(), "Capital of Portugal?"); await box.fill("");
@@ -352,7 +352,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     await ask("write version four"); await replies(5); writeFileSync(path.join(dir, "README.md"), "mine\n"); const four = page.locator(".said", { hasText: "version four" }); await four.hover(); await four.getByRole("button", { name: "Undo everything since this message" }).click(); await page.getByRole("button", { name: "Undo Edits" }).click();
     await page.getByText(/Stopped after 0 of 1 edits.*left as it is/).waitFor(); assert.equal(read("README.md"), "mine\n");
     // search in everything that was said
-    await menu("ai.new"); await page.getByRole("button", { name: /Search all chats/ }).click(); await page.getByPlaceholder("Search everything said in your chats").fill("lisbon"); await page.locator(".palette-item", { hasText: "Lisbon" }).waitFor(); await shot("search-chats"); await page.keyboard.press("Enter"); await page.locator(".said", { hasText: "version four" }).waitFor();
+    await menu("ai.new"); await box.fill("/search"); await page.keyboard.press("Enter"); await page.getByPlaceholder("Search everything said in your chats").fill("lisbon"); await page.locator(".palette-item", { hasText: "Lisbon" }).waitFor(); await shot("search-chats"); await page.keyboard.press("Enter"); await page.locator(".said", { hasText: "version four" }).waitFor();
     await menu("palette.chats"); await page.getByPlaceholder("Search everything said in your chats").fill("zebra"); await page.getByText("Nothing matches").waitFor(); await page.keyboard.press("Escape");
     await menu("settings.open"); await page.getByRole("tab", { name: "Prompts" }).click(); await page.getByLabel("Text of my-capital").fill("Capital of Spain?"); await page.getByLabel("Text of my-capital").blur(); await page.getByRole("button", { name: "Delete explain" }).click(); await until("prompt deleted", async () => await page.getByLabel("Text of explain").count() === 0); await shot("settings-prompts");
     await page.getByRole("tab", { name: "About" }).click(); await page.getByText("Quick key", { exact: true }).waitFor(); await shot("settings-about");
@@ -364,7 +364,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     const home = temp("home"), x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started, { UMBRA_HOME: home }), { page, app, shot } = x;
     await page.getByRole("button", { name: /Open Folder/ }).waitFor(); await page.waitForTimeout(500); await shot("welcome");
     // picking an AI is enough to start: it opens Umbra's own folder
-    await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".chat h2", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
+    await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".hail h1", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
     await page.evaluate(() => window.umbra.invoke("ws:close", [])); await page.getByRole("button", { name: /Open Folder/ }).waitFor();
     const target = project({ "opened.txt": "yes" });
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, target);
@@ -413,7 +413,7 @@ scenarios.projects = async (started) => {
   await second.getByRole("button", { name: "Go there" }).click(); await shown(one); await page.getByText("Finished in the background.").waitFor(); await until("seen", async () => await page.locator(".project.done").count() === 0);
   // one that needs an answer says so in the other's window
   await ask(second, "remove the file two.txt"); await page.locator(".project.waiting", { hasText: name(two) }).waitFor(); await page.getByText(`${name(two)} needs your answer`).waitFor();
-  await page.getByRole("tab", { name: name(two) }).click(); await shown(two); await second.getByRole("button", { name: /Don't (run|allow)|Decline|Deny/ }).first().click(); assert.ok(existsSync(path.join(two, "two.txt")));
+  await page.getByRole("tab", { name: name(two) }).click(); await shown(two); await second.getByRole("button", { name: /^(\d\.)?\s*No\b/ }).first().click(); assert.ok(existsSync(path.join(two, "two.txt")));
   await second.locator(".reply", { hasText: "Hello." }).waitFor();
   await until("old notice gone", async () => await page.getByText(`${name(two)} needs your answer`).count() === 0);
   // the chat and a note of what was done are in the folder itself, unseen, and go where the folder goes
@@ -441,12 +441,12 @@ scenarios.projects = async (started) => {
 if (process.env.UMBRA_GGUF) scenarios.models = async (started) => {
   const home = temp("home"), at = path.join(home, ".lmstudio/models/maker/Small-Chat-GGUF/Small-Chat-Q4_K_M.gguf"), dir = project(FILES); mkdirSync(path.dirname(at), { recursive: true }); cpSync(process.env.UMBRA_GGUF, at);
   const mlx = path.join(home, ".lmstudio/models/mlx-community/Other-4bit/model.safetensors"); mkdirSync(path.dirname(mlx), { recursive: true }); writeFileSync(mlx, "x");
-  const x = await launch("models", dir, { layout: "ai", activeProvider: "lmstudio", profiles: { lmstudio: { instructions: "Answer in one short sentence.", memory: "" } } }, started, { HOME: home, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", NODE_USE_ENV_PROXY: "1" }), { page, until, shot } = x;
+  const x = await launch("models", dir, { layout: "ai", activeProvider: "lmstudio", profiles: { lmstudio: { instructions: "Answer in one short sentence.", memory: "" } } }, started, { HOME: home, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", NODE_USE_ENV_PROXY: "1" }), { page, menu, until, shot } = x;
   await page.getByText("Move your local model into Umbra?").waitFor(); await page.getByText(/won't use LM Studio any more/).waitFor(); await shot("models-offer");
   await page.getByRole("button", { name: "Move all into Umbra" }).click(); await page.getByText(/Umbra no longer uses LM Studio or Ollama/).waitFor({ timeout: 30000 }); assert.ok(!existsSync(at)); assert.ok(existsSync(mlx));
   const s = (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value; assert.equal(s.activeProvider, "umbra"); assert.equal(s.providers.find((p) => p.id === "umbra").model, "small-chat:q4_k_m"); assert.ok(!s.providers.some((p) => ["ollama", "lmstudio"].includes(p.id))); assert.match(s.profiles.umbra.instructions, /one short/);
   await page.getByLabel("Message", { exact: true }).fill("hello"); await page.keyboard.press("Enter"); await page.locator(".reply .actions").first().waitFor({ state: "attached", timeout: 60000 }); assert.ok((await page.locator(".reply").first().innerText()).length > 3); await shot("models-chat");
-  await page.getByRole("button", { name: "Models", exact: true }).click(); await page.getByText("In use", { exact: true }).first().waitFor(); await page.getByText(/Apple's MLX format/).waitFor(); await page.locator(".model-rows .hit, .models-page .warn").first().waitFor({ timeout: 25000 }); await shot("models-page");
+  await menu("view.sidebar"); await page.getByRole("button", { name: "Models", exact: true }).click(); await page.getByText("In use", { exact: true }).first().waitFor(); await page.getByText(/Apple's MLX format/).waitFor(); await page.locator(".model-rows .hit, .models-page .warn").first().waitFor({ timeout: 25000 }); await shot("models-page");
   if (process.env.UMBRA_LIVE) { // the real library
     await page.getByLabel("Search for models").fill("smollm2"); await page.keyboard.press("Enter"); await page.locator(".hit-head", { hasText: /^smollm2/ }).first().click(); await page.locator(".model-sizes li", { hasText: "135m" }).first().getByRole("button", { name: "Download" }).click(); await shot("models-download");
     await page.locator(".model-rows b", { hasText: /^smollm2:135m/ }).first().waitFor({ timeout: 60000 }); await shot("models-got");
@@ -476,15 +476,15 @@ scenarios.tasks = async (started) => {
     call("3", "schedule", { action: "add", do: "Say what changed in this project", time: "12:00" }), say("Every day at 12."),
     say("Nothing changed today."),
   ]);
-  const x = await launch("tasks", dir, { layout: "ai", trust: undefined, news: undefined, editMode: "auto", activeProvider: "local", providers: [{ id: "local", name: "Local", kind: "openai", baseUrl: ai.url, model: "m", effort: "medium" }] }, started), { page, shot } = x;
+  const x = await launch("tasks", dir, { layout: "ai", trust: undefined, news: undefined, editMode: "auto", activeProvider: "local", providers: [{ id: "local", name: "Local", kind: "openai", baseUrl: ai.url, model: "m", effort: "medium" }] }, started), { page, menu, shot } = x;
   const send = async (text) => { await page.getByLabel("Message", { exact: true }).fill(text); await page.keyboard.press("Enter"); };
   await page.getByText("Umbra now runs commands and scripts by itself").waitFor(); await shot("tasks-news");
   await send("open bakrey website its in this folder i want the new one"); await page.getByText(/Bakery v2\/index\.html.* is open in the preview/).waitFor(); await page.frameLocator("iframe").first().getByText("New bakery").waitFor(); await shot("tasks-website");
   await send("run the script that makes the file"); await page.getByText("The script ran.").waitFor(); assert.equal(readFileSync(path.join(dir, "made.txt"), "utf8"), "42"); assert.equal(await page.locator(".approval").count(), 0);
   await send(`write new.txt into ${docs}`); await page.locator(".approval").getByText(docs).waitFor(); await shot("tasks-folder"); assert.ok(!existsSync(path.join(docs, "new.txt")));
   await page.waitForTimeout(800); await page.getByRole("button", { name: "Always allow this folder" }).click(); await page.getByText("Saved in docs.").waitFor(); assert.equal(readFileSync(path.join(docs, "new.txt"), "utf8"), "from Umbra");
-  await send("every day at 12 say what changed in this project"); await page.getByText("Set up this task?").waitFor(); await shot("tasks-ask"); await page.waitForTimeout(800); await page.getByRole("button", { name: "Set it up" }).click(); await page.getByText("Every day at 12.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
+  await send("every day at 12 say what changed in this project"); await page.getByText("Do you want to set this up?").waitFor(); await shot("tasks-ask"); await page.waitForTimeout(800); await page.getByRole("button", { name: /^Yes/ }).click(); await page.getByText("Every day at 12.", { exact: true }).waitFor();
+  await menu("view.sidebar"); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
   await page.getByRole("button", { name: "Send on WhatsApp" }).click(); await page.getByLabel("To", { exact: true }).fill("0151 2345678"); await page.locator(".task-form textarea").fill("Good morning"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText(/needs its country code/).waitFor();
   await page.getByLabel("To", { exact: true }).fill("+49 151 23456789"); await page.getByRole("button", { name: "Sun", exact: true }).click(); await shot("tasks-form"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText("WhatsApp to +4915123456789: Good morning").waitFor(); await shot("tasks-list");
   await page.getByRole("button", { name: "Do it now" }).first().click(); await page.getByText("Nothing changed today.").waitFor(); await page.getByText(/Done by Local in/).waitFor(); await shot("tasks-done");
@@ -521,7 +521,7 @@ scenarios.local = async (started) => {
   });
   const x = await launch("local", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started), { page, until, shot } = x;
   const ask = async (t, n) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); if (n) await until(`${n} replies`, async () => await page.locator(".reply .actions").count() === n); };
-  await page.locator(".console .plate", { hasText: dir }).waitFor(); await page.getByRole("button", { name: "Smart" }).waitFor(); await shot("console-start");
+  await page.locator(".hail", { hasText: dir }).waitFor(); await page.getByRole("button", { name: "Smart" }).waitFor(); await shot("console-start");
   await ask("hello", 1); assert.equal(ai.bodies[0].tools, undefined);
   await ask("go into src in the terminal", 2); assert.match(seen, /Typed into the terminal and run[\s\S]*cd src/); assert.equal(await page.locator(".approval").count(), 0);
   await until("the shell moved", async () => /src/.test(await page.locator(".xterm-rows").first().innerText()));
@@ -541,21 +541,26 @@ scenarios.local = async (started) => {
   await page.getByRole("button", { name: "On your Wi-Fi" }).click(); await page.getByRole("menuitem", { name: "Stop sharing" }).click(); await page.getByRole("button", { name: "On your Wi-Fi" }).waitFor({ state: "detached" }); await assert.rejects(fetch(address));
   // a wrong guess is corrected with one click, and it is remembered
   await ask("what is gravity", before + 4); assert.equal(ai.bodies.at(-1).tools, undefined);
-  await page.locator(".understood").click(); await page.getByRole("menuitem", { name: "Look into the project" }).waitFor(); await shot("understood"); await page.getByRole("menuitem", { name: "Look into the project" }).click(); await until("asked again", async () => await page.locator(".reply .actions").count() === before + 5);
+  await page.locator(".understood").click(); await page.getByRole("button", { name: "Look into the project" }).waitFor(); await shot("understood"); await page.getByRole("button", { name: "Look into the project" }).click(); await until("asked again", async () => await page.locator(".reply .actions").count() === before + 5);
   assert.ok(ai.bodies.at(-1).tools.some((t) => t.function.name === "read_file")); assert.ok(!ai.bodies.at(-1).tools.some((t) => t.function.name === "web_search")); assert.equal((await page.evaluate(() => window.umbra.invoke("guide:learned", []))).value >= 1, true);
   await page.evaluate(() => window.umbra.invoke("guide:forget", [])); assert.equal((await page.evaluate(() => window.umbra.invoke("guide:learned", []))).value, 0);
   await page.evaluate(() => window.umbra.invoke("settings:set", [{ trust: false }])); await page.reload(); await page.getByRole("button", { name: "Smart" }).waitFor();
-  await ask("delete the file README.md"); await page.getByText("Run this command?").waitFor(); assert.equal(await page.locator(".composer").count(), 0); await page.keyboard.press("1"); await page.waitForTimeout(200); assert.equal(await page.locator(".approval").count(), 1, "typing on does not answer"); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /Don't run|Don't allow|Decline|Deny/ }).first().waitFor(); await page.waitForTimeout(700); await page.keyboard.press("3"); await until("11 replies", async () => await page.locator(".reply .actions").count() === 11); assert.ok(existsSync(path.join(dir, "README.md")));
+  await ask("delete the file README.md"); await page.getByText("Do you want to run this?").waitFor(); assert.equal(await page.locator(".composer").count(), 0); await page.keyboard.press("1"); await page.waitForTimeout(200); assert.equal(await page.locator(".approval").count(), 1, "typing on does not answer"); assert.ok(existsSync(path.join(dir, "README.md"))); await until("newest line in view", () => page.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5)); await shot("console-ask"); await page.getByRole("button", { name: /^(\d\.)?\s*No\b/ }).first().waitFor(); await page.waitForTimeout(700); await page.keyboard.press("3"); await until("11 replies", async () => await page.locator(".reply .actions").count() === 11); assert.ok(existsSync(path.join(dir, "README.md")));
   // each step stays readable: the call, its result, and an edit with its lines
   await until("idle", async () => await page.getByRole("button", { name: "Send" }).count() === 1); await ask("fix the bug in the code"); await page.locator(".todo .completed", { hasText: "Find the bug" }).waitFor(); await page.locator(".activity", { hasText: /Fix it….*esc to stop/ }).waitFor();
-  await page.locator(".tool", { hasText: "Read(src/math.ts)" }).waitFor(); await page.locator(".edited .add", { hasText: "return a - b" }).waitFor(); await page.locator(".outcome", { hasText: "Added 1 line, removed 1" }).waitFor(); await page.locator(".result", { hasText: /bin[\s\S]*more lines/ }).waitFor();
+  await page.locator(".tool", { hasText: "Read(src/math.ts)" }).waitFor(); await page.locator(".edited .add", { hasText: "return a - b" }).waitFor(); await page.locator(".outcome", { hasText: "Added 1 line, removed 1" }).waitFor(); await page.locator(".result", { hasText: /bin[\s\S]*\+\d+ lines/ }).waitFor();
   // written while it works: waits, then goes by itself
   await page.getByLabel("Message", { exact: true }).fill("hello after that"); await page.keyboard.press("Enter"); await page.locator(".queued", { hasText: "hello after that" }).waitFor(); await shot("console-steps"); go(); await page.locator(".user", { hasText: "hello after that" }).waitFor(); await page.locator(".queued").waitFor({ state: "detached" }); await until("answered", async () => (await page.locator(".reply").last().innerText()).includes("Hello!")); await shot("console-after");
   const box = page.getByLabel("Message", { exact: true }); await box.focus(); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "hello after that"); await page.keyboard.press("ArrowUp"); assert.equal(await box.inputValue(), "fix the bug in the code"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); assert.equal(await box.inputValue(), "");
   await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Asks first" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Read only" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "On its own" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Smart" }).waitFor();
-  await box.fill("/"); await page.getByRole("option", { name: /iphone/ }).waitFor(); await shot("console-slash"); await box.fill("/perm"); await page.keyboard.press("Enter"); await page.getByRole("menuitem", { name: /Read only/ }).waitFor(); await page.keyboard.press("Escape");
+  await box.fill("/"); await page.getByRole("option", { name: /new/ }).waitFor(); await shot("console-slash"); await box.fill("/iph"); await page.getByRole("option", { name: /iphone/ }).waitFor(); await box.fill("/perm"); await page.keyboard.press("Enter"); await page.locator(".picker button", { hasText: "Read only" }).waitFor(); await page.keyboard.press("Escape");
+  // "!" runs a command at once, ctrl+e shows every line, "?" the keys
+  await box.fill("! ls -1 /usr && echo own$((40+4))"); await shot("console-own"); await page.keyboard.press("Enter"); await page.locator(".tool", { hasText: "Run(ls -1 /usr" }).last().waitFor(); await page.locator(".user.shell").waitFor(); await until("short", async () => await page.locator(".tool", { hasText: "own44" }).count() === 0);
+  await page.keyboard.press("Control+e"); await page.locator(".tool", { hasText: "own44" }).waitFor(); await shot("console-all"); await page.keyboard.press("Control+e"); await until("short again", async () => await page.locator(".tool", { hasText: "own44" }).count() === 0);
+  await box.fill(""); await box.press("?"); await page.locator(".help").waitFor(); await shot("console-help"); await page.keyboard.press("Escape"); await page.locator(".help").waitFor({ state: "detached" });
+  await box.fill("/status"); await page.keyboard.press("Enter"); await page.locator(".picker", { hasText: dir }).waitFor(); await shot("console-status"); await page.keyboard.press("Escape"); await page.locator(".composer").waitFor();
   // it thinks when needed, always, or never
-  await page.getByRole("button", { name: "Thinks if needed" }).click(); await page.getByRole("button", { name: "Thinks first" }).click(); await page.getByRole("button", { name: "Fast", exact: true }).click(); await page.getByRole("button", { name: "Thinks if needed" }).waitFor();
+  await page.getByRole("button", { name: "thinks if needed" }).click(); await page.getByRole("button", { name: "thinks first" }).click(); await page.getByRole("button", { name: "fast", exact: true }).click(); await page.getByRole("button", { name: "thinks if needed" }).waitFor();
   await page.setViewportSize({ width: 900, height: 560 }).catch(() => {}); await page.waitForTimeout(300); await shot("console-small");
   ai.close(); return x;
 };
@@ -582,7 +587,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   });
   const port = 20000 + Math.floor(Math.random() * 12000);
   const x = await launch("phone", dir, { layout: "ai", recents: [two], providers: [ai.provider, { ...ai.provider, id: "other", name: "Other" }], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }, { "phones.json": JSON.stringify({ port }) }), { page, menu, until, shot } = x;
-  await page.locator(".chat-empty, .console").first().waitFor();
+  await page.locator(".chat-empty").first().waitFor();
   // turned on in Settings, which shows the code
   await menu("phone.open"); await page.getByText("Allow my iPhone").waitFor(); assert.equal(await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false), false);
   await page.getByRole("switch", { name: "Allow my iPhone" }).click(); await page.locator(".pairing svg path").waitFor(); const code = (await page.locator(".pairing .code").innerText()).trim(); await shot("phone-settings");
@@ -592,42 +597,52 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
   const snap = async (n, q = p) => { if (shots) { await q.waitForTimeout(260); await q.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
   const say = async (t) => { await p.getByLabel("Message", { exact: true }).fill(t); await p.getByRole("button", { name: "Send" }).click(); };
+  const into = async (n) => { await p.locator(".project", { hasText: n }).locator(".name").click(); await p.locator(".where", { hasText: n }).waitFor(); }, back = async () => { await p.getByRole("button", { name: "All projects" }).click(); await p.locator(".home").waitFor(); };
+  const switchAi = async (n) => { await p.getByRole("button", { name: "Menu" }).click(); await p.locator(".line-row", { hasText: "Switch AI" }).click(); if (n) await p.locator(".sheet .line-row", { hasText: n }).click(); };
   // a newer version is offered; only the packaged app on a Mac can really take it
   const offer = (v) => x.app.evaluate(({ webContents }, s) => { for (const w of webContents.getAllWebContents()) w.send("update:changed", s); }, { able: true, version: "9.9.9", file: "Umbra-9.9.9-mac-arm64.zip", show: true, step: "idle", blocked: false, ...v });
   await offer({}); await page.locator(".update-card", { hasText: "Umbra 9.9.9 is ready" }).waitFor(); await shot("update"); await page.locator(".update-card").getByRole("button", { name: "Update and restart" }).click(); await page.getByText("There is no newer Umbra to install").waitFor(); await offer({ show: false }); await page.locator(".update-card").waitFor({ state: "detached" });
   await p.goto(url); await p.getByText("Connect to your Mac").waitFor(); await snap("pair");
   await p.getByLabel("Code").fill("ABCDEFGH"); await p.getByRole("button", { name: "Connect" }).click(); await p.getByText("This code is not right").waitFor();
-  await p.getByLabel("Code").fill(code); await p.getByRole("button", { name: "Connect" }).click(); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); await snap("home");
+  await p.getByLabel("Code").fill(code); await p.getByRole("button", { name: "Connect" }).click(); await p.locator(".project", { hasText: name }).waitFor(); await snap("home"); await into(name); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); await snap("chat");
   await page.locator(".device.online", { hasText: "iPhone" }).waitFor(); await shot("phone-connected");
   // both show the same conversation, whoever writes
   await say("hello"); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor(); await page.locator(".reply", { hasText: "Hello from your Mac." }).waitFor({ state: "attached" });
   await page.evaluate(() => window.umbra.invoke("ai:send", [{ text: "hello again", mode: "agent", turn: "mac1", attachments: [] }])); await p.locator(".user", { hasText: "hello again" }).waitFor(); await until("two replies", async () => await p.locator(".reply").count() === 2);
   // a plan, live updates, and a phone that joins in the middle
-  await say("build it slowly"); await p.locator(".plan", { hasText: "Start on the backend" }).waitFor(); await p.locator(".activity").waitFor(); await snap("working");
-  await p.reload(); await p.locator(".plan", { hasText: "Start on the backend" }).waitFor(); await p.getByRole("button", { name: "Stop" }).waitFor(); release(); await p.locator(".reply", { hasText: "The backend is done too." }).waitFor();
+  await say("build it slowly"); await p.locator(".todo", { hasText: "Start on the backend" }).waitFor(); await p.locator(".activity").waitFor(); await snap("working");
+  await p.getByLabel("Message", { exact: true }).fill("hello for later"); await p.getByRole("button", { name: "Send" }).click(); await p.locator(".queued").waitFor(); await p.locator(".queued").click(); assert.equal(await p.getByLabel("Message", { exact: true }).inputValue(), "hello for later"); await p.getByLabel("Message", { exact: true }).fill("");
+  await p.reload(); await p.locator(".todo", { hasText: "Start on the backend" }).waitFor(); await p.getByRole("button", { name: "Stop" }).waitFor(); release(); await p.locator(".reply", { hasText: "The backend is done too." }).waitFor();
   // a question is answered on the phone, and goes away on the Mac
-  await say("delete the file README.md"); await p.getByText("Run this?").waitFor(); await page.locator(".approval").first().waitFor({ state: "attached" }); await snap("question"); await p.getByRole("button", { name: "Don't allow" }).click(); await until("answered", async () => !(await page.locator(".approval").count())); assert.ok(existsSync(path.join(dir, "README.md")));
+  await say("delete the file README.md"); await p.getByText("Do you want to run this?").waitFor(); await page.locator(".approval").first().waitFor({ state: "attached" }); await snap("question"); await p.getByRole("button", { name: /^(\d\.)?\s*No\b/ }).click(); await until("answered", async () => !(await page.locator(".approval").count())); assert.ok(existsSync(path.join(dir, "README.md")));
   await until("idle", async () => await p.getByRole("button", { name: "Send" }).count() === 1);
   // an edit to a protected file waits; it is read and accepted on the phone
-  await say("edit the package"); await p.locator(".review").click(); await p.locator(".change", { hasText: "package.json" }).getByRole("button").first().click(); await p.locator(".diff .add", { hasText: "phone" }).waitFor(); await snap("edits");
+  await say("edit the package"); await p.locator(".review").click(); await p.locator(".change .edited .add", { hasText: "phone" }).waitFor(); await snap("edits");
   await p.getByRole("button", { name: "Accept" }).click(); await until("written", () => readFileSync(path.join(dir, "package.json"), "utf8").includes("phone")); await p.getByRole("button", { name: "Undo" }).click(); await until("undone", () => readFileSync(path.join(dir, "package.json"), "utf8").includes("demo"));
   // files
-  await p.getByRole("button", { name: "Files" }).click(); await p.locator(".line-row", { hasText: "src" }).click(); await p.locator(".line-row", { hasText: "math.ts" }).click(); await p.locator(".code", { hasText: "export function add" }).waitFor(); await snap("file"); await p.getByRole("button", { name: "Ask" }).click(); await p.locator(".chips", { hasText: "math.ts" }).click();
+  await p.getByRole("button", { name: "files", exact: true }).click(); await p.locator(".line-row", { hasText: "src" }).click(); await p.locator(".line-row", { hasText: "math.ts" }).click(); await p.locator(".code", { hasText: "export function add" }).waitFor(); await snap("file"); await p.getByRole("button", { name: "Ask about it" }).click(); await p.locator(".chips", { hasText: "math.ts" }).click();
   // a real terminal, which the Mac shows too
-  await p.getByRole("button", { name: "Terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("echo phone$((20+1)); tput cols"); await p.keyboard.press("Enter");
+  await p.getByRole("button", { name: "terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("echo phone$((20+1)); tput cols"); await p.keyboard.press("Enter");
   await until("output", async () => /phone21/.test(await p.locator(".xterm-rows").innerText())); await snap("terminal"); assert.ok((await page.evaluate(() => window.umbra.invoke("remote:status", []))).value.on);
   // Claude Code, with its question
-  await p.getByRole("button", { name: "AIs" }).click(); await snap("ais"); await p.locator(".line-row", { hasText: "Claude Code" }).click(); await p.locator(".hello").getByRole("button", { name: "Start" }).click();
+  await p.getByRole("button", { name: "Menu" }).click(); await snap("menu"); await p.getByRole("button", { name: "Close" }).click(); await switchAi(); await snap("ais"); await p.locator(".sheet .line-row", { hasText: "Claude Code" }).click(); await p.locator(".hello").getByRole("button", { name: "Start" }).click();
   const screen = () => p.locator(".xterm-rows").innerText(); await until("claude", async () => /fake claude/.test(await screen()));
-  await p.getByLabel("Message Claude Code").fill("ask"); await p.keyboard.press("Enter"); await p.getByText("Claude Code wants to do this").waitFor(); await snap("claude"); await p.getByRole("button", { name: "Don't allow" }).click(); await until("claude told", async () => /result/.test(await screen())); await until("no dialog left on the Mac", async () => !(await page.locator(".dialog").count()));
+  await p.getByLabel("Message Claude Code").fill("ask"); await p.keyboard.press("Enter"); await p.locator(".question").waitFor(); await snap("claude"); await p.getByRole("button", { name: /^(\d\.)?\s*No\b/ }).click(); await until("claude told", async () => /result/.test(await screen())); await until("no dialog left on the Mac", async () => !(await page.locator(".dialog").count()));
   // another project opens for the phone only; the Mac stays where it is
-  await p.getByRole("button", { name: "Projects" }).click(); await snap("projects"); await p.locator(".line-row", { hasText: path.basename(two) }).click(); await p.locator(".where", { hasText: path.basename(two) }).waitFor();
+  await back(); await p.locator(".session", { hasText: "hello" }).waitFor(); await snap("projects"); await into(path.basename(two));
   assert.ok((await x.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].getTitle())).startsWith(name));
-  await p.getByRole("button", { name: "Files" }).click(); await p.locator(".line-row", { hasText: "two.txt" }).waitFor();
+  await p.getByRole("button", { name: "files", exact: true }).click(); await p.locator(".line-row", { hasText: "two.txt" }).waitFor();
   // Together, on the smallest iPhone, and after the network was gone
-  await p.getByRole("button", { name: "AIs" }).click(); await p.locator(".line-row", { hasText: "Together" }).click(); await p.setViewportSize({ width: 320, height: 568 }); await snap("small");
-  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector("nav").getBoundingClientRect().bottom <= innerHeight + 1));
+  await p.getByRole("button", { name: "chat", exact: true }).click(); await switchAi("Together"); await p.setViewportSize({ width: 320, height: 568 }); await snap("small");
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".composer").getBoundingClientRect().bottom <= innerHeight + 1));
   await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: false }])); await p.getByText("Reconnecting to your Mac").waitFor(); await page.evaluate(() => window.umbra.invoke("remote:set", [{ on: true }])); await p.getByText("Reconnecting to your Mac").waitFor({ state: "detached" });
+  // from the start screen: straight into a chat, a new one with a message, and back by swiping
+  await p.setViewportSize({ width: 393, height: 659 }); await p.goBack(); await p.locator(".project", { hasText: name }).locator(".session").first().click(); await p.locator(".where", { hasText: name }).waitFor(); await p.locator(".reply").first().waitFor(); await back();
+  await p.locator(".to").click(); await p.locator(".sheet .line-row", { hasText: name }).click(); await say("hello from the start"); await p.locator(".where", { hasText: name }).waitFor(); await p.locator(".user", { hasText: "hello from the start" }).waitFor(); await until("a new chat", async () => await p.locator(".user").count() === 1); await until("idle", async () => await p.getByRole("button", { name: "Send" }).count() === 1);
+  // commands: "/" lists them, "!" runs one on the Mac, "@" adds a file
+  await p.getByLabel("Message", { exact: true }).fill("/"); await p.getByRole("option", { name: /new/ }).first().waitFor(); await snap("slash"); await p.getByLabel("Message", { exact: true }).fill("/perm"); await p.getByRole("option").first().click(); await p.locator(".sheet").waitFor(); await p.getByRole("button", { name: "Close" }).click();
+  await say("! echo own$((40+4))"); await p.locator(".tool", { hasText: "own44" }).waitFor(); await snap("own"); await back(); assert.equal(await p.locator(".home .chips").count(), 0); await into(name);
+  await p.getByLabel("Message", { exact: true }).fill("look at @math"); await p.getByRole("option", { name: /math/ }).click(); await p.locator(".chips", { hasText: "math.ts" }).click();
   // removed: out at once
   const { devices: [d] } = (await page.evaluate(() => window.umbra.invoke("remote:status", []))).value; await page.evaluate((id) => window.umbra.invoke("remote:remove", [id]), d.id); await p.getByText("Connect to your Mac").waitFor();
   await context.close(); await browser.close(); ai.close(); return x;
@@ -652,21 +667,23 @@ if (process.platform === "linux" && process.env.UMBRA_BIN) scenarios.update = as
   const browser = await chromium.launch(); x.browser = browser; x.end = () => { try { process.kill(Number(readFileSync(path.join(away, "pid"), "utf8"))); } catch { /* not started, or ended */ } };
   const p = await (await browser.newContext({ ...devices["iPhone 15"] })).newPage(); p.setDefaultTimeout(15000); x.phone = p; p.on("pageerror", (e) => x.problems.push(`phone: ${e.stack}`));
   const snap = async (n) => { if (shots) { await p.waitForTimeout(260); await p.screenshot({ path: path.join(shots, `iphone-${n}.png`) }); } };
-  await p.goto(`${url}#${code}`); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor();
+  await p.goto(`${url}#${code}`); await p.locator(".project").first().waitFor();
+  const into = async (n) => { await p.locator(".project", { hasText: n }).locator(".name").click(); await p.locator(".where", { hasText: n }).waitFor(); }, back = async () => { await p.getByRole("button", { name: "All projects" }).click(); await p.locator(".home").waitFor(); };
+  const switchAi = async (n) => { await p.getByRole("button", { name: "Menu" }).click(); await p.locator(".line-row", { hasText: "Switch AI" }).click(); if (n) await p.locator(".sheet .line-row", { hasText: n }).click(); };
   // a file that is not saved yet; nobody is at the Mac to answer a question about it
   await page.locator(".tree-row", { hasText: "src" }).click(); await page.locator(".tree-row", { hasText: "math.ts" }).click(); await page.locator(".monaco-editor").first().waitFor(); await type(page, "// typed on the Mac\n");
-  await p.getByRole("button", { name: "Projects" }).click(); await p.locator(".line-row", { hasText: "Update Umbra" }).click(); await snap("update");
+  await p.getByRole("button", { name: "This phone" }).click(); await p.locator(".line-row", { hasText: "Update Umbra" }).click(); await snap("update");
   const old = path.join(temp("old"), "Umbra-0.1.0-mac-arm64.zip"); writeFileSync(old, "x"); await p.getByLabel("New version").setInputFiles(old); await p.getByText("This is Umbra 0.1.0").waitFor();
   // the network breaks in the middle
   let broken = 0; await p.route("**/api/update?at=4000000", (r) => broken++ > 1 ? r.continue() : r.abort());
   const { pid } = x.app.process(), gone = new Promise((r) => x.app.process().once("exit", r)); const seen = [["Waiting for your Mac", "sending"], [/Checking Umbra 99|Restarting with Umbra 99|Umbra is restarting with 99/, "restarting"]].map(([t, n]) => p.getByText(t).first().waitFor().then(() => shots && p.screenshot({ path: path.join(shots, `iphone-update-${n}.png`) })));
   await Promise.all([p.getByLabel("New version").setInputFiles(next), ...seen]); await gone;
   await p.getByText("Umbra was updated to 99.0.0").waitFor({ timeout: 40000 }); assert.ok(broken > 1); assert.notEqual(Number(readFileSync(path.join(away, "pid"), "utf8")), pid);
-  await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.match(readFileSync(path.join(dir, "src/math.ts"), "utf8"), /typed on the Mac/); assert.ok(!existsSync(path.join(away, "Umbra.app/Contents/old")));
+  await into(path.basename(dir)); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.match(readFileSync(path.join(dir, "src/math.ts"), "utf8"), /typed on the Mac/); assert.ok(!existsSync(path.join(away, "Umbra.app/Contents/old")));
   assert.ok(!existsSync(path.join(x.data, "handover"))); assert.match(readFileSync(path.join(away, "args"), "utf8"), /--handover=/);
   // it works on, with the key that was never on the disk
   await p.getByLabel("Message", { exact: true }).fill("hello"); await p.getByRole("button", { name: "Send" }).click(); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor(); await snap("updated");
-  await p.getByRole("button", { name: "AIs" }).click(); await p.getByText("Not set up on your Mac: OpenAI").waitFor(); await p.locator(".line-row", { hasText: "claude-opus" }).waitFor();
+  await switchAi(); await p.getByText("Not set up on your Mac: OpenAI").waitFor(); await p.locator(".line-row", { hasText: "claude-opus" }).waitFor();
   await browser.close(); ai.close(); return x;
 };
 
@@ -689,7 +706,7 @@ scenarios.site = async (started) => {
   const x = await launch("site", dir, { layout: "ai", providers: [ai.provider], activeProvider: "qwen" }, started, { HTTPS_PROXY: "", https_proxy: "", HTTP_PROXY: "", http_proxy: "" }, {
     "phones.json": JSON.stringify({ port }),
   }, net), { page, menu, until, shot } = x;
-  await page.locator(".chat-empty, .console").first().waitFor(); await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click();
+  await page.locator(".chat-empty").first().waitFor(); await menu("phone.open"); await page.getByRole("switch", { name: "Allow my iPhone" }).click();
   // before the Mac is connected the website says what to do
   const first = await fetch(url); assert.equal(first.status, 503); assert.match(await first.text(), /Now connect your Mac/); assert.equal((await fetch(`${url}api/hello`)).status, 503);
   // its logo and app settings are there without the Mac, for a page that is put on the Home Screen early
@@ -715,11 +732,14 @@ scenarios.site = async (started) => {
     PushManager.prototype.getSubscription = async () => localStorage.getItem("sub") ? make() : null; PushManager.prototype.subscribe = async () => { localStorage.setItem("sub", "1"); return make(); };
     Notification.requestPermission = async () => "granted"; Object.defineProperty(Notification, "permission", { get: () => "granted" });
   });
-  await p.goto(`${url}#${code}`); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.equal(new URL(p.url()).hash, "");
+  await p.goto(`${url}#${code}`);
+  const into = async (n) => { await p.locator(".project", { hasText: n }).locator(".name").click(); await p.locator(".where", { hasText: n }).waitFor(); }, back = async () => { await p.getByRole("button", { name: "All projects" }).click(); await p.locator(".home").waitFor(); };
+  const switchAi = async (n) => { await p.getByRole("button", { name: "Menu" }).click(); await p.locator(".line-row", { hasText: "Switch AI" }).click(); if (n) await p.locator(".sheet .line-row", { hasText: n }).click(); };
+  await into(name); await p.locator(".hello h1", { hasText: "Qwen" }).waitFor(); assert.equal(new URL(p.url()).hash, "");
   const [cookie] = await context.cookies(url); assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict");
   await p.getByText("Know when it is done").waitFor(); await snap("tip"); await p.locator(".tip").getByRole("button", { name: "Turn on" }).click(); await p.locator(".tip").waitFor({ state: "detached" });
   await until("a first notification", () => pushed.length === 1); assert.match(pushed[0].headers.authorization, /^vapid t=.+, k=/); assert.equal(pushed[0].headers["content-encoding"], "aes128gcm");
-  await p.getByRole("button", { name: "Projects" }).click(); await p.locator(".switch.on").waitFor(); await snap("this-phone"); await p.getByRole("button", { name: "Close" }).click();
+  await p.getByRole("button", { name: "Menu" }).click(); await p.locator(".line-row", { hasText: "This phone" }).click(); await p.locator(".switch.on").waitFor(); await snap("this-phone"); await p.getByRole("button", { name: "Close" }).click();
   // a picture goes into the project and to the AI
   await p.getByLabel("Photo", { exact: true }).setInputFiles(path.join(root, "src/phone/icon.png")); await p.locator(".chips", { hasText: ".jpg" }).waitFor(); await snap("photo");
   await p.getByLabel("Message", { exact: true }).fill("put this photo on my page"); await p.getByRole("button", { name: "Send" }).click(); await p.locator(".reply", { hasText: "Hello from your Mac." }).waitFor();
@@ -730,7 +750,7 @@ scenarios.site = async (started) => {
   await until("streaming", async () => (await p.locator(".activity").count()) === 1); await p.goto("about:blank"); await page.locator(".device:not(.online)", { hasText: "iPhone" }).waitFor(); await x.app.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleTime = () => 100; }); release(); await until("a notification", () => pushed.length === 2);
   await p.goto(`${url}?go=${encodeURIComponent(dir)}`); await p.locator(".where", { hasText: name }).waitFor(); assert.equal(new URL(p.url()).search, "");
   // a real terminal through the website, and more than fits into one message
-  await p.getByRole("button", { name: "Terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("seq 1 90000 | tail -n 60000; echo far$((40+2))"); await p.keyboard.press("Enter");
+  await p.getByRole("button", { name: "terminal", exact: true }).click(); await p.getByRole("button", { name: "Open a terminal" }).click(); await p.getByLabel("Type a command").fill("seq 1 90000 | tail -n 60000; echo far$((40+2))"); await p.keyboard.press("Enter");
   await until("output", async () => /far42/.test(await p.locator(".xterm-rows").innerText()));
   // a piece of a new version, as large as they get
   assert.match(await p.evaluate(async () => (await (await fetch("/api/update?at=0", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(4000000) })).json()).error), /Choose the file again/);
@@ -741,7 +761,7 @@ scenarios.site = async (started) => {
   await p.reload(); await p.getByText("Your Mac does not answer").waitFor(); await p.getByRole("link", { name: "Open over Wi-Fi" }).waitFor(); await snap("away"); const away = await (await fetch(url)).text(); assert.match(away, /Your Mac does not answer/);
   await page.getByRole("button", { name: "Connect", exact: true }).click(); await p.locator(".where", { hasText: name }).waitFor();
   // no internet at all: the same app opens from what it kept, and goes on over the home network, signed in
-  await stop(); stop = async () => {}; await p.reload(); await p.getByRole("link", { name: "Open over Wi-Fi" }).click(); await p.locator(".where", { hasText: name }).waitFor();
+  await stop(); stop = async () => {}; await p.reload(); await p.getByRole("link", { name: "Open over Wi-Fi" }).click(); await into(name);
   const at = new URL(p.url()); assert.equal(at.protocol, "http:"); assert.equal(at.port, String(port)); assert.equal(at.hash, ""); await snap("over-wifi");
   await p.getByLabel("Message", { exact: true }).fill("hello at home"); await p.getByRole("button", { name: "Send" }).click(); await until("answer at home", () => seen.some((t) => t.includes("hello at home")));
   assert.equal((await page.evaluate(() => window.umbra.invoke("remote:status", []))).value.devices.length, 1); // still one phone

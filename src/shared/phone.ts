@@ -27,8 +27,10 @@ export interface PhoneState {
   root: string | null; name: string;
   projects: ProjectTab[]; recents: string[];
   ais: PhoneAi[]; ai: string; power: "own" | "smart" | "auto" | "review"; prompts: SavedPrompt[];
-  view: ChatView; chats: ChatMeta[]; busy: boolean; plan: PlanStep[]; approvals: Approval[]; changes: Change[]; group: GroupView;
+  view: ChatView; chats: ChatMeta[]; busy: boolean; /** How long the AI has worked, and what it wrote. */ running: { ms: number; tokens: number } | null; plan: PlanStep[]; approvals: Approval[]; changes: Change[]; group: GroupView;
   claude: boolean; terminals: TermInfo[]; update: UpdateState;
 }
+/** A project on the start screen, with its newest chats. */
+export interface PhoneProject { root: string; name: string; state: ProjectTab["state"]; open: boolean; chats: ChatMeta[] }
 /** Called when a message was sent or the AI goes on, from any screen. */
 export interface Started { item: ChatItem | null }

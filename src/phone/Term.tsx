@@ -56,7 +56,7 @@ export function Term({ id, hint, claude }: { id: string; hint: string; claude?: 
     <div class="screen" ref={host} />
     {closed ? <p class="closed">This has ended.</p> : <>
       <div class="keys">{KEYS.map(([name, data, label]) => <button key={name} aria-label={name} onClick={() => type(data)}>{label}</button>)}</div>
-      <form class="line" onSubmit={(e) => { e.preventDefault(); enter(); }}>{claude ? <PhotoButton onPhoto={(path) => setText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${path} `)} /> : <span>›</span>}<textarea rows={Math.min(5, text.split("\n").length)} aria-label={hint} placeholder={hint} value={text} autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck={false} enterkeyhint="send" onInput={(e) => setText(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); enter(); } }} />
+      <form class="line" onSubmit={(e) => { e.preventDefault(); enter(); }}>{claude ? <PhotoButton onPhoto={(path) => setText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${path} `)} /> : <span>&gt;</span>}<textarea rows={Math.min(5, text.split("\n").length)} aria-label={hint} placeholder={hint} value={text} autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck={false} enterkeyhint="send" onInput={(e) => setText(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); enter(); } }} />
         <button aria-label="Enter"><CornerDownLeft size={18} /></button></form>
     </>}
   </div>;

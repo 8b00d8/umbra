@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { ArrowRight, ArrowUp, Check, ChevronDown, CircleAlert, Ellipsis, Merge, Plus, Square } from "lucide-preact";
+import { ArrowRight, ArrowUp, ChevronDown, CircleAlert, Ellipsis, Merge, Plus, Square } from "lucide-preact";
 import type { GroupAnswer, GroupRound } from "../../shared/types";
 import { call } from "../api";
 import { run } from "../commands";
@@ -11,7 +11,7 @@ import { attempt, IconButton, openMenu } from "../ui/overlays";
 import { checkClaude, chosen, CLAUDE, group, loadGroup, memberOf, members, newGroup } from "./group";
 import { Markdown } from "./Markdown";
 import { ReplyActions } from "./actions";
-import { usePrompts } from "./prompts";
+import { useCommands } from "./commands";
 import { chatMenu, focusRequest, openChat } from "./store";
 
 const IDEAS = ["What is in this folder, and what should I do next?", "Find the biggest problem in this project", "Give me your honest opinion on an idea: "];
@@ -69,7 +69,7 @@ export function Together() {
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }, [text]);
   useEffect(() => { if (pinned.current) scroller.current?.scrollTo(0, 1e9); }, [group.value]);
   useSignalEffect(() => { if (focusRequest.value) requestAnimationFrame(() => box.current?.focus()); });
-  const slash = usePrompts(text, (t) => { setText(t); box.current?.focus(); });
+  const slash = useCommands(text, (t) => { setText(t); box.current?.focus(); });
   const ask = (question: string) => void attempt(async () => {
     if (!question.trim() || busy) return;
     if (!picked.length) throw new Error("Choose at least one AI");
@@ -78,7 +78,7 @@ export function Together() {
   });
   const toggle = (id: string) => { layout.leftOut.value = picked.includes(id) ? [...layout.leftOut.value, id] : layout.leftOut.value.filter((x) => x !== id); };
   return (
-    <section class={`panel chat together ${fresh ? "fresh" : ""} ${rosterOpen.value ? "named" : ""}`} aria-label="All AIs together">
+    <section class={`panel chat tty together ${fresh ? "fresh" : ""} ${rosterOpen.value ? "named" : ""}`} aria-label="All AIs together">
       <header class="panel-head">{!rosterOpen.value && <TogetherMark live={busy} />}<span class="chat-title">{meta?.title ?? (rosterOpen.value ? "" : "Together")}</span>
         {meta && !busy && <IconButton small label="Chat options" onClick={(e) => openMenu(e, chatMenu(meta))}><Ellipsis size={15} /></IconButton>}<span class="grow" />
         {!rosterOpen.value && <IconButton label="New question" disabled={fresh || busy} onClick={() => void attempt(newGroup)}><Plus size={15} /></IconButton>}</header>
@@ -88,13 +88,15 @@ export function Together() {
       </div>
       <div class="tray"><div class="composer">
         {slash.menu}
+        <span class="prompt" aria-hidden="true">{">"}</span>
         <textarea ref={box} rows={1} value={text} aria-label="Message" placeholder={picked.length > 1 ? `Ask ${picked.length} AIs` : picked.length ? `Ask ${memberOf(picked[0]!).name}` : "Choose who answers"} onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.isComposing || slash.onKey(e)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(text); } if (e.key === "Escape" && busy) void attempt(() => call("group:cancel")); }} />
-        <div class="composer-bar"><div class="members" role="group" aria-label="Who answers">{members.value.map((id) => { const p = memberOf(id), on = picked.includes(id); return <button key={id} aria-pressed={on} class={on ? "on" : ""} style={{ "--ai": p.color }} title={on ? `Leave ${p.name} out` : `Include ${p.name}`} onClick={() => toggle(id)}>{on ? <Check size={11} /> : <Plus size={11} />}{p.name}</button>; })}
-          {members.value.length < 2 && <button onClick={() => run("settings.open")}><Plus size={11} />Set up another AI</button>}</div><span class="grow" />
-          {busy ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={() => void attempt(() => call("group:cancel"))}><Square size={11} fill="currentColor" /></button>
-            : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || !picked.length} onClick={() => ask(text)}><ArrowUp size={15} /></button>}</div>
-      </div></div>
+        {busy ? <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={() => void attempt(() => call("group:cancel"))}><Square size={11} fill="currentColor" /></button>
+          : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || !picked.length} onClick={() => ask(text)}><ArrowUp size={15} /></button>}
+      </div>
+        <div class="members" role="group" aria-label="Who answers">{members.value.map((id) => { const p = memberOf(id), on = picked.includes(id); return <button key={id} aria-pressed={on} class={on ? "on" : ""} style={{ "--ai": p.color }} title={on ? `Leave ${p.name} out` : `Include ${p.name}`} onClick={() => toggle(id)}><i aria-hidden="true">{on ? "[x]" : "[ ]"}</i>{p.name}</button>; })}
+          {members.value.length < 2 && <button onClick={() => run("settings.open")}><Plus size={11} />Set up another AI</button>}</div>
+      </div>
       {fresh && picked.length > 0 && <div class="starters"><h2>Suggestions</h2>{IDEAS.map((s) => <button key={s} onClick={() => { if (s.endsWith(": ")) { setText(s); box.current?.focus(); } else ask(s); }}><span>{s.trim()}</span><ArrowUp size={13} /></button>)}</div>}
     </section>
   );
