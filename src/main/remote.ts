@@ -22,14 +22,14 @@ import { Site } from "./site";
 /** What a paired phone may use. Keys, the full settings, dialogs on the Mac and everything not listed stay out of reach. */
 const ALLOWED = new Set<Channel>([
   "fs:list", "fs:read", "fs:image", "fs:files", "git:status",
-  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm",
-  "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:search",
+  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:aside", "ai:asideStop", "ai:suggest", "jobs:list", "jobs:move", "jobs:output", "jobs:stop",
+  "chats:enter", "chats:open", "chats:new", "chats:back", "chats:delete", "chats:rename", "chats:search",
   "group:ask", "group:combine", "group:cancel", "group:open",
   "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "term:create", "term:write", "term:kill", "claude:start",
 ]);
 /** Events a phone gets as they are. For the rest that matters it gets its whole state again. */
-const FORWARD = new Set<EventName>(["ai:event", "chat:started", "changes:updated", "chats:changed", "group:updated"]);
+const FORWARD = new Set<EventName>(["ai:event", "aside", "jobs:changed", "chat:started", "changes:updated", "chats:changed", "group:updated"]);
 
 interface Device { id: string; name: string; hash: string; added: number; seen: number; push?: Subscription; near?: { key: string; sessions: { hash: string; until: number }[] } }
 interface Saved { on: boolean; awake: boolean; port: number; devices: Device[]; push?: PushKeys }
@@ -232,7 +232,7 @@ export class Remote {
         try { key ||= this.main.keys.get(x) !== null; } catch { /* the key cannot be read */ }
         return { id: x.id, name: x.name.replace(" (local)", ""), model: x.model, local, ready: key && !!x.model, think: x.think ?? "auto" };
       }),
-      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts,
+      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts, theme: s.theme, jobs: app?.jobs() ?? { waiting: false, jobs: [] },
       view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, running: p?.agent.running ?? null, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
       group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [], update: this.main.updates.state(),
     };
@@ -418,6 +418,7 @@ export class Remote {
     const settings = app.settings.get();
     switch (channel) {
       case "phone:power": { const own = args[0] === "own", smart = own || args[0] === "smart"; app.settings.set({ editMode: smart ? "auto" : "review", smartCommands: smart, trust: own }); break; }
+      case "phone:theme": app.settings.set({ theme: args[0] }); break;
       case "phone:model": case "phone:think": {
         if (channel === "phone:model" ? typeof args[1] !== "string" : !["auto", "always", "never"].includes(args[1])) throw new UserError("Not allowed");
         app.settings.set({ providers: settings.providers.map((p) => p.id !== args[0] ? p : channel === "phone:model" ? { ...p, model: args[1] } : { ...p, think: args[1] }) }); break;
@@ -430,10 +431,10 @@ export class Remote {
       }
       default: {
         if (!ALLOWED.has(channel as Channel)) throw new UserError("This cannot be done from a phone");
-        if (channel === "ai:send") { const r = args[0] ?? {}; args = [{ text: String(r.text ?? ""), mode: r.mode === "ask" ? "ask" : "agent", turn: String(r.turn ?? ""), ...(isIntent(r.intent) && { intent: r.intent }), attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({ path: String(a?.path ?? "") })) }]; if (!args[0].text.trim()) throw new UserError("The message is empty"); }
+        if (channel === "ai:send") { const r = args[0] ?? {}; args = [{ text: String(r.text ?? ""), mode: r.mode === "ask" || r.mode === "plan" ? r.mode : "agent", ...(typeof r.shown === "string" && r.shown && { shown: r.shown.slice(0, 8000) }), turn: String(r.turn ?? ""), ...(isIntent(r.intent) && { intent: r.intent }), attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({ path: String(a?.path ?? "") })) }]; if (!args[0].text.trim()) throw new UserError("The message is empty"); }
         if (channel === "claude:start") for (const t of app.terminals.list()) if (t.kind === "claude") app.terminals.kill(t.id);
         const value: any = await (app.handlers[channel as Channel] as (...a: any[]) => unknown)(...args);
-        if (/^chats:(enter|open|new|delete)$/.test(channel!)) { app.tell("chat:opened", { view: app.view(), ai: app.settings.get().activeProvider }); this.sync(app); }
+        if (/^chats:(enter|open|new|back|delete)$/.test(channel!)) { app.tell("chat:opened", { view: app.view(), ai: app.settings.get().activeProvider }); this.sync(app); }
         if (channel === "term:create" || channel === "claude:start") { app.tell("term:opened", { id: value.id, title: value.shell ?? "Claude Code", claude: channel === "claude:start" }); this.sync(app); }
         return value;
       }

@@ -3,7 +3,8 @@ import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import "../shared/term.css";
 import { render } from "preact";
-import { useSignal, useSignalEffect } from "@preact/signals";
+import { effect, useSignal, useSignalEffect } from "@preact/signals";
+import { useTheme } from "../shared/theme";
 import { useEffect } from "preact/hooks";
 import { version } from "../../package.json";
 import { CLAUDE_CODE, personaOf, refreshKeys, statusOf } from "./ais";
@@ -239,6 +240,7 @@ tabs.subscribe(rememberTabs); activeId.subscribe(rememberTabs);
 
 on("ws:changed", (ws) => void enterWorkspace(ws));
 on("menu", run);
+effect(() => { if (settings.value) useTheme(settings.value.theme); });
 on("settings:changed", (s) => { settings.value = s; });
 on("app:error", (message) => toast(message, "error"));
 on("git:changed", () => { diffRefresh.value++; refreshGit(); });

@@ -24,7 +24,7 @@ export interface ToolResult { id: string; name: string; content: string; isError
 
 /** Provider-neutral history. It is only ever appended to, never edited. */
 export type Message =
-  | { role: "user"; text: string; saved?: string; /** Written by Umbra, not by the user. */ own?: true }
+  | { role: "user"; text: string; saved?: string; /** Written by Umbra, not by the user. */ own?: true; /** The message in the chat that this belongs to. */ turn?: string }
   | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
   | { role: "tool"; results: ToolResult[] };
 

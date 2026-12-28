@@ -12,14 +12,18 @@ import { CHOICES, INTENTS, type Intent } from "../shared/guide";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { PhoneProject } from "../shared/phone";
-import { DiffLines, End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
+import { lasted, DiffLines, End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
+import { THEMES } from "../shared/types";
 import type { Approval, ApprovalDecision, Change, ChatItem, ChatMeta, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
 import { PhotoButton } from "./PhotoButton";
 import { Term } from "./Term";
 import { UpdateBar, Updates, updateText, updating } from "./Update";
-import { activity, all, attachments, attempt, call, connect, draft, enter, forget, goTo, leave, link, look, newChat, note, pair, pending, place, projects, queued, say, screen, send, setScreen, state, tab, toggleAll, useAi, visit, visitChat, work, type Tab } from "./store";
+import { findIn, markIn } from "../shared/find";
+import { fold, unfold } from "../shared/paste";
+import { THEME_NAMES } from "../shared/theme";
+import { aside, askAside, closeAside, editsSince, goBack, mode, steps, suggestion, toggleSteps, activity, all, attachments, attempt, call, connect, draft, enter, forget, goTo, leave, link, look, newChat, note, pair, pending, place, projects, queued, say, screen, send, setScreen, state, tab, toggleAll, useAi, visit, visitChat, work, type Tab } from "./store";
 
 const copy = (text: string) => { // the modern way needs https, which a home network does not have
   const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();
@@ -38,7 +42,7 @@ const TOGETHER: Persona = { name: "Together", color: "#a78bfa", mark: "∞", abo
 
 // ---- sheets ----------------------------------------------------------------
 const sheet = signal<{ title: string; body: () => ComponentChildren } | null>(null);
-const close = () => { sheet.value = null; };
+const close = () => { sheet.value = null; closeAside(); };
 function Sheet() {
   const s = sheet.value;
   useEffect(() => { if (s) (document.activeElement as HTMLElement | null)?.blur(); }, [s]);
@@ -121,13 +125,51 @@ const showChats = () => open("Chats", () => <Chats />);
 function Power() {
   const s = state.value;
   if (!s) return null;
-  const pick = (v: string) => { close(); void attempt(() => call("phone:power", v)); };
-  return <><Line title="On its own" detail="Runs commands without asking, except dangerous ones" on={s.power === "own"} run={() => pick("own")} /><Line title="Smart" detail="Asks before most commands" on={s.power === "smart"} run={() => pick("smart")} /><Line title="Asks first" detail="You accept every edit and command" on={s.power === "review"} run={() => pick("review")} /></>;
+  const works = mode.value === "agent", pick = (v: string) => { close(); mode.value = "agent"; void attempt(() => call("phone:power", v)); };
+  return <><Line title="On its own" detail="Runs commands without asking, except dangerous ones" on={works && s.power === "own"} run={() => pick("own")} /><Line title="Smart" detail="Asks before most commands" on={works && s.power === "smart"} run={() => pick("smart")} /><Line title="Asks first" detail="You accept every edit and command" on={works && s.power === "review"} run={() => pick("review")} />
+    <Line title="Plan mode" detail="Shows a plan and changes nothing until you agree" on={mode.value === "plan"} run={() => { close(); mode.value = "plan"; }} /><Line title="Read only" detail="Answers and reads, changes nothing" on={mode.value === "ask"} run={() => { close(); mode.value = "ask"; }} /></>;
 }
 
 const showPower = () => open("What it may do by itself", () => <Power />);
 const POWER = { own: "on its own", smart: "smart", auto: "edits alone", review: "asks first" };
+const powerNow = () => mode.value === "plan" ? "plan mode" : mode.value === "ask" ? "read only" : POWER[state.value!.power];
 const lastAnswer = () => { const t = state.value?.view.items.findLast((i) => i.kind === "text"); if (t?.kind === "text") copy(t.text); else say("There is no answer yet"); };
+
+/** Going back to before a message. */
+function Rewind() {
+  const said = state.value?.view.items.flatMap((i) => i.kind === "user" && i.turn ? [i] : []).reverse() ?? [];
+  const how = (i: (typeof said)[number]) => { const n = editsSince(i.turn!).length, go = (files: boolean, chat: boolean) => () => { close(); void attempt(() => goBack(i, files, chat)); };
+    sheet.value = { title: "What should go back?", body: () => <>{n > 0 && <Line title="The files and the chat" detail={`${n} ${n === 1 ? "edit" : "edits"} undone`} run={go(true, true)} />}<Line title="Only the chat" detail="Your message returns to the box" run={go(false, true)} />{n > 0 && <Line title="Only the files" detail="The chat stays" run={go(true, false)} />}<p class="hint">Things done by commands are not undone.</p></> }; };
+  return <>{said.map((i) => <Line key={i.turn} title={(i.shown ?? i.text).split("\n")[0]!} detail={`${editsSince(i.turn!).length || "No"} edits since then`} end={<ChevronRight size={16} />} run={() => how(i)} />)}{!said.length && <p class="hint">Nothing was said in this chat yet.</p>}</>;
+}
+const showRewind = () => { if (state.value?.busy) say("The AI is still working", true); else open("Go back to before…", () => <Rewind />); };
+/** Commands that go on in the background. */
+function Jobs() {
+  const jobs = state.value?.jobs.jobs ?? [];
+  return <>{[...jobs].reverse().map((j) => <Line key={j.id} title={j.command.split("\n")[0]!} detail={j.state === "running" ? "Still running" : `${j.summary}${j.ms ? ` after ${lasted(j.ms)}` : ""}`} end={<ChevronRight size={16} />} run={() => void attempt(async () => { const text = await call("jobs:output", j.id); sheet.value = { title: j.command.split("\n")[0]!.slice(0, 60), body: () => <JobOutput id={j.id} first={text} /> }; })} />)}{!jobs.length && <p class="hint">None yet. While a command runs, move it here to go on without waiting.</p>}</>;
+}
+function JobOutput({ id, first }: { id: string; first: string }) {
+  const [text, setText] = useState(first), on = state.value?.jobs.jobs.find((j) => j.id === id)?.state === "running";
+  useEffect(() => { const look = () => void call("jobs:output", id).then(setText, () => {}); look(); if (!on) return; const t = setInterval(look, 2000); return () => clearInterval(t); }, [on]);
+  return <><pre class="job">{text.trimEnd() || "(no output so far)"}</pre>{on && <button class="btn wide" onClick={() => void attempt(() => call("jobs:stop", id))}>Stop it</button>}</>;
+}
+const showJobs = () => open("Background commands", () => <Jobs />);
+const showTheme = () => open("Theme", () => <>{THEMES.map((t) => <Line key={t} title={THEME_NAMES[t][0]} detail={THEME_NAMES[t][1]} on={state.value?.theme === t} run={() => { close(); void attempt(() => call("phone:theme", t)); }} />)}</>);
+/** The answer to a question on the side. */
+function Side() {
+  const a = aside.value;
+  return a && <div class="side tty"><p class="user">{a.question}</p>{a.text ? <Markdown text={a.text} /> : !a.error && <p class="note">Thinking…</p>}{a.error && <p class="note">{a.error}</p>}<p class="hint">This is not part of the chat.</p></div>;
+}
+const side = (question: string) => { askAside(unfold(question)); open("On the side", () => <Side />); };
+/** The search in the open chat. */
+const finding = signal(false);
+function Find() {
+  const [query, setQuery] = useState(""), [hit, setHit] = useState({ at: -1, of: 0 }), box = () => document.querySelector(".chat .messages")!, was = useRef(all.value);
+  const go = (q: string, step: number) => { const found = findIn(box(), q), at = found.length ? step ? (hit.at + step + found.length) % found.length : found.length - 1 : -1; markIn(box(), found, at); setHit({ at, of: found.length }); };
+  useEffect(() => { if (!was.current) toggleAll(); return () => { if (!was.current && all.value) toggleAll(); const b = document.querySelector(".chat .messages"); if (b) markIn(b, [], -1); }; }, []);
+  return <div class="find"><input class="filter" aria-label="Find in this chat" placeholder="Find in this chat" autofocus autocapitalize="off" autocorrect="off" spellcheck={false} value={query} ref={(e) => { if (e && !query && document.activeElement !== e) e.focus(); }} onInput={(e) => { setQuery(e.currentTarget.value); go(e.currentTarget.value, 0); }} />
+    <small role="status">{query && (hit.of ? `${hit.at + 1} of ${hit.of}` : "none")}</small><button class="icon" aria-label="Previous match" disabled={!hit.of} onClick={() => go(query, -1)}>↑</button><button class="icon" aria-label="Next match" disabled={!hit.of} onClick={() => go(query, 1)}>↓</button><button class="icon" aria-label="Close search" onClick={() => { finding.value = false; }}><X size={17} /></button></div>;
+}
 
 /** Everything that can be done by typing "/" or from the menu. */
 interface Command { name: string; also?: string; text: string; run?(): void; put?: string }
@@ -138,6 +180,12 @@ const COMMANDS: Command[] = [
   { name: "model", text: "Choose the model", run: showModels },
   { name: "ai", text: "Switch to another AI", run: showAis },
   { name: "permissions", text: "Choose what it may do by itself", run: showPower },
+  { name: "plan", text: "Let it plan first, and agree before it changes anything", run: () => { mode.value = "plan"; } },
+  { name: "btw", also: "aside", text: "Ask something on the side, also while it works", put: "/btw " },
+  { name: "find", also: "search record", text: "Search everything in this chat", run: () => { tab.value = "chat"; finding.value = true; } },
+  { name: "rewind", also: "undo back", text: "Go back to before a message", run: showRewind },
+  { name: "background", also: "jobs", text: "Commands that go on in the background", run: showJobs },
+  { name: "theme", also: "light dark colors", text: "Light, dark, or for colour blindness", run: showTheme },
   { name: "all", also: "verbose", text: "Show every line and thought, or less", run: () => { toggleAll(); say(all.value ? "Showing everything" : "Showing the short form"); } },
   { name: "files", text: "Look at the files", run: () => { tab.value = "files"; } },
   { name: "edits", also: "diff", text: "Look at what the AI edited", run: () => { tab.value = "changes"; } },
@@ -155,10 +203,11 @@ function Menu() {
     <Line title="New chat" run={go(() => void attempt(newChat))} /><Line title="Earlier chats" detail={`${s.chats.length} in this project`} run={go(showChats)} />
     <h3>The AI</h3>
     <Line title="Switch AI" detail={screen.value === "claude" ? "Claude Code" : screen.value === "together" ? "Together" : a ? personaOf(a).name : ""} run={go(showAis)} /><Line title="Model" detail={a?.model || "Choose a model"} run={go(showModels)} />
-    <Line title="What it may do by itself" detail={POWER[s.power]} run={go(showPower)} />
+    <Line title="What it may do by itself" detail={powerNow()} run={go(showPower)} />
     {a?.local && <Line title={THINKS[a.think][0]} detail={THINKS[a.think][1]} end={<span class="more">Change</span>} run={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))} />}
     <h3>Here</h3>
-    <Line title="Show every line and thought" end={<i class={`switch ${all.value ? "on" : ""}`} aria-label={all.value ? "On" : "Off"} />} run={toggleAll} /><Line title="Copy the last answer" run={go(lastAnswer)} />
+    <Line title="Show every line and thought" end={<i class={`switch ${all.value ? "on" : ""}`} aria-label={all.value ? "On" : "Off"} />} run={toggleAll} /><Line title="Find in this chat" run={go(() => { tab.value = "chat"; finding.value = true; })} /><Line title="Go back to before a message" run={go(showRewind)} /><Line title="Background commands" detail={s.jobs.jobs.some((j) => j.state === "running") ? `${s.jobs.jobs.filter((j) => j.state === "running").length} running` : undefined} run={go(showJobs)} /><Line title="Copy the last answer" run={go(lastAnswer)} />
+    <Line title="Theme" detail={THEME_NAMES[s.theme][0]} run={go(showTheme)} />
     <Line title="This phone and updates" run={go(showPhone)} />
   </>;
 }
@@ -184,7 +233,7 @@ function Tool({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
 function Item({ item, last }: { item: ChatItem; last: boolean }) {
   const busy = !!state.value?.busy;
   switch (item.kind) {
-    case "user": { const own = /^! /.test(item.text); return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? item.text.slice(2) : item.text}{item.attachments.map((a) => <small key={a.path}>@{a.path}</small>)}</div>{item.understood && <Understood item={item} />}</div>; }
+    case "user": { const own = /^! /.test(item.text), text = all.value ? item.text : item.shown ?? item.text; return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? text.slice(2) : text}{item.attachments.map((a) => <small key={a.path}>@{a.path}</small>)}</div>{item.understood && <Understood item={item} />}</div>; }
     case "text": return <div class="reply"><Markdown text={item.text} /></div>;
     case "thinking": return <Thought item={item} live={last && busy} all={all.value} />;
     case "notice": return isProgress(item.text) ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
@@ -195,12 +244,13 @@ function Item({ item, last }: { item: ChatItem; last: boolean }) {
   }
 }
 function Question({ a }: { a: Approval }) {
-  const s = state.value!, decide = (d: ApprovalDecision) => void attempt(() => call("ai:approve", a.id, d)), many = pending.value.length, claude = a.reason?.startsWith("Claude Code"), first = many > 0 && !claude;
-  const [title, ask] = a.kind === "command" ? ["Run command", "Do you want to run this?"] : a.kind === "read-secret" ? ["Read a private file", "It may hold secrets. Do you want to let it?"] : a.kind === "task" ? ["New task", "Do you want to set this up?"] : a.kind === "folder" ? ["Outside the project", "Do you want to let it use this place?"]
+  const plan = a.kind === "plan", [comment, setComment] = useState<string | null>(null), refuse = plan && comment !== null, s = state.value!, decide = (d: ApprovalDecision) => { if (plan && d === "deny" && comment === null) setComment(""); else void attempt(() => call("ai:approve", a.id, d, comment ?? "")); }, many = pending.value.length, claude = a.reason?.startsWith("Claude Code"), first = many > 0 && !claude;
+  const [title, ask] = plan ? ["The plan is ready", refuse ? "What should be different?" : "Do you want it to start?"] : a.kind === "command" ? ["Run command", "Do you want to run this?"] : a.kind === "read-secret" ? ["Read a private file", "It may hold secrets. Do you want to let it?"] : a.kind === "task" ? ["New task", "Do you want to set this up?"] : a.kind === "folder" ? ["Outside the project", "Do you want to let it use this place?"]
     : [`Ask ${personaOf(s.ais.find((x) => x.id === a.target) ?? { id: "", name: a.target === "claude-code" ? "Claude Code" : "another AI" }).name}`, "Do you want to send this question?"];
-  const answers = [[a.kind === "command" && first ? `Yes, and accept the ${many === 1 ? "edit" : "edits"} first` : "Yes", a.kind === "command" && first ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Yes, and always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ...(a.kind === "folder" && !a.risky ? [["Yes, and always allow this folder", "allow-session"]] : []), ["No", "deny"]] as [string, ApprovalDecision][];
-  return <div class="question" role="alertdialog" aria-label={title}><b>{title}</b><pre>{a.detail}</pre>{a.reason && <p>{a.reason}</p>}<h4>{ask}</h4>
-    <div class="answers">{answers.map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i><span>{label}</span></button>)}</div></div>;
+  const answers = (plan ? [["Yes, and work on its own", "allow"], ["Yes, and I accept each edit", "allow-session"], [comment ? "Plan again with this" : refuse ? "Stop here" : "No, keep planning", "deny"]] : [[a.kind === "command" && first ? `Yes, and accept the ${many === 1 ? "edit" : "edits"} first` : "Yes", a.kind === "command" && first ? "apply-and-allow" : "allow"], ...(a.kind === "command" && !claude ? [[a.risky ? "Yes, and always allow this command in this chat" : "Yes, and don't ask again in this chat", "allow-session"]] : []), ...(a.kind === "folder" && !a.risky ? [["Yes, and always allow this folder", "allow-session"]] : []), ["No", "deny"]]) as [string, ApprovalDecision][];
+  return <div class="question" role="alertdialog" aria-label={title}><b>{title}</b>{plan ? <p>It is above. Nothing was changed so far.</p> : <pre>{a.detail}</pre>}{a.reason && <p>{a.reason}</p>}<h4>{ask}</h4>
+    <div class={`answers ${refuse ? "last" : ""}`}>{answers.map(([label, d], i) => <button key={d} onClick={() => decide(d)}><i aria-hidden="true">{i + 1}.</i><span>{label}</span></button>)}</div>
+    {comment !== null ? <textarea class="comment" rows={2} aria-label="Comment" placeholder={plan ? "Tell it what should be different" : "Goes along with your answer"} value={comment} ref={(e) => { if (e && !comment && document.activeElement !== e) e.focus(); }} onInput={(e) => setComment(e.currentTarget.value)} /> : !claude && <button class="act" onClick={() => setComment("")}>Add a comment</button>}</div>;
 }
 const Questions = () => <>{state.value?.approvals.map((a) => <Question key={a.id} a={a} />)}</>;
 
@@ -211,7 +261,7 @@ function Hints({ text, put }: { text: string; put(text: string): void }) {
   if (slash !== undefined) {
     const mine: Command[] = [...COMMANDS, ...(state.value?.prompts ?? []).map((p) => ({ name: p.name, text: p.text, put: p.text }))], rank = (c: Command) => { const n = c.name.toLowerCase(); return n.startsWith(slash) ? 0 : c.also?.split(" ").some((x) => x.startsWith(slash)) ? 1 : n.includes(slash) ? 2 : 9; };
     const found = mine.map((c) => [c, rank(c)] as const).filter((x) => x[1] < 9).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
-    return found.length ? <div class="hints" role="listbox" aria-label="Commands">{found.map((c) => <button key={c.name} role="option" onClick={() => { put(c.put ?? ""); c.run?.(); }}><b>/{c.name}</b><span>{c.text}</span></button>)}</div> : null;
+    return found.length ? <div class="hints" role="listbox" aria-label="Commands">{found.map((c) => <button key={c.name} role="option" onClick={() => { put(c.put ?? ""); if (c.run) c.run(); }}><b>/{c.name}</b><span>{c.text}</span></button>)}</div> : null;
   }
   if (at === undefined) return null;
   const found = files.filter((f) => f.toLowerCase().includes(at)).sort((a, b) => a.length - b.length).slice(0, 30);
@@ -221,16 +271,20 @@ function Composer({ hint, busy, full, onSend, onStop }: { hint: string; busy: bo
   const box = useRef<HTMLTextAreaElement>(null), s = state.value, a = s?.ais.find((x) => x.id === s.ai), shell = full && /^!/.test(draft.value);
   useEffect(() => { const el = box.current!; el.style.height = "0"; el.style.height = `${Math.min(150, el.scrollHeight)}px`; }, [draft.value]);
   const warm = useRef(""), key = `${s?.root}${s?.ai}`, put = (t: string) => { draft.value = t; if (t) box.current?.focus(); };
-  const go = () => { const t = draft.value.trim(); if (t && t !== "!" && (!busy || full)) onSend(t); };
+  const go = () => { const t = draft.value.trim(), btw = full && /^\/btw\s+(\S[\s\S]*)/i.exec(t)?.[1], planned = full && /^\/plan\s+(\S[\s\S]*)/i.exec(t)?.[1];
+    if (btw) { draft.value = ""; side(btw); return; }
+    if (planned) { mode.value = "plan"; onSend(planned); return; }
+    if (t && t !== "!" && (!busy || full)) onSend(t); };
   const add = (c: string) => { const t = draft.value; put(c === "@" ? `${t}${t && !t.endsWith(" ") ? " " : ""}@` : t.startsWith(c) ? "" : c); box.current?.focus(); };
   return <div class={`composer ${shell ? "shell" : ""}`}>
     {full && <Hints text={draft.value} put={put} />}
     {attachments.value.length > 0 && <div class="chips">{attachments.value.map((x) => <button key={x.path} aria-label={`Remove ${x.path}`} onClick={() => { attachments.value = attachments.value.filter((y) => y !== x); }}><Paperclip size={12} />{x.path.split("/").pop()}<X size={12} /></button>)}</div>}
-    <div class="box"><span aria-hidden="true">&gt;</span><textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy && full) { warm.current = key; void call("ai:warm").catch(() => {}); } }}
+    {full && !busy && !draft.value && suggestion.value && <button class="next" onClick={() => put(suggestion.value)}><i aria-hidden="true">→</i>{suggestion.value}</button>}
+    <div class="box"><span aria-hidden="true">&gt;</span><textarea ref={box} rows={1} aria-label="Message" placeholder={hint} value={draft.value} enterkeyhint="enter" onPaste={(e) => { const line = fold(e.clipboardData?.getData("text/plain") ?? ""); if (line) { e.preventDefault(); document.execCommand("insertText", false, line); } }} onInput={(e) => { draft.value = e.currentTarget.value; if (warm.current !== key && !busy && full) { warm.current = key; void call("ai:warm").catch(() => {}); } }}
       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); go(); } }} />
       {busy && onStop && !draft.value.trim() ? <button class="send stop" aria-label="Stop" onClick={onStop}><Square size={13} fill="currentColor" /></button> : <button class="send" aria-label="Send" disabled={!draft.value.trim()} onClick={go}><ArrowUp size={19} /></button>}</div>
     {full && s && <div class="quick"><PhotoButton onPhoto={(path) => { attachments.value = [...attachments.value, { path }]; }} /><button aria-label="Commands" onClick={() => add("/")}>/</button><button aria-label="Add a file" onClick={() => add("@")}>@</button><button aria-label="Run a command" onClick={() => add("!")}>!</button><span />
-      <button class={`mode ${s.power}`} onClick={showPower}>{POWER[s.power]}</button><button class="model" onClick={showModels}>{a?.model.split("/").pop() || "choose a model"}</button></div>}
+      <button class={`mode ${mode.value === "agent" ? s.power : mode.value}`} onClick={showPower}>{powerNow()}</button><button class="model" onClick={showModels}>{a?.model.split("/").pop() || "choose a model"}</button></div>}
   </div>;
 }
 /** Keeps the newest line in view until the user scrolls up. */
@@ -244,11 +298,12 @@ const Hail = ({ of, model, place: where, children }: { of: Persona; model: strin
 function Chat() {
   const s = state.value!, a = s.ais.find((x) => x.id === s.ai), who = a ? personaOf(a) : TOGETHER, list = s.view.items, plan = s.plan, w = work.value, open = plan.some((p) => p.status !== "completed");
   return <div class="chat tty" style={{ "--ai": who.color }}>
+    {finding.value && <Find />}
     <Scroll deps={[list, s.approvals, s.plan, queued.value, all.value]}>
       <Hail of={who} model={a?.model || "No model chosen"} place={s.name}>{!list.length && <>{a?.ready ? who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} class="try" onClick={() => void send(t)}><i aria-hidden="true">&gt;</i>{t}</button>) : <button class="try" onClick={showModels}>Choose a model<ChevronRight size={15} /></button>}<p class="tips">Type <b>/</b> for everything you can do, <b>@</b> to add a file.</p><Tip /></>}</Hail>
       {list.map((i, n) => <Item key={n} item={i} last={n === list.length - 1} />)}
-      {s.busy && !s.approvals.length && <Working text={plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")} since={w.since || Date.now()} written={w.written + w.more} about={w.more > 0} />}
-      {plan.length > 0 && (s.busy || open) && <Todo steps={plan} />}
+      {s.busy && !s.approvals.length && <Working text={plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")} since={w.since || Date.now()} written={w.written + w.more} about={w.more > 0}>{s.jobs.waiting && <button onClick={() => void attempt(() => call("jobs:move"))}>to the background</button>}</Working>}
+      {plan.length > 0 && (s.busy || open) && <button class="steps" aria-expanded={steps.value} onClick={toggleSteps}>{steps.value ? <Todo steps={plan} /> : <span class="note">{plan.filter((p) => p.status === "completed").length} of {plan.length} steps done · tap to show them</span>}</button>}
       {queued.value.map((t, i) => <button key={i} class="queued" onClick={() => { queued.value = queued.value.filter((_, n) => n !== i); draft.value = t; }}>&gt; {t}<small>sent when it is done</small></button>)}
     </Scroll>
     <div class="tray">

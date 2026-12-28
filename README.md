@@ -50,7 +50,7 @@ Umbra sends an AI on your computer only what a message needs: a greeting or a ge
 
 Small models need more guidance than large ones, so Umbra also gives them a map of a small project, does not let them replace a file they have not read, understands tool calls with small mistakes, explains a tool again after it failed, points out names and functions they forgot, and has them check a new feature against your request. If something is still not connected, Umbra says so. Much of this comes from [little-coder](https://github.com/itayinbarr/little-coder); see [THIRD-PARTY.md](THIRD-PARTY.md). In LM Studio a model is often loaded with too little memory (4,096 tokens). Umbra loads it again with 16,384, or 32,768 on a Mac with 32 GB or more, and says so.
 
-While it works you see every step as it happens: what it read, ran and searched with the first lines of the result, each edit with its changed lines, a checklist for longer work, how long it has worked and how much it wrote, and in its own words what is finished and what comes next. `⌃O` shows every line and every thought; files that may hold secrets are never shown. Settings, Permissions, **Updates while working** turns the spoken updates off. If it stops after only announcing the next step, Umbra tells it to go on. Write while it works and your message is sent when it is done. `/` lists everything you can do, `@` attaches a file, `!` runs a command yourself and lets the AI see the result, `?` shows the keys, `↑` brings back earlier messages, `Shift+Tab` changes what it may do, `Esc` stops it. When it needs your permission, the question takes the place of the message box and you answer with a number.
+While it works you see every step as it happens: what it read, ran and searched with the first lines of the result, each edit with its changed lines, a checklist for longer work, how long it has worked and how much it wrote, and in its own words what is finished and what comes next. `⌃O` opens the full record with every line and every thought, and `/` searches it; files that may hold secrets are never shown. Settings, Permissions, **Updates while working** turns the spoken updates off. If it stops after only announcing the next step, Umbra tells it to go on. Write while it works and your message is sent when it is done. `/` lists everything you can do, `@` attaches a file, `!` runs a command yourself and lets the AI see the result, `?` shows the keys, `↑` brings back earlier messages, `Shift+Tab` changes what it may do, `Esc` stops it. When it needs your permission, the question takes the place of the message box and you answer with a number.
 
 ### Internet
 
@@ -65,6 +65,15 @@ An AI can also ask another one while it works. If the question would leave this 
 ### Small things that help
 
 - **Undo everything since a message.** Point at a message and choose the clock: the files go back to how they were before it. This covers the AI's own edits since Umbra was opened, not what commands did. A file you changed afterwards is left alone.
+- **Go back.** `Esc` twice in an empty box, or `/rewind`, goes back to before a message: the files and the chat, only the chat, or only the files. With text in the box, `Esc` twice clears it and `↑` brings it back.
+- **Plan mode** (`/plan` or ⇧Tab). The AI looks around, shows a plan and changes nothing until you agree. If you say no, tell it what should be different.
+- **Comment on an answer.** `Tab` on a permission question adds a few words to your yes or no.
+- **Ask on the side.** `/btw` and a question, also while the AI works. The answer is not part of the chat. A local model answers after the step it is on.
+- **Background commands.** `⌃B` lets a running command go on by itself while the AI does something else. `/background` shows what they print and stops them.
+- **The next message** is suggested in grey, and `Tab` takes it. For this a cloud AI reads the end of the chat once more; a local model is not asked. `/suggestions` turns it off.
+- **Hide the checklist** with `⌃T`. **Long pasted text** becomes one short line, and the AI still gets all of it.
+- **Themes.** `/theme`: dark, light, both for colour blindness, or like the device. The iPhone uses the same one.
+- **Status line.** `/statusline` puts a line of your own under the message box. A shell command gets the state as JSON on its input, and what it prints is shown.
 - **Prompts.** Type `/` to use a saved text. Save any message as one, or edit them in Settings.
 - **Search all chats** (⇧⌘O), including the answers.
 - **Read aloud** uses the voices of your Mac. Nothing is sent anywhere.

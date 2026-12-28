@@ -1,3 +1,5 @@
+import { effect } from "@preact/signals";
+import { colorNow, colorsNow, look } from "../../shared/theme";
 import * as monaco from "monaco-editor";
 import { typescript, json } from "monaco-editor";
 import { call } from "../api";
@@ -10,7 +12,7 @@ self.MonacoEnvironment = {
     label === "json" ? "json" : ["css", "scss", "less"].includes(label) ? "css" : ["html", "handlebars", "razor"].includes(label) ? "html" : ["typescript", "javascript"].includes(label) ? "ts" : "editor"),
 };
 
-monaco.editor.defineTheme("umbra", {
+const DARK: monaco.editor.IStandaloneThemeData = {
   base: "vs-dark", inherit: true,
   rules: [
     { token: "", foreground: "d8d8e2" }, { token: "comment", foreground: "62627a", fontStyle: "italic" },
@@ -31,6 +33,11 @@ monaco.editor.defineTheme("umbra", {
     "diffEditor.insertedTextBackground": "#3fb97226", "diffEditor.removedTextBackground": "#f0606a2b", "diffEditor.insertedLineBackground": "#3fb97214", "diffEditor.removedLineBackground": "#f0606a16", "diffEditor.border": "#1c1c24", "diffEditor.unchangedRegionBackground": "#0e0e13", "diffEditor.unchangedRegionForeground": "#8c8ca0",
     "input.background": "#0c0c10", "input.border": "#2a2a35", "focusBorder": "#7c5cdb", "list.hoverBackground": "#1a1a22", "list.activeSelectionBackground": "#2a2140", "peekViewEditor.background": "#0b0b0f", "peekViewResult.background": "#0e0e13", "peekViewTitle.background": "#111116", "peekView.border": "#7c5cdb", "minimap.background": "#0b0b0e", "editorStickyScroll.background": "#0a0a0d", "editorStickyScrollHover.background": "#15151c", "editorGhostText.foreground": "#6f6a88",
   },
+};
+effect(() => {
+  const bare = (c: string) => colorNow(`#${c}`).slice(1);
+  monaco.editor.defineTheme("umbra", { ...DARK, base: look.value.light ? "vs" : "vs-dark", rules: DARK.rules.map((r) => ({ ...r, ...(r.foreground && { foreground: bare(r.foreground) }) })), colors: colorsNow(DARK.colors as Record<string, string>) });
+  monaco.editor.setTheme("umbra");
 });
 
 export const uriOf = (path: string) => monaco.Uri.from({ scheme: "file", path: "/" + path });

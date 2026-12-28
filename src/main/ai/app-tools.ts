@@ -26,7 +26,7 @@ export const APP_TOOLS: ToolDef[] = [
     "open_app / quit_app: open or quit an app on this Mac. target is its name. To turn off Claude Code inside Umbra, use quit_app with target Claude Code.",
     "switch_project: show another project. target is its name or folder.",
     "command: run an app command. target: New Terminal, Save All, Go to File, Find in File, Format Document, Search Project, Toggle Sidebar or Show or Hide the Workspace.",
-    "set: change how the app looks. target: fontSize=8..32, tabSize=1..8, wordWrap=true/false or minimap=true/false.",
+    "set: change how the app looks. target: theme=dark/light/auto, fontSize=8..32, tabSize=1..8, wordWrap=true/false or minimap=true/false.",
     "layout: target ai (chat in the middle) or code (editor in the middle).",
   ].join("\n"), schema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["look", "read_terminal", "run_in_terminal", "read_preview", "open_app", "quit_app", "switch_project", "command", "set", "show", "hide", "open_preview", "share_wifi", "stop_sharing", "switch_tab", "close_tab", "close_all_tabs", "layout"], description: "What to do" }, target: { type: "string", description: "What to do it to" } } } },
   { name: "schedule", description: "Do something at a set time, once or again and again, as in \"every day at 12\". It runs while Umbra is open. Actions: add, list, remove, pause, resume. For a WhatsApp message give whatsapp, and do is the exact message. For anything else do is the full instruction an AI gets at that time. Umbra asks the user to confirm.", schema: { type: "object", required: ["action"], properties: {

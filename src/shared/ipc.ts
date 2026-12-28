@@ -72,7 +72,20 @@ export interface Api {
   "ai:shell"(command: string): void;
   "ai:continue"(): void;
   "ai:cancel"(): void;
-  "ai:approve"(id: string, decision: T.ApprovalDecision): void;
+  /** With what the user wants to say about it, if anything. */
+  "ai:approve"(id: string, decision: T.ApprovalDecision, comment?: string): void;
+  /** A question on the side. The answer comes in "aside" events with this id. */
+  "ai:aside"(id: string, question: string): void;
+  "ai:asideStop"(id: string): void;
+  /** What the user may want to say next, or null. */
+  "ai:suggest"(): string | null;
+  "jobs:list"(): { waiting: boolean; jobs: T.JobInfo[] };
+  /** Moves the command that runs now to the background. */
+  "jobs:move"(): string;
+  "jobs:output"(id: string): string;
+  "jobs:stop"(id: string): void;
+  /** What the user's own command prints for the status line. Null when there is none or it failed. */
+  "status:line"(now: { mode: string; used?: number; room?: number; input: number; output: number }): string | null;
   "ai:models"(provider: string): T.ModelInfo[];
   "models:list"(): T.OwnModel[];
   "models:found"(): T.FoundModel[];
@@ -95,6 +108,8 @@ export interface Api {
   "chats:enter"(provider: string): T.ChatView;
   "chats:open"(id: string): T.ChatView;
   "chats:new"(): T.ChatView;
+  /** Takes back a message and everything after it. The files stay. */
+  "chats:back"(turn: string): T.ChatView;
   "chats:delete"(id: string): void;
   "chats:rename"(id: string, title: string): void;
   /** Asks where to save, then writes the chat as Markdown. False when the user cancelled. */
@@ -154,7 +169,7 @@ export const CHANNELS: Channel[] = [
   "term:create", "term:write", "term:resize", "term:busy", "term:kill",
   "preview:start", "preview:external", "guide:learned", "guide:forget", "share:state", "share:stop",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
-  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "models:list", "models:found", "models:bring", "models:search", "models:sizes", "models:download", "models:cancel", "models:remove", "models:jobs", "models:only", "ai:warm", "ai:test", "ai:complete",
+  "ai:send", "ai:shell", "ai:continue", "ai:cancel", "ai:approve", "ai:aside", "ai:asideStop", "ai:suggest", "jobs:list", "jobs:move", "jobs:output", "jobs:stop", "status:line", "chats:back", "ai:models", "models:list", "models:found", "models:bring", "models:search", "models:sizes", "models:download", "models:cancel", "models:remove", "models:jobs", "models:only", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "remote:status", "remote:set", "remote:code", "remote:remove", "remote:site",
@@ -169,6 +184,9 @@ export interface Events {
   "term:data": { id: string; data: string };
   "term:exit": { id: string; code: number };
   "ai:event": T.AgentEvent;
+  /** Part of an answer on the side, or its end. */
+  "aside": { id: string; text?: string; done?: boolean; error?: string };
+  "jobs:changed": { waiting: boolean; jobs: T.JobInfo[] };
   "changes:updated": T.Change[];
   "chats:changed": T.ChatMeta[];
   "group:updated": T.GroupView;
@@ -198,7 +216,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "tasks:changed", "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "tasks:changed", "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "aside", "jobs:changed", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

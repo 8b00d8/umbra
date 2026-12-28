@@ -7,13 +7,15 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEvent } from "../shared/chat";
+import { cleanSuggestion, nextUp } from "../shared/next";
+import { statusLine } from "./statusline";
 import type { Events, EventName } from "../shared/ipc";
 import type { AgentEvent, Approval, ApprovalDecision, ChatItem, ChatRequest, PlanStep, ChatView, GroupView, ProjectTab, Settings, Task } from "../shared/types";
 import { Agent } from "./ai/agent";
 import { Team } from "./ai/team";
 import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
-import { ChatStore, noteOf, type Chat } from "./ai/chats";
+import { ChatStore, noteOf, takenBack, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
 import { Models } from "./models";
 import { isRisky, isSafe } from "./ai/safety";
@@ -287,7 +289,7 @@ export class Main {
     this.closing = false; this.saving.clear();
     const window = this.window = new BaseWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 560, show: false,
-      backgroundColor: "#000000", title: "Umbra",
+      backgroundColor: /^light/.test(this.settings.get().theme) ? "#ffffff" : "#000000", title: "Umbra",
       titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
       trafficLightPosition: { x: 16, y: 15 },
     });
@@ -410,9 +412,15 @@ export class App {
       this.ui.request({ type: "confirm", command }, 15 * 60000, id).then(() => done(true), () => done(false));
     });
   }
-  decide(id: string, decision: ApprovalDecision): void {
+  decide(id: string, decision: ApprovalDecision, comment = ""): void {
     const own = this.asked.get(id);
-    if (own) { own(decision !== "deny"); this.tell("ui:answered", { id }); } else this.project?.agent.decide(id, decision);
+    // Agreeing to a plan also says how it is carried out.
+    if (this.asking.get(id)?.kind === "plan" && decision !== "deny") {
+      const alone = decision === "allow";
+      this.settings.set({ editMode: alone ? "auto" : "review", smartCommands: alone, trust: alone });
+      this.tell("settings:changed", this.settings.get()); this.main.share(this);
+    }
+    if (own) { own(decision !== "deny"); this.tell("ui:answered", { id }); } else this.project?.agent.decide(id, decision, comment);
   }
 
   readonly ui = new UiBridge((request) => this.tell("ui:action", request));
@@ -452,7 +460,7 @@ export class App {
     const p = this.project!;
     p.chat ??= p.chats.create(this.settings.get().activeProvider, request.text);
     // The window only shows which lines were attached; their text belongs to the model's side.
-    const item: ChatItem = { kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn };
+    const item: ChatItem = { kind: "user", text: request.text, attachments: request.attachments.map(({ text: _text, ...a }) => a), turn: request.turn, ...(request.shown && request.shown !== request.text && { shown: request.shown }), at: Date.now(), model: this.settings.provider().model };
     p.chat.items.push(item);
     this.plan = [];
     this.emit("chat:started", { item });
@@ -460,6 +468,50 @@ export class App {
     const run = p.agent.send(request);
     this.main.refresh();
     await run;
+  }
+  /** Questions on the side that are being answered. */
+  readonly asides = new Map<string, AbortController>();
+  async aside(id: string, question: string): Promise<void> {
+    const stop = new AbortController(), agent = this.project!.agent; this.asides.set(id, stop);
+    try { await agent.aside(question, AbortSignal.any([stop.signal, AbortSignal.timeout(300000)]), (text) => this.emit("aside", { id, text })); this.emit("aside", { id, done: true }); }
+    catch (error) { this.emit("aside", { id, done: true, error: stop.signal.aborted ? "Stopped" : messageOf(error) }); }
+    finally { this.asides.delete(id); }
+  }
+  /** The last suggestion, so that a phone and the window do not ask the model twice. */
+  private suggested: { key: string; text: Promise<string | null> } | null = null;
+  async suggest(): Promise<string | null> {
+    const p = this.project, items = p?.chat?.items;
+    if (!p || !items?.length || p.agent.busy || !this.settings.get().suggestions) return null;
+    const key = `${p.chat!.meta.id}:${items.length}:${p.changes.pending().length}`;
+    if (this.suggested?.key !== key) this.suggested = { key, text: (async () => {
+      const rule = nextUp(items, p.changes.list(), await p.ws.files());
+      // A local model would have to read the conversation twice for this, so the rules are enough there.
+      if (isLocal(this.settings.provider()) || items.at(-1)?.kind !== "took") return rule;
+      return cleanSuggestion(await p.agent.suggestion(AbortSignal.timeout(15000)).catch(() => "")) ?? rule;
+    })() };
+    return this.suggested.text;
+  }
+  jobs(): Events["jobs:changed"] { const j = this.project?.agent.jobs; return { waiting: j?.waiting ?? false, jobs: j?.list() ?? [] }; }
+  async statusLine(now: { mode: string; used?: number; room?: number; input: number; output: number }): Promise<string | null> {
+    const { statusLine: command, activeProvider } = this.settings.get(), p = this.project;
+    if (!command || !p) return null;
+    const ai = this.settings.provider(activeProvider);
+    return statusLine(command, {
+      cwd: p.ws.root, workspace: { current_dir: p.ws.root, project_dir: p.ws.root }, version: app.getVersion(), session_id: p.chat?.meta.id ?? null, session_name: p.chat?.meta.title ?? null, permission_mode: now.mode,
+      model: { id: ai.model, display_name: ai.model.split("/").pop() || ai.name }, provider: ai.name,
+      context_window: { total_input_tokens: now.input, total_output_tokens: now.output, context_window_size: now.room ?? null, used_percentage: now.room && now.used !== undefined ? Math.round(now.used / now.room * 100) : null },
+    }, p.ws.root);
+  }
+  /** Takes back a message and everything after it, on both sides. */
+  goBack(turn: string): ChatView {
+    const p = this.project, chat = p?.chat, at = chat?.items.findIndex((i) => i.kind === "user" && i.turn === turn) ?? -1;
+    if (!p || !chat || at < 0) throw new UserError("This message is not in the open chat");
+    const taken = chat.items.slice(at);
+    p.agent.back(turn);
+    if (taken.length > 1) p.chats.note(takenBack(taken)); // or the next chat believes that it was done
+    chat.items = chat.items.slice(0, at); chat.history = p.agent.messages; this.plan = [];
+    p.chats.save(chat); this.emit("chats:changed", p.chats.list());
+    return this.view();
   }
   /** A command the user typed in the chat. */
   async shell(command: string): Promise<void> {
@@ -472,7 +524,7 @@ export class App {
   private record(p: Project, event: AgentEvent): void {
     if (!p.chat) return;
     applyEvent(p.chat.items, event);
-    if (event.type !== "end" && event.type !== "tool-end") return;
+    if (event.type !== "end" && event.type !== "tool-end" && !(event.type === "notice" && !p.agent.busy)) return;
     p.chat.history = p.agent.messages;
     if (event.type === "end") p.chats.note(noteOf(this.settings.provider().name.replace(" (local)", ""), p.chat.items));
     try { p.chats.save(p.chat); this.emit("chats:changed", p.chats.list()); }
@@ -523,6 +575,7 @@ export class App {
         if (event.type === "end") for (const id of this.asking.keys()) if (!this.asked.has(id)) this.asking.delete(id);
         if (["approval", "approval-closed", "end"].includes(event.type)) this.main.refresh();
       },
+      onJobs: () => { if (this.project?.agent === agent) this.emit("jobs:changed", this.jobs()); },
       identity,
       team: { names: () => [...this.settings.get().providers.map((p) => p.name.replace(" (local)", "")), "Claude"], find: (name) => team.find(name, this.settings.get().activeProvider), ask: (...a) => team.ask(...a) },
       remember: (note) => {
@@ -541,7 +594,7 @@ export class App {
       onGit: () => this.emit("git:changed", null),
       onError: (message) => this.emit("app:error", message),
     });
-    this.project = { ws, git, changes, agent, preview, chats, chat: null, team, dispose: () => { unwatch(); team.cancel(); agent.load(); preview.stop(); } };
+    this.project = { ws, git, changes, agent, preview, chats, chat: null, team, dispose: () => { unwatch(); team.cancel(); agent.load(); agent.jobs.end(); preview.stop(); } };
     this.emit("ws:changed", ws.info);
     return ws;
   }

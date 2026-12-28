@@ -1,7 +1,8 @@
 import { batch, computed, signal } from "@preact/signals";
 import { applyEvent } from "../../shared/chat";
 import type { Intent } from "../../shared/guide";
-import type { AgentEvent, Approval, Attachment, Change, ChatItem, ChatMeta, ChatMode, ChatView, PlanStep } from "../../shared/types";
+import { known, unfold } from "../../shared/paste";
+import type { JobInfo, AgentEvent, Approval, Attachment, Change, ChatItem, ChatMeta, ChatMode, ChatView, PlanStep } from "../../shared/types";
 import { call, on } from "../api";
 import { layout, refreshGit, settings, workspace } from "../state";
 import { monaco, uriOf } from "../editor/monaco";
@@ -29,10 +30,16 @@ export const work = signal({ since: 0, written: 0, more: 0 });
 /** How full a local model's memory is. */
 export const memory = signal<{ used: number; room: number } | null>(null);
 /** A list to choose from, in the place of the message box. */
-export interface Pick { title: string; detail?: string; empty?: string; options: { label: string; hint?: string; on?: boolean; run(): void }[] }
+export interface Pick { title: string; detail?: string; empty?: string; options: { label: string; hint?: string; on?: boolean; run(): void }[]; /** Text to read above the options. */ text?: string }
 export const picker = signal<Pick | null>(null);
-const begin = () => { work.value = { since: Date.now(), written: 0, more: 0 }; };
+const begin = () => { suggestion.value = ""; work.value = { since: Date.now(), written: 0, more: 0 }; };
 export const mode = signal<ChatMode>("agent");
+/** Commands in the background, and whether one is running that could go there. */
+export const jobs = signal<{ waiting: boolean; jobs: JobInfo[] }>({ waiting: false, jobs: [] });
+on("jobs:changed", (j) => { jobs.value = j; });
+/** What the user may want to say next. Tab puts it into the box. */
+export const suggestion = signal("");
+async function suggest(): Promise<void> { const mine = items.value; const text = await call("ai:suggest").catch(() => null); if (text && !busy.value && items.value === mine) suggestion.value = text; }
 export const attachments = signal<Attachment[]>([]);
 export const draft = signal("");
 /** Incremented to move focus into the message box. */
@@ -64,6 +71,7 @@ function apply(list: Item[], e: AgentEvent): void {
     case "plan": plan.value = e.steps; break;
     case "approval": approvals.value = [...approvals.value, e.approval]; activity.value = "Waiting for you"; layout.chat.value = true; break;
     case "approval-closed": approvals.value = approvals.value.filter((a) => a.id !== e.id); break;
+    case "mode": mode.value = e.mode; break;
     case "usage": usage.value = { input: usage.value.input + e.input, output: usage.value.output + e.output }; work.value = { ...work.value, written: work.value.written + e.output, more: 0 };
       if (e.room) memory.value = { used: e.input + e.output, room: e.room };
       break;
@@ -74,7 +82,9 @@ function apply(list: Item[], e: AgentEvent): void {
         if (e.reason === "done") { queued.value = rest; setTimeout(() => void send(next!), 0); }
         else { draft.value = [...queued.value, draft.value].filter(Boolean).join("\n"); queued.value = []; }
       }
-      busy.value = false; activity.value = ""; approvals.value = []; refreshGit(); break;
+      busy.value = false; activity.value = ""; approvals.value = []; refreshGit();
+      if (!queued.value.length && settings.value?.suggestions) setTimeout(() => void suggest(), 0);
+      break;
   }
 }
 on("ai:event", enqueue);
@@ -96,7 +106,8 @@ function problemsFor(path: string): string[] {
   return monaco.editor.getModelMarkers({ resource: uriOf(path) }).filter((m) => m.severity >= monaco.MarkerSeverity.Warning).map((m) => `${path}:${m.startLineNumber}: ${m.message}`);
 }
 
-export async function send(text: string, as: ChatMode = mode.value, extra: Attachment[] = attachments.value, intent?: Intent): Promise<boolean> {
+export async function send(typed: string, as: ChatMode = mode.value, extra: Attachment[] = attachments.value, intent?: Intent): Promise<boolean> {
+  const text = unfold(typed), shown = text === typed ? undefined : typed;
   if (busy.value || !text.trim()) return false;
   if (/^!\s*\S/.test(text)) return shell(text.replace(/^!\s*/, ""));
   if (!workspace.value) { toast("Open a folder first"); return false; }
@@ -107,11 +118,11 @@ export async function send(text: string, as: ChatMode = mode.value, extra: Attac
   const file = activeTab.value?.kind === "file" ? activeTab.value.path : undefined;
   const turn = crypto.randomUUID();
   batch(() => {
-    items.value = [...items.value, { kind: "user", text, attachments: extra, turn }];
+    items.value = [...items.value, { kind: "user", text, shown, attachments: extra, turn, at: Date.now(), model: settings.value?.providers.find((p) => p.id === settings.value!.activeProvider)?.model }];
     busy.value = true; activity.value = "Thinking"; begin(); attachments.value = []; layout.chat.value = true; layout.screen.value = "chat"; mode.value = as;
     plan.value = [];
   });
-  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn, intent }); return true; }
+  try { await call("ai:send", { text, mode: as, activeFile: file, attachments: extra, problems: file ? problemsFor(file) : [], turn, intent, shown }); return true; }
   catch (error) { batch(() => { busy.value = false; activity.value = ""; items.value = [...items.value, { kind: "end", reason: "error", message: (error as Error).message }]; }); return true; }
 }
 /** A command the user typed with "!". It runs at once, and the AI sees what came of it. */
@@ -174,6 +185,7 @@ export async function enterProject(): Promise<void> {
   entered = null;
   const screen = layout.screen.value;
   chats.value = await call("chats:list");
+  void call("jobs:list").then((j) => { jobs.value = j; }, () => {});
   void checkClaude(); await loadGroup();
   const provider = settings.value!.activeProvider, view = await call("chats:enter", provider);
   display(view); layout.screen.value = screen; entered = provider;
@@ -196,7 +208,7 @@ on("chats:changed", (list) => {
 });
 export function clearChat(): void {
   queue = [];
-  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; queued.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; memory.value = null; picker.value = null; });
+  batch(() => { items.value = []; chat.value = null; plan.value = []; approvals.value = []; attachments.value = []; queued.value = []; busy.value = false; activity.value = ""; usage.value = { input: 0, output: 0 }; memory.value = null; picker.value = null; suggestion.value = ""; });
 }
 
 export async function resolveChanges(action: "apply" | "reject" | "undo", ids: string[]): Promise<void> {
@@ -213,20 +225,29 @@ export function editsSince(turn: string | undefined): Change[] {
   const turns = items.value.flatMap((i) => i.kind === "user" && i.turn ? [i.turn] : []), later = new Set(turns.slice(turns.indexOf(turn)));
   return turns.includes(turn) ? changes.value.filter((c) => c.turn && later.has(c.turn) && (c.state === "applied" || c.state === "pending")).reverse() : [];
 }
-/** Puts the files back as they were before a message. Stops at the first file that cannot be restored, and says so. */
-export async function rewind(turn: string): Promise<void> {
+/** What the user wrote, as it goes back into the box. */
+export const asTyped = (i: Extract<Item, { kind: "user" }>): string => i.shown && known(i.shown) ? i.shown : i.text;
+/** Takes back a message and all that came after it. The message returns to the box, to be said differently. */
+export async function backTo(turn: string): Promise<void> {
+  const item = items.value.find((i) => i.kind === "user" && i.turn === turn);
+  if (busy.value || item?.kind !== "user") return;
+  display(await call("chats:back", turn));
+  draft.value = asTyped(item); attachments.value = item.attachments.filter((a) => !a.startLine); focusRequest.value++;
+}
+/** Puts the files back as they were before a message. Stops at the first file that cannot be restored, and says so. True when all are back. */
+export async function rewind(turn: string, sure = false): Promise<boolean> {
   const edits = editsSince(turn), applied = edits.filter((c) => c.state === "applied"), waiting = edits.filter((c) => c.state === "pending");
   const files = [...new Set(edits.map((c) => c.path))];
-  if (busy.value || !files.length) return;
-  if (!await confirm("Undo everything since this message?", `${files.length === 1 ? "This file goes" : "These files go"} back to how ${files.length === 1 ? "it was" : "they were"} before it:\n${files.join("\n")}\n\nThe chat stays. Things done by commands are not undone.`, "Undo Edits", true)) return;
+  if (busy.value || !files.length) return false;
+  if (!sure && !await confirm("Undo everything since this message?", `${files.length === 1 ? "This file goes" : "These files go"} back to how ${files.length === 1 ? "it was" : "they were"} before it:\n${files.join("\n")}\n\nThe chat stays. Things done by commands are not undone.`, "Undo Edits", true)) return false;
   if (waiting.length) await call("changes:reject", waiting.map((c) => c.id));
   let done = 0;
   for (const c of applied) {
     const result = await call("changes:undo", c.id);
-    if (result.state !== "undone") { refreshGit(); toast(`Stopped after ${done} of ${applied.length} edits. ${result.error ?? `${c.path} could not be restored`}`, "error"); return; }
+    if (result.state !== "undone") { refreshGit(); toast(`Stopped after ${done} of ${applied.length} edits. ${result.error ?? `${c.path} could not be restored`}`, "error"); return false; }
     done++;
   }
-  refreshGit(); toast(files.length === 1 ? `${files[0]} is back as it was` : `${files.length} files are back as they were`, "ok");
+  refreshGit(); toast(files.length === 1 ? `${files[0]} is back as it was` : `${files.length} files are back as they were`, "ok"); return true;
 }
 
 /** Sends a preset request about the selection (or whole file), or just attaches it when no text is given. */

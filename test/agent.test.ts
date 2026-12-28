@@ -3,22 +3,25 @@ import { test } from "node:test";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import type { AgentEvent, ApprovalDecision, ProviderConfig, Settings, UiAction } from "../src/shared/types";
+import type { AgentEvent, Approval, ApprovalDecision, ProviderConfig, Settings, UiAction } from "../src/shared/types";
 import { closeMatch } from "../src/main/ai/tools";
-import { Agent, announcesStep, asksLocation, obviousTool } from "../src/main/ai/agent";
+import { Agent, announcesStep, asksLocation, isPlan, obviousTool, transcript } from "../src/main/ai/agent";
 import { LOCAL_CONTEXT } from "../src/main/ai/pace";
 import { ChangeStore, countLines } from "../src/main/ai/changes";
 import { forDisk } from "../src/main/ai/chats";
 import { callsInText } from "../src/main/ai/openai";
 import { createProvider, type Provider } from "../src/main/ai/provider";
 import { Git } from "../src/main/git";
+import { statusLine } from "../src/main/statusline";
+import { cleanSuggestion, nextUp } from "../src/shared/next";
+import { fold, known, unfold } from "../src/shared/paste";
 import { DEFAULTS } from "../src/main/settings";
 import { Workspace } from "../src/main/workspace";
 import { anthropicTurn, fakeServer, openaiCall, openaiText, sse, tempDir } from "./helpers";
 
 const config = (kind: "openai" | "anthropic", baseUrl: string): ProviderConfig => ({ id: "t", name: "Test", kind, baseUrl, model: "claude-opus-5-6", effort: "medium" });
 
-async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; smart?: boolean; decide?: ApprovalDecision; dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
+async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Record<string, string>; kind?: "openai" | "anthropic"; editMode?: Settings["editMode"]; smart?: boolean; decide?: ApprovalDecision | ((a: Approval) => [ApprovalDecision, string?]); dirty?: string[]; local?: boolean; onApproval?(c: ChangeStore): void } = {}) {
   const ws = new Workspace(tempDir(o.files ?? { "a.txt": "hello\nworld\n" }));
   const server = await fakeServer(handlers), kind = o.kind ?? "openai";
   const events: AgentEvent[] = [], ui: UiAction[] = [], notes: string[] = [];
@@ -28,10 +31,10 @@ async function setup(handlers: Parameters<typeof fakeServer>[0], o: { files?: Re
     identity: () => ({ name: "Testy", instructions: "Be brief.", memory: "- Likes tea" }), remember: (n) => { notes.push(n); },
     ui: async (a) => { ui.push(a); if (a.type === "control" && a.target === "gone") throw new Error("No tab is open for gone"); return "Shown."; },
     provider: () => createProvider(config(kind, server.url), "key"),
-    emit: (e) => { events.push(e); if (e.type === "approval") { o.onApproval?.(changes); } if (e.type === "approval") setImmediate(() => agent.decide(e.approval.id, o.decide ?? "allow")); },
+    emit: (e) => { events.push(e); if (e.type === "approval") { o.onApproval?.(changes); } if (e.type === "approval") setImmediate(() => { const [d, said] = typeof o.decide === "function" ? o.decide(e.approval) : [o.decide ?? "allow"]; agent.decide(e.approval.id, d as ApprovalDecision, said); }); },
   });
   const end = () => events.findLast((e) => e.type === "end") as Extract<AgentEvent, { type: "end" }>;
-  const ask = (text: string, mode: "agent" | "ask" = "agent") => agent.send({ text, mode, attachments: [] });
+  const ask = (text: string, mode: "agent" | "ask" | "plan" = "agent", turn?: string) => agent.send({ text, mode, attachments: [], turn });
   const disk = (f: string) => existsSync(path.join(ws.root, f)) ? readFileSync(path.join(ws.root, f), "utf8") : null;
   return { ui, notes, ws, server, events, changes, agent, end, ask, disk, tool: (id: string) => events.find((e) => e.type === "tool-end" && e.id === id) as Extract<AgentEvent, { type: "tool-end" }> };
 }
@@ -314,4 +317,85 @@ test("plain requests lead a local model to the right tool, others stay open", as
   assert.equal(obviousTool("where are you?"), "list_files");
   const t = await setup([LS("1", "control_app", { action: "look" }), openaiText("a.txt is open")], { local: true }); await t.ask("what tabs are open?");
   assert.deepEqual(t.server.requests[0]!.body.tools.map((x: any) => x.function.name), ["control_app"]); assert.equal(t.server.requests[1]!.body.tools, undefined); assert.equal(t.end().reason, "done"); t.server.close();
+});
+
+const PLAN = "The greeting will say bye.\n\n1. Change `a.txt`: hello becomes bye.\n2. Read it again to check.";
+const lastText = (r: any) => String(r.body.messages.at(-1).content);
+test("plan mode: only looks, asks once there is a plan, and works after a yes", async () => {
+  for (const local of [false, true]) {
+    const asked: Approval[] = [];
+    const t = await setup([openaiCall("1", "edit_file", edit("hello", "bye")), openaiCall("2", "read_file", { path: "a.txt" }), openaiText(PLAN), openaiCall("3", "edit_file", edit("hello", "bye")), openaiText("The greeting says bye now.")],
+      { editMode: "auto", local, decide: (a) => { asked.push(a); return ["allow", "Keep it lowercase"]; } });
+    await t.ask("change the greeting to bye", "plan");
+    const tools = t.server.requests[0]!.body.tools.map((x: any) => x.function.name);
+    assert.ok(tools.includes("read_file") && !tools.includes("edit_file") && !tools.includes("run_command"), String(tools));
+    assert.equal(t.tool("1").status, "error"); assert.match(t.tool("1").summary, /Plan mode/);
+    assert.deepEqual(asked.map((a) => [a.kind, a.detail]), [["plan", PLAN]]);
+    assert.ok(t.server.requests[3]!.body.tools.some((x: any) => x.function.name === "edit_file"));
+    assert.match(lastText(t.server.requests[3]), /agree with your plan[\s\S]*Keep it lowercase/);
+    assert.ok(t.events.some((e) => e.type === "mode" && e.mode === "agent"));
+    assert.equal(t.disk("a.txt"), "bye\nworld\n"); assert.equal(t.end().reason, "done");
+    t.server.close();
+  }
+});
+test("plan mode: no keeps planning with a comment, and changes nothing", async () => {
+  let n = 0;
+  const t = await setup([openaiText(PLAN), openaiText(PLAN.replace("bye", "ciao"))], { editMode: "auto", decide: () => ++n === 1 ? ["deny", "Say ciao instead"] : ["deny"] });
+  await t.ask("change it", "plan");
+  assert.equal(n, 2); assert.match(lastText(t.server.requests[1]), /Say ciao instead/); assert.equal(t.disk("a.txt"), "hello\nworld\n"); assert.equal(t.end().reason, "done");
+  assert.ok(t.events.some((e) => e.type === "notice" && e.text === "You said: Say ciao instead"));
+  t.server.close();
+  for (const [text, yes] of [[PLAN, true], [`${PLAN}\n\nShall I proceed?`, true], ["1. Blue\n2. Red\n\nWhich colour do you want?", false], ["This file says hello.", false]] as const) assert.equal(isPlan(text), yes, text);
+});
+test("a comment with an answer reaches the model", async () => {
+  const t = await setup([openaiCall("1", "run_command", { command: "touch made", reason: "r" }), openaiText("ok")], { decide: () => ["deny", "use the other folder"] });
+  await t.ask("x"); assert.equal(t.disk("made"), null); assert.match(lastText(t.server.requests[1]), /said no and wrote: "use the other folder"/); t.server.close();
+  const y = await setup([openaiCall("1", "run_command", { command: "echo hi", reason: "r" }), openaiText("ok")], { decide: () => ["allow", "then stop"] });
+  await y.ask("x"); assert.match(lastText(y.server.requests[1]), /hi[\s\S]*allowed it and wrote: "then stop"/); y.server.close();
+});
+const until = async (what: string, ok: () => boolean) => { for (let i = 0; i < 200; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 25)); } assert.fail(what); };
+test("a command goes on in the background, and the model hears how it ended", async () => {
+  const t = await setup([openaiCall("1", "run_command", { command: "echo first; while [ ! -f go ]; do sleep 0.05; done; echo last; exit 4", reason: "r" }), openaiText("It runs."), openaiCall("2", "background_commands", { action: "output", id: "1" }), openaiText("ok")]);
+  assert.throws(() => t.agent.background(), /No command is running/);
+  const run = t.ask("x");
+  await until("output", () => t.events.some((e) => e.type === "tool-output")); assert.equal(t.agent.background(), "1"); await run;
+  assert.equal(t.tool("1").status, "ok"); assert.match(lastText(t.server.requests[1]), /still runs as number 1/); assert.equal(t.agent.jobs.list()[0]!.state, "running");
+  writeFileSync(path.join(t.ws.root, "go"), "");
+  await until("end", () => t.agent.jobs.list()[0]!.state !== "running");
+  assert.deepEqual([t.agent.jobs.list()[0]!.state, t.agent.jobs.list()[0]!.summary], ["failed", "Exit code 4"]); assert.equal(t.agent.jobs.output("1"), "first\nlast\n");
+  assert.ok(t.events.some((e) => e.type === "notice" && /command 1 ended \(Exit code 4\)/.test(e.text)));
+  await t.ask("and now?"); assert.match(lastText(t.server.requests[2]), /has ended: Exit code 4[\s\S]*last/); assert.match(lastText(t.server.requests[3]), /first\nlast/);
+  t.server.close();
+});
+test("background commands can be stopped, also when the project closes; a cancelled run keeps them", async () => {
+  const t = await setup([openaiCall("1", "run_command", { command: "echo $$; sleep 30", reason: "r" }), (res) => { setTimeout(() => res.destroy(), 3000); }]);
+  const run = t.ask("x"); await until("pid", () => t.events.some((e) => e.type === "tool-output")); t.agent.background();
+  await until("asked", () => t.server.requests.length === 2); t.agent.cancel(); await run;
+  assert.equal(t.agent.jobs.list()[0]!.state, "running"); const pid = Number(t.agent.jobs.output("1")); process.kill(pid, 0);
+  t.agent.jobs.end(); await until("stopped", () => t.agent.jobs.list()[0]!.state === "stopped"); assert.throws(() => process.kill(pid, 0)); t.server.close();
+});
+test("a question on the side sees the chat, has no tools and leaves nothing behind", async () => {
+  const t = await setup([openaiCall("1", "read_file", { path: "a.txt" }), openaiText("It greets."), openaiText("It says hello.")]);
+  await t.ask("what is in a.txt"); const before = JSON.stringify(t.agent.messages); let said = "";
+  await t.agent.aside("what was the first word?", AbortSignal.timeout(5000), (x) => { said += x; });
+  assert.equal(said, "It says hello."); assert.equal(JSON.stringify(t.agent.messages), before);
+  const { body } = t.server.requests[2]!; assert.equal(body.tools, undefined); assert.match(lastText(t.server.requests[2]), /hello[\s\S]*It greets\.[\s\S]*what was the first word\?/);
+  assert.ok(transcript(t.agent.messages, 300).length <= 400); t.server.close();
+});
+test("going back takes a message and everything after it out of the chat", async () => {
+  const t = await setup([openaiText("one"), openaiText("two"), openaiText("three")]);
+  await t.ask("first", "agent", "t1"); await t.ask("second", "agent", "t2"); t.agent.back("t2");
+  assert.deepEqual(t.agent.messages.map((m) => m.role), ["user", "assistant"]); assert.equal(forDisk(t.agent.messages)[0]!.role === "user" && (forDisk(t.agent.messages)[0] as any).turn, "t1");
+  assert.throws(() => t.agent.back("t2"), /older version/); await t.ask("third", "agent", "t3");
+  const sent = JSON.stringify(t.server.requests[2]!.body.messages); assert.ok(!sent.includes("second") && sent.includes("one")); t.server.close();
+});
+test("what may come next, long pasted text and the status line", async () => {
+  const user = { kind: "user" as const, text: "x", attachments: [] }, tool = (name: string, title: string, status = "ok") => ({ kind: "tool" as const, id: title, name, title, status: status as "ok", summary: "", output: "" }), said = (text: string) => ({ kind: "text" as const, text });
+  assert.equal(nextUp([user, tool("edit_file", "Edit index.html"), said("Done.")], [], []), "Open the page so I can see it");
+  assert.equal(nextUp([user, tool("edit_file", "Edit a.ts"), said("Done.")], [], ["a.ts", "test/a.test.ts"]), "Run the tests");
+  assert.equal(nextUp([user, said("It is broken. Do you want me to fix it?")], [], []), "Yes, do it");
+  assert.equal(nextUp([user, said("Which colour?")], [], []), null); assert.equal(nextUp([user, { kind: "end", reason: "error" }], [], []), "Try again"); assert.equal(nextUp([user, said("Hello!")], [], []), null);
+  assert.equal(cleanSuggestion('"Run the tests"\nbecause'), "Run the tests"); assert.equal(cleanSuggestion("NONE"), null);
+  const long = Array.from({ length: 120 }, (_, i) => `line ${i}`).join("\n"), line = fold(long)!; assert.match(line, /^\[Pasted text #\d+ \+120 lines\]$/); assert.equal(unfold(`Look: ${line}!`), `Look: ${long}!`); assert.equal(fold("a\nb\nc"), null); assert.ok(!known("[Pasted text #99 +5 lines]")); assert.equal(unfold("[Pasted text #99 +5 lines]"), "[Pasted text #99 +5 lines]");
+  assert.equal(await statusLine("cat; echo; pwd", { a: 1 }, "/tmp"), '{"a":1}\n/tmp'); assert.equal(await statusLine("echo no; exit 1", {}, "/tmp"), null); assert.equal(await statusLine("sleep 9", {}, "/tmp", 200), null); assert.equal(await statusLine("true", {}, "/tmp"), "");
 });

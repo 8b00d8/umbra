@@ -115,7 +115,15 @@ export function handlersFor(app: App): Handlers {
       app.emit("chat:started", { item: null }); background(project().agent.continue());
     },
     "ai:cancel": () => project().agent.cancel(),
-    "ai:approve": (id, decision) => app.decide(id, decision),
+    "ai:approve": (id, decision, comment) => app.decide(id, decision, typeof comment === "string" ? comment : ""),
+    "ai:aside": (id, question) => { if (!String(question).trim()) throw new UserError("The question is empty"); project(); void app.aside(String(id), String(question).trim().slice(0, 8000)); },
+    "ai:asideStop": (id) => app.asides.get(String(id))?.abort(),
+    "ai:suggest": () => app.suggest(),
+    "jobs:list": () => app.jobs(),
+    "jobs:move": () => project().agent.background(),
+    "jobs:output": (id) => project().agent.jobs.output(String(id)),
+    "jobs:stop": (id) => project().agent.jobs.stop(String(id)),
+    "status:line": (now) => app.statusLine(now),
     "ai:models": async (id) => id === "umbra" && !await app.main.models.any() ? [] : app.provider(id).models(),
     "tasks:list": () => app.main.tasks.all(),
     "tasks:put": (task) => { const done = app.main.tasks.put({ ...task, root: task.kind === "ask" ? task.root ?? app.project?.ws.root : undefined }); if (done.kind === "whatsapp") app.main.maySend(true); return done; },
@@ -153,6 +161,7 @@ export function handlersFor(app: App): Handlers {
     },
     "chats:open": (id) => app.openChat(id),
     "chats:new": () => { project().agent.cancel(); project().agent.load(); return app.openChat(null); },
+    "chats:back": (turn) => app.goBack(String(turn)),
     "chats:delete": (id) => {
       const p = project();
       if (p.chat?.meta.id === id) { p.agent.cancel(); p.agent.load(); app.openChat(null); }
@@ -218,7 +227,7 @@ export function handlersFor(app: App): Handlers {
 }
 
 /** Calls after which another screen of the same project has to look again. */
-const VISIBLE = new Set<string>(["chats:enter", "chats:open", "chats:new", "chats:delete", "settings:set", "keys:set", "keys:clear", "term:create", "claude:start"]);
+const VISIBLE = new Set<string>(["chats:enter", "chats:open", "chats:new", "chats:back", "chats:delete", "settings:set", "keys:set", "keys:clear", "term:create", "claude:start"]);
 
 export function registerIpc(main: Main, origin: string): void {
   for (const channel of CHANNELS) {

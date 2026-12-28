@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { ChatStore, noteOf } from "../src/main/ai/chats";
+import { ChatStore, noteOf, takenBack } from "../src/main/ai/chats";
 import { Workspace } from "../src/main/workspace";
 import type { ChatItem } from "../src/shared/types";
 import { tempDir } from "./helpers";
@@ -38,6 +38,7 @@ test("what was done is noted in the project, short and readable", () => {
   const base = tempDir({}), root = tempDir({}), s = new ChatStore(base, root), tool = (name: string, title: string, status: any = "ok", summary = ""): ChatItem => ({ kind: "tool", id: title, name, title, status, summary, output: "" });
   const items: ChatItem[] = [{ kind: "user", text: "old", attachments: [] }, { kind: "user", text: "make it\nblue", attachments: [] }, tool("read_file", "Read a.css"), tool("edit_file", "Edit a.css"), tool("run_command", "npm test", "error", "Exit code 1"), { kind: "text", text: "It is blue now." }];
   const note = noteOf("Qwen", items, new Date(2026, 0, 2, 3, 4)); assert.equal(note, "## 2026-01-02 03:04 · Qwen\n\n**You:** make it blue\n\n- Edit a.css\n- npm test (Exit code 1)\n\n**Qwen:** It is blue now.");
+  assert.match(takenBack(items, new Date(2026, 0, 2, 3, 4)), /^## 2026-01-02 03:04 · Taken back\n\nThe user took back "old", "make it blue" and the answers\. Edits from there may be undone/);
   assert.equal(s.notes(1000), ""); s.note(note); s.note(note.replace("blue now", "red now")); const text = readFileSync(path.join(root, ".umbra/history.md"), "utf8"); assert.match(text, /^# What was done[\s\S]*blue now[\s\S]*red now\.\n$/); assert.match(s.notes(200), /^## 2026[\s\S]*red now\.$/);
   s.note(`## x\n${"y".repeat(400100)}`); s.note("## end"); assert.ok(statSync(path.join(root, ".umbra/history.md")).size < 210000); assert.match(s.notes(50), /## end$/);
 });

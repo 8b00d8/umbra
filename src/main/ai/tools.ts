@@ -1,8 +1,9 @@
 import type { Web } from "./web";
-import type { Change, PlanStep, ToolStatus } from "../../shared/types";
+import type { Change, ChatMode, PlanStep, ToolStatus } from "../../shared/types";
 import { matchesAny } from "../../shared/glob";
 import { UserError, messageOf } from "../errors";
 import { runShell } from "../exec";
+import type { Jobs } from "../jobs";
 import type { Git } from "../git";
 import { search } from "../search";
 import { isPrivate, listOutside, outside, readOutside, realOf, within, writeOutside } from "./outside";
@@ -29,6 +30,7 @@ export const TOOLS: ToolDef[] = [
   { name: "write_file", description: "Create a file, or replace the whole content of an existing one. Prefer edit_file for changes to existing files.", schema: schema({ path: str("Path relative to the project root, or a full path such as ~/Desktop/notes.txt for a file outside it"), content: str("Complete file content") }, ["path", "content"]) },
   { name: "delete_file", description: "Delete a file.", schema: schema({ path: str("Path relative to the project root") }, ["path"]) },
   { name: "run_command", description: "Run a shell command in the project root, such as tests, builds or linters. Each call starts in the project root, so cd has no lasting effect; to use the terminal the user sees, call control_app with run_in_terminal. Harmless commands run at once; for the others the app asks the user. Do not start servers or other programs that never exit, and do not edit files with it.", schema: schema({ command: str("Shell command"), reason: str("One short sentence telling the user why this is needed"), timeout_seconds: { type: "integer", description: "Default 120, maximum 600" } }, ["command", "reason"]) },
+  { name: "background_commands", description: "Commands that the user moved to the background. list shows them, output returns what one has printed so far, stop ends one.", schema: schema({ action: { type: "string", enum: ["list", "output", "stop"] }, id: str("Number of the command, for output and stop") }, ["action"]) },
   { name: "web_search", description: "Search the internet. Use it for news, prices, weather, current facts, or anything you are not sure about. Then call read_page on the best result before you answer.", schema: schema({ query: str("What to search for") }, ["query"]) },
   { name: "read_page", description: "Read the text of a web page.", schema: schema({ url: str("Address of the page") }, ["url"]) },
   { name: "git_diff", description: "Show git status and the uncommitted diff on disk.", schema: schema({}, []) },
@@ -37,12 +39,16 @@ export const TOOLS: ToolDef[] = [
   { name: "update_plan", description: "Show the user your task list. Use it for work with several steps: call it once at the start and again whenever a step's status changes. Exactly one step should be in_progress while you work.", schema: schema({ steps: { type: "array", description: "Every step, in order", items: { type: "object", properties: { title: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, required: ["title", "status"] } } }, ["steps"]) },
 ];
 export const READ_TOOLS = TOOLS.filter((t) => ["list_files", "read_file", "search", "git_diff", "web_search", "read_page"].includes(t.name));
+/** What an AI may use while it plans: everything that only looks. */
+export const PLAN_TOOLS = [...READ_TOOLS.map((t) => t.name), "open_file", "show_image"];
 export const WEB_TOOLS = ["web_search", "read_page"];
 const WRITES = new Set(["edit_file", "write_file", "delete_file", "run_command"]);
 
 export interface ToolContext extends AppToolContext {
   git: Git;
-  mode: "agent" | "ask";
+  mode: ChatMode;
+  /** Runs commands so that they can go on in the background. */
+  jobs?: Jobs;
   autoApply: boolean;
   /** Where the user is, repeated with list_files because small models lose track of it. */
   location?: string;
@@ -83,6 +89,7 @@ export function titleOf(call: ToolCall): string {
     case "write_file": return `Write ${i.path ?? ""}`;
     case "delete_file": return `Delete ${i.path ?? ""}`;
     case "run_command": return i.command ?? "Run command";
+    case "background_commands": return i.action === "list" ? "Look at background commands" : `${i.action === "stop" ? "Stop" : "Read"} background command ${i.id ?? ""}`;
     case "web_search": return `Search the web: ${i.query ?? ""}`;
     case "read_page": return `Read ${(i.url ?? "").replace(/^https?:\/\/(www\.)?/, "").slice(0, 80)}`;
     case "git_diff": return "Read git changes";
@@ -115,6 +122,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<ToolOut
   if (!tool) return fail(`There is no tool named "${call.name}"`);
   const problem = validate(call.input, tool.schema);
   if (problem) return fail(problem);
+  if (ctx.mode === "plan" && !PLAN_TOOLS.includes(call.name)) return fail("The user is in Plan mode, so nothing may be changed or run yet. Look at what you need with the reading tools, then write your plan.");
   if (ctx.mode === "ask" && (WRITES.has(call.name) || ["run_in_terminal", "open_app", "quit_app", "set", "command", "add", "remove", "pause", "resume"].includes(String(call.input.action)))) return fail("The user is in Ask mode, which is read-only. Describe the change instead, or suggest switching to Agent mode.");
   try { return await execute(call, ctx); }
   catch (error) {
@@ -257,13 +265,23 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       if (!await ctx.approveCommand(input.command, input.reason)) return { status: "denied", content: "The user declined to run this command. Do not retry it; continue without it or ask what they prefer.", summary: "Declined" };
       const pending = ctx.changes.pending().map((c) => c.path);
       const seconds = Math.min(600, Math.max(1, input.timeout_seconds ?? 120));
-      const run = await runShell(input.command, ctx.ws.root, { timeoutMs: seconds * 1000, signal: ctx.signal, onOutput: ctx.onOutput });
+      const how = { timeoutMs: seconds * 1000, signal: ctx.signal, onOutput: ctx.onOutput }, run = await (ctx.jobs?.run(input.command, how) ?? runShell(input.command, ctx.ws.root, how));
+      if ("moved" in run) return ok(`The user moved this command to the background, where it still runs as number ${run.moved}. Its result is not known yet, so do not say that it worked. Go on with what does not depend on it; background_commands shows its output, and you are told when it ends.`, `Runs in the background (${run.moved})`);
       const state = run.cancelled ? "Cancelled by the user" : run.timedOut ? `Stopped after ${seconds} seconds` : run.signal ? `Killed by ${run.signal}` : `Exit code ${run.code}`;
       const note = pending.length ? `\n[This ran without your pending edits to: ${pending.join(", ")}]` : "";
       return {
         status: run.cancelled ? "cancelled" : !run.timedOut && run.code === 0 ? "ok" : "error",
         content: `${state}${note}\n${clip(run.output) || "(no output)"}`, summary: state,
       };
+    }
+    case "background_commands": {
+      const { jobs } = ctx;
+      if (!jobs) throw new UserError("There are no background commands here");
+      if (input.action === "list") { const all = jobs.list(); return ok(all.map((j) => `${j.id}: ${j.command} (${j.state === "running" ? "still running" : j.summary})`).join("\n") || "There are none.", plural(all.length, "command")); }
+      const id = String(input.id ?? "");
+      if (input.action === "stop") { jobs.stop(id); return ok(`Command ${id} was told to stop.`, "Stopped"); }
+      const text = jobs.output(id), job = jobs.list().find((j) => j.id === id)!;
+      return ok(`${job.state === "running" ? "Still running" : job.summary}\n${clip(text) || "(no output so far)"}`, job.state === "running" ? "Still running" : job.summary);
     }
     case "web_search": {
       if (!input.query.trim()) throw new UserError("The search is empty");

@@ -12,7 +12,7 @@ const tidy = (title: string) => { const t = title.replace(/\s+/g, " ").trim(); r
 /** What may be written to disk: contents of secret files are replaced, and vendor blocks that only work in their own session are left out. */
 export function forDisk(history: Message[]): Message[] {
   return history.map((m): Message => {
-    if (m.role === "user") return { role: "user", text: m.saved ?? m.text, ...(m.own && { own: true as const }) };
+    if (m.role === "user") return { role: "user", text: m.saved ?? m.text, ...(m.own && { own: true as const }), ...(m.turn && { turn: m.turn }) };
     if (m.role === "tool") return { role: "tool", results: m.results.map(({ saved, ...r }) => ({ ...r, content: saved ?? r.content })) };
     return { role: "assistant", text: m.text, calls: m.calls };
   });
@@ -182,6 +182,11 @@ function secret(base: string): Buffer {
 }
 
 /** What one message led to, for the note in the project. */
+/** The note about messages the user took back. */
+export function takenBack(items: ChatItem[], now = new Date()): string {
+  const [head] = noteOf("", items.slice(0, 1), now).split(" · "), said = items.flatMap((i) => i.kind === "user" ? [`"${i.text.replace(/\s+/g, " ").trim().slice(0, 120)}"`] : []);
+  return `${head} · Taken back\n\nThe user took back ${said.slice(0, 5).join(", ")}${said.length > 5 ? ` and ${said.length - 5} more` : ""} and the answers. Edits from there may be undone, so the files count and not the notes about it.`;
+}
 export function noteOf(ai: string, items: ChatItem[], now = new Date()): string {
   const at = items.findLastIndex((i) => i.kind === "user"), said = items[at], one = (t: string, n: number) => { const s = t.replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
   if (said?.kind !== "user") return "";

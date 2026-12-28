@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { ChevronDown, ChevronRight, LoaderCircle, Plus, Trash2 } from "lucide-preact";
-import type { Effort, KeyState, ProviderConfig, Settings } from "../../shared/types";
+import { THEMES, type Effort, type KeyState, type ProviderConfig, type Settings } from "../../shared/types";
+import { THEME_NAMES } from "../../shared/theme";
 import { call } from "../api";
 import { savePrompt } from "../chat/commands";
 import { signal } from "@preact/signals";
@@ -125,6 +126,9 @@ export function SettingsView() {
         <Setting title="Folders outside the project" detail="AIs may read and change files in these without asking. A folder is added when you allow it for good."><div class="folders">{s.folders.map((f) => <div key={f}><code>{f}</code><IconButton small label={`Do not allow ${f} any more`} onClick={() => set({ folders: s.folders.filter((x) => x !== f) })}><Trash2 size={13} /></IconButton></div>)}{!s.folders.length && <small>None yet</small>}</div></Setting>
         <Setting title="Protected files" detail="Edits to these always wait for review. One pattern per line."><textarea class="field mono" rows={8} defaultValue={s.protectedPatterns.join("\n")} spellcheck={false} onChange={(e) => set({ protectedPatterns: e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean) })} /></Setting></>}
       {page === "Editor" && <>
+        <Setting title="Theme" detail="Colours of the whole app, also on the iPhone."><select class="field" aria-label="Theme" value={s.theme} onChange={(e) => set({ theme: e.currentTarget.value as Settings["theme"] })}>{THEMES.map((t) => <option key={t} value={t}>{THEME_NAMES[t][0]}</option>)}</select></Setting>
+        <Setting title="Suggest the next message" detail="In grey in the message box, Tab takes it. A cloud AI reads the end of the chat once more for it. With a local model it costs nothing."><Toggle label="Suggest the next message" on={s.suggestions} onChange={(v) => set({ suggestions: v })} /></Setting>
+        <Setting title="Status line" detail="A shell command of your own. What it prints is shown under the message box. Type /statusline there for ready-made ones."><input class="field mono" aria-label="Status line command" placeholder="off" value={s.statusLine} spellcheck={false} onChange={(e) => set({ statusLine: e.currentTarget.value })} /></Setting>
         <Setting title="Layout" detail="You can also switch at the top of the window."><select class="field" value={s.layout} onChange={(e) => set({ layout: e.currentTarget.value as Settings["layout"] })}><option value="ai">Chat in the middle</option><option value="code">Editor in the middle</option></select></Setting>
         <Setting title="Font size"><input class="field num" type="number" min={8} max={32} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.currentTarget.value) || 13 })} /></Setting>
         <Setting title="Tab size" detail="Used when a file's own indentation cannot be detected."><input class="field num" type="number" min={1} max={8} value={s.tabSize} onChange={(e) => set({ tabSize: Number(e.currentTarget.value) || 2 })} /></Setting>

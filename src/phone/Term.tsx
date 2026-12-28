@@ -3,11 +3,12 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CornerDownLeft } from "lucide-preact";
 import type { ComponentChildren } from "preact";
+import { colorsNow, look } from "../shared/theme";
 import { listen, type Stream } from "./stream";
 import { PhotoButton } from "./PhotoButton";
 import { attempt, call, currentProject } from "./store";
 
-const theme = {
+const THEME = {
   background: "#000000", foreground: "#d0d0dc", cursor: "#a78bfa", cursorAccent: "#000000", selectionBackground: "#6d4bd066",
   black: "#1a1a22", red: "#f0717a", green: "#7fd08c", yellow: "#e5c07b", blue: "#7aa2f7", magenta: "#b794f6", cyan: "#6cc7dc", white: "#d0d0dc",
   brightBlack: "#62627a", brightRed: "#ff8f97", brightGreen: "#9fe3aa", brightYellow: "#f3d79b", brightBlue: "#9dbcff", brightMagenta: "#cdb2ff", brightCyan: "#94def0", brightWhite: "#ffffff",
@@ -19,7 +20,7 @@ export function Term({ id, hint, claude }: { id: string; hint: string; claude?: 
   const host = useRef<HTMLDivElement>(null), [text, setText] = useState(""), [closed, setClosed] = useState(false);
   useEffect(() => {
     const el = host.current!; let source: Stream | null = null, size = "", wait = 0, again = 0;
-    const term = new Terminal({ theme, fontFamily: '"JetBrains Mono Variable", ui-monospace, Menlo, monospace', fontSize: 12, lineHeight: 1.2, scrollback: 5000, disableStdin: true, cursorBlink: false }), fit = new FitAddon();
+    const term = new Terminal({ theme: colorsNow(THEME), minimumContrastRatio: look.value.light ? 4.5 : 1, fontFamily: '"JetBrains Mono Variable", ui-monospace, Menlo, monospace', fontSize: 12, lineHeight: 1.2, scrollback: 5000, disableStdin: true, cursorBlink: false }), fit = new FitAddon();
     term.loadAddon(fit); term.open(el);
     const join = () => {
       fit.fit();

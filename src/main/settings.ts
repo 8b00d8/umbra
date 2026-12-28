@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { KeyState, ProviderConfig, Settings } from "../shared/types";
+import { THEMES, type KeyState, type ProviderConfig, type Settings, type ThemeName } from "../shared/types";
 import { UserError } from "./errors";
 
 export const DEFAULTS: Settings = {
@@ -38,6 +38,9 @@ export const DEFAULTS: Settings = {
     { name: "check", text: "Check your last answer for mistakes. Correct anything that is wrong and say what you changed." },
     { name: "page", text: "Create a one-page website and show it to me. It is about: " },
   ],
+  theme: "dark",
+  statusLine: "",
+  suggestions: true,
   quickKey: true,
   recents: [],
 };
@@ -103,6 +106,10 @@ function pick(input: Record<string, any>): Partial<Settings> {
       out[key] = value.filter((p: any) => typeof p === "string" && path.isAbsolute(p)).slice(0, 200);
     } else if (key === "news") {
       out[key] = value === "own" ? value : "";
+    } else if (key === "theme") {
+      out[key] = THEMES.includes(value as ThemeName) ? value : "dark";
+    } else if (key === "statusLine") {
+      out[key] = value.trim().slice(0, 2000);
     } else if (key === "layout") {
       out[key] = value === "code" ? "code" : "ai";
     } else out[key] = value;

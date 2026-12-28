@@ -21,7 +21,7 @@ async function start() {
   const app: any = {
     project: { ws: { root: "/known", info: { name: "known" } }, chats: { list: () => [] }, agent: { busy: true }, changes: { list: () => [] } }, ready: Promise.resolve(), settings, plan: [], asking: new Map([["q", { id: "q", kind: "command", detail: "rm x" }]]),
     terminals: { list: () => [{ id: "t1", kind: "shell", title: "zsh" }], log: (id: string) => id === "t1" ? log : null, resize: () => {}, held: new Map() },
-    view: () => ({ meta: null, items: [{ kind: "text", text: "hi" }] }), groupView: () => ({ meta: null, rounds: [], busy: false }), tell: () => {}, handlers: new Proxy({}, { get: (_t, k) => handler(String(k)) }),
+    view: () => ({ meta: null, items: [{ kind: "text", text: "hi" }] }), groupView: () => ({ meta: null, rounds: [], busy: false }), jobs: () => ({ waiting: false, jobs: [] }), tell: () => {}, handlers: new Proxy({}, { get: (_t, k) => handler(String(k)) }),
   };
   const main: any = { active: app, tabs: [{ root: "/known", space: app }], settings, keys: { get: () => "sk-very-secret" }, list: () => [{ root: "/known", name: "known", state: "idle" }], share: () => {}, spaceOf: () => app, updates: { state: () => ({ now: "1.0.0", version: null, step: "idle" }), receive: async (n: string, size: number) => { calls.push(["receive", n, size]); return 0; }, add: async (at: number, d: Buffer) => { calls.push(["add", at, String(d)]); return at + d.length; } }, updateFromAfar: (v: string) => { calls.push(["update", v]); throw new Error("2 edits wait"); } };
   const { default: fs } = await import("node:fs");

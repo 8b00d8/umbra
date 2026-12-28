@@ -112,6 +112,11 @@ export interface Settings {
   profiles: Record<string, AiProfile>;
   /** Texts the user reuses, offered after typing "/". */
   prompts: SavedPrompt[];
+  theme: ThemeName;
+  /** The user's own shell command, whose output is shown under the message box. Empty for none. */
+  statusLine: string;
+  /** The next message is suggested in grey. */
+  suggestions: boolean;
   /** A key that brings Umbra to the front from any app. */
   quickKey: boolean;
   recents: string[];
@@ -142,7 +147,12 @@ export interface ChatHit { meta: ChatMeta; /** The words around the match, or em
 export type KeyState = "none" | "stored" | "session" | "environment";
 
 // ---- AI --------------------------------------------------------------------
-export type ChatMode = "agent" | "ask";
+/** "plan": it looks around and proposes a plan, and changes nothing until the user agrees. */
+export type ChatMode = "agent" | "ask" | "plan";
+/** A command that goes on while the AI does something else. */
+export interface JobInfo { id: string; command: string; state: "running" | "done" | "failed" | "stopped"; since: number; ms?: number; summary: string }
+export const THEMES = ["dark", "light", "dark-colorblind", "light-colorblind", "auto"] as const;
+export type ThemeName = (typeof THEMES)[number];
 export interface Attachment { path: string; startLine?: number; endLine?: number; text?: string }
 export interface ChatRequest {
   text: string;
@@ -152,6 +162,8 @@ export interface ChatRequest {
   problems?: string[];
   /** What the user says the message is about, after it was understood wrongly. */
   intent?: Intent;
+  /** How the message is shown, when it has long pasted text in it. */
+  shown?: string;
   /** Marks this message, so that the edits made after it can be undone together. */
   turn?: string;
 }
@@ -176,7 +188,7 @@ export interface ChangeContent { change: Change; before: string; after: string }
 export type ApprovalDecision = "allow" | "allow-session" | "apply-and-allow" | "deny";
 export interface Approval {
   id: string;
-  kind: "command" | "read-secret" | "ask-ai" | "folder" | "task";
+  kind: "command" | "read-secret" | "ask-ai" | "folder" | "task" | "plan";
   /** ask-ai: who is asked. */
   target?: string;
   detail: string;
@@ -199,6 +211,8 @@ export type AgentEvent =
   | { type: "plan"; steps: PlanStep[] }
   | { type: "approval"; approval: Approval }
   | { type: "approval-closed"; id: string }
+  /** The user agreed to a plan, so the AI may work now. */
+  | { type: "mode"; mode: ChatMode }
   /** `room` is how much a local model can hold. */
   | { type: "usage"; input: number; output: number; room?: number }
   /** `ms` is how long the AI worked on the message. */
@@ -206,7 +220,7 @@ export type AgentEvent =
 
 /** One entry of a visible conversation. */
 export type ChatItem =
-  | { kind: "user"; text: string; attachments: Attachment[]; turn?: string; understood?: Understood }
+  | { kind: "user"; text: string; attachments: Attachment[]; turn?: string; understood?: Understood; /** See ChatRequest. */ shown?: string; /** When it was sent, and to which model. */ at?: number; model?: string }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; at?: number; ms?: number }
   | { kind: "notice"; text: string }

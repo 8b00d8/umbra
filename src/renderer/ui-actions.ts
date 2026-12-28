@@ -1,3 +1,4 @@
+import { THEMES } from "../shared/types";
 import type { UiAction } from "../shared/types";
 import { call, on } from "./api";
 import { messages, ownOrigin, previewFile, previewUrl, url } from "./panels/preview-store";
@@ -84,8 +85,10 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
       return `Ran "${cmd.label}".`;
     }
     case "set": {
+      const theme = /^\s*theme\s*(?:=|:|to|\s)\s*([\w-]+)\s*$/i.exec(target)?.[1]?.toLowerCase();
+      if (theme) { const to = THEMES.find((t) => t === theme); if (!to) throw new Error(`The themes are ${THEMES.join(", ")}`); await updateSettings({ theme: to }); return `The theme is ${to} now.`; }
       const [, name = "", value = ""] = /^\s*(\w+)\s*(?:=|:|to|\s)\s*(\w+)\s*$/.exec(target) ?? [], option = (["fontSize", "tabSize", "wordWrap", "minimap"] as const).find((o) => o.toLowerCase() === name.toLowerCase());
-      if (!option) throw new Error("Only fontSize, tabSize, wordWrap and minimap can be set, such as fontSize=16. The user changes everything else in Settings.");
+      if (!option) throw new Error("Only theme, fontSize, tabSize, wordWrap and minimap can be set, such as fontSize=16 or theme=light. The user changes everything else in Settings.");
       const number = option === "fontSize" || option === "tabSize";
       if (number ? !/^\d+$/.test(value) : !/^(true|false|on|off)$/i.test(value)) throw new Error(`${option} needs ${number ? "a number" : "true or false"}`);
       if (!await updateSettings({ [option]: number ? Number(value) : /^(true|on)$/i.test(value) })) throw new Error("The setting could not be changed");

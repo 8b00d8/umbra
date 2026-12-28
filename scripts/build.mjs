@@ -1,11 +1,20 @@
-import { build } from "esbuild";
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { build, transformSync } from "esbuild";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const production = process.argv.includes("--production");
 const root = join(import.meta.dirname, "..");
-const common = { bundle: true, minify: production, sourcemap: production ? false : "linked", logLevel: "warning", absWorkingDir: root };
-const node = { ...common, platform: "node", target: "node22", format: "cjs", external: ["electron", "node-pty"] };
+// The style sheets hold the dark theme. Every colour in them gets a name, and the other themes give these names other values.
+const { shift, LIGHT_AI } = await import(`data:text/javascript,${encodeURIComponent(transformSync(readFileSync(join(root, "src/shared/colors.ts"), "utf8"), { loader: "ts", format: "esm" }).code)}`);
+const themes = { name: "themes", setup(b) {
+  b.onLoad({ filter: /[\\/]src[\\/].*\.css$/ }, ({ path }) => {
+    const colors = new Set(), css = readFileSync(path, "utf8").replace(/#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})\b(?=[^{}]*\})/gi, (c) => { colors.add(c.toLowerCase()); return `var(--c${c.slice(1).toLowerCase()}, ${c})`; }).replace(/var\(--ai\b/g, "var(--tint");
+    const theme = (name, light, blind) => `:root[data-theme="${name}"]{${[...colors].map((c) => `--c${c.slice(1)}:${shift(c, light, blind)}`).join(";")}}`;
+    return { loader: "css", contents: `${css}\n[style*="--ai:"]{--tint:color-mix(in oklab, var(--ai) var(--ai-part, 100%), black)}\n:root[data-theme^="light"]{--ai-part:${LIGHT_AI}%}\n${theme("light", true, false)}\n${theme("dark-colorblind", false, true)}\n${theme("light-colorblind", true, true)}` };
+  });
+} };
+const common = { bundle: true, minify: production, sourcemap: production ? false : "linked", logLevel: "warning", absWorkingDir: root, plugins: [themes] };
+const node = { ...common, plugins: [], platform: "node", target: "node22", format: "cjs", external: ["electron", "node-pty"] };
 
 if (process.argv.includes("--tests")) {
   rmSync(join(root, "dist-test"), { recursive: true, force: true });
