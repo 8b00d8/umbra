@@ -14,10 +14,11 @@
     "identity": "-",
     "hardenedRuntime": false,
     "gatekeeperAssess": false,
-    "minimumSystemVersion": "13.0",
+    "minimumSystemVersion": "14.0",
+    "extraResources": [{ "from": "build/engine-mac", "to": "engine" }],
     "darkModeSupport": true,
     "files": ["dist/**", "package.json", "THIRD-PARTY.md", "licenses/**", "!node_modules/node-pty/build", "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}"],
     "extendInfo": { "NSDownloadsFolderUsageDescription": "Umbra looks here for new versions of itself.", "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.folder"] }] }
   },
-  "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"] }
+  "linux": { "target": "dir", "icon": "build/icon.png", "category": "Development", "files": ["!node_modules/node-pty/prebuilds"], "extraResources": [{ "from": "build/engine-linux", "to": "engine" }] }
 }

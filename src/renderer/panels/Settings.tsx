@@ -10,6 +10,7 @@ import { keyStates, personaOf, refreshKeys, statusOf } from "../ais";
 import { enterAi } from "../chat/store";
 import { chooseModel, isLocal, loadModels, modelLists } from "../chat/models";
 import { settings, updateSettings } from "../state";
+import { ModelsPage } from "./ModelsPage";
 import { PhonePage } from "./PhonePage";
 import { Avatar } from "../ui/Avatar";
 import { install, update } from "../ui/Update";
@@ -48,13 +49,14 @@ function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: Provi
         {custom && <IconButton small label={`Remove ${p.name}`} onClick={() => void confirm(`Remove ${p.name}?`, "Its saved API key is deleted too.", "Remove", true).then((yes) => yes && attempt(async () => { await call("keys:clear", p.id); await updateSettings({ providers: s.providers.filter((x) => x.id !== p.id) }); refresh(); await enterAi(settings.value!.activeProvider); }))}><Trash2 size={13} /></IconButton>}</header>
       {open && <div class="provider-body">
         {custom && <label>Name<input class="field" value={p.name} onChange={(e) => void change({ name: e.currentTarget.value || p.name })} /></label>}
-        {(p.kind === "openai" || custom) && <label>Address<input class="field mono" value={p.baseUrl} spellcheck={false} onChange={(e) => void change({ baseUrl: e.currentTarget.value.trim() }).then(refresh)} /></label>}
-        <label><span class="label-row">API key<small>{local && keyState === "none" ? "Not needed" : KEY_TEXT[keyState]}</small></span>
+        {p.id === "umbra" && <p class="lead">Models inside Umbra. <button class="link" onClick={() => { settingsPage.value = "Models"; }}>Move models in or download one</button></p>}
+        {(p.kind === "openai" || custom) && p.id !== "umbra" && <label>Address<input class="field mono" value={p.baseUrl} spellcheck={false} onChange={(e) => void change({ baseUrl: e.currentTarget.value.trim() }).then(refresh)} /></label>}
+        {p.id !== "umbra" && <label><span class="label-row">API key<small>{local && keyState === "none" ? "Not needed" : KEY_TEXT[keyState]}</small></span>
           <form class="row" onSubmit={(e) => { e.preventDefault(); void work("key", async () => { const r = await call("keys:set", p.id, key); setKey(""); refresh(); toast(r === "stored" ? "Key saved" : "Key kept until you quit", "ok"); }); }}>
             <input class="field mono" type="password" value={key} autocomplete="off" placeholder={keyState === "none" ? "Paste your key" : "••••••••••••  Paste a new key to replace it"} onInput={(e) => setKey(e.currentTarget.value)} />
             <button class="btn" disabled={!key.trim()}>Save key</button>
             {(keyState === "stored" || keyState === "session") && <button type="button" class="btn" onClick={() => void work("key", async () => { await call("keys:clear", p.id); refresh(); toast("Key removed", "ok"); })}>Remove</button>}
-          </form></label>
+          </form></label>}
         <label>Model
           <div class="row"><input class="field mono" list={`models-${p.id}`} value={p.model} spellcheck={false} placeholder="Model name" onChange={(e) => void change({ model: e.currentTarget.value.trim() })} /><datalist id={`models-${p.id}`}>{models.map((m) => <option value={m.id} />)}</datalist>
             <button class="btn" disabled={!!busy} onClick={() => void work("models", async () => { const list = await loadModels(p.id); if (list.error) throw new Error(list.error); toast(list.models.length ? `${list.models.length} ${list.models.length === 1 ? "model" : "models"} found` : `${p.name} listed no models`, "ok"); })}>{busy === "models" && <LoaderCircle size={13} class="spin" />}{local ? "Refresh" : "Load models"}</button></div>
@@ -81,7 +83,7 @@ function Updates() {
     {u.version ? <button class="btn primary" disabled={u.step !== "idle"} onClick={install}>{u.step === "idle" ? "Update and restart" : "Updating…"}</button> : <><button class="btn" onClick={() => void attempt(async () => { if (!(await call("update:look")).version) toast("No newer Umbra in Downloads"); })}>Look now</button> <button class="btn" onClick={() => void attempt(() => call("update:choose"))}>Choose file…</button></>}</Setting>;
 }
 
-const PAGES = ["AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
+const PAGES = ["Models", "AI providers", "Prompts", "Permissions", "Editor", "iPhone", "About"] as const;
 export const settingsPage = signal<(typeof PAGES)[number]>("AI providers");
 
 export function SettingsView() {
@@ -99,6 +101,7 @@ export function SettingsView() {
     <div class="settings"><div class="settings-inner">
       <h1>Settings</h1>
       <nav class="pages" role="tablist" aria-label="Settings sections">{PAGES.map((x) => <button key={x} role="tab" aria-selected={x === page} class={x === page ? "active" : ""} onClick={() => { settingsPage.value = x; }}>{x}</button>)}</nav>
+      {page === "Models" && <ModelsPage />}
       {page === "AI providers" && <>
         <p class="lead">{secure ? "API keys are encrypted by your operating system and sent only to their provider." : "Secure storage is not available on this computer, so API keys are kept in memory and forgotten when you quit."} Messages, and files an AI reads, go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.</p>
         <div class="providers">{s.providers.map((p) => <ProviderCard key={p.id} p={p} active={p.id === s.activeProvider} open={p.id === opened} toggle={() => setOpened(opened === p.id ? "" : p.id)} keyState={keyStates.value[p.id] ?? "none"} refresh={refresh} />)}</div>

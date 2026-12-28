@@ -5,6 +5,7 @@ import { UserError } from "./errors";
 
 export const DEFAULTS: Settings = {
   providers: [
+    { id: "umbra", name: "Umbra (local)", kind: "openai", baseUrl: "http://127.0.0.1:11435/v1", model: "", effort: "medium" },
     { id: "anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "", model: "claude-opus-5-6", effort: "medium" },
     { id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", model: "", effort: "medium" },
     { id: "gemini", name: "Google Gemini", kind: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "", effort: "medium" },
@@ -19,6 +20,7 @@ export const DEFAULTS: Settings = {
   guide: true,
   web: true,
   narrate: true,
+  ownOnly: false,
   openProjects: [],
   protectedPatterns: [".env*", "*.pem", "*.key", "package.json", "*lock*", "Package.swift", "*.xcodeproj/**", "Dockerfile", ".github/**", "tsconfig*.json", "pyproject.toml", "Cargo.toml"],
   inlineCompletions: false,
@@ -38,6 +40,9 @@ export const DEFAULTS: Settings = {
   recents: [],
 };
 
+/** Apps that Umbra can use for local models besides its own. */
+export const OTHER_APPS = ["ollama", "lmstudio"];
+
 function writeJson(file: string, value: unknown, mode = 0o600) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file + ".tmp", JSON.stringify(value, null, 2), { mode });
@@ -53,7 +58,7 @@ export class SettingsStore {
     // Settings from before the app could judge commands: the old default asked about everything.
     if (saved.smartCommands === undefined) this.data.editMode = "auto";
     // Presets added in later versions appear for existing users.
-    for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id)) this.data.providers.push({ ...p });
+    for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id) && !(this.data.ownOnly && OTHER_APPS.includes(p.id))) { if (p.id === "umbra") this.data.providers.unshift({ ...p }); else this.data.providers.push({ ...p }); }
   }
   get(): Settings { return structuredClone(this.data); }
   set(patch: Partial<Settings>): Settings {

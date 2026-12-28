@@ -99,6 +99,13 @@ export class ChatStore {
     renameSync(tmp, file);
   }
   list(): ChatMeta[] { return [...this.index].sort((a, b) => b.updated - a.updated); }
+  /** Chats with AIs that are no longer used go on with another one. */
+  adopt(from: string[], to: string): void {
+    const mine = this.index.filter((c) => from.includes(c.provider));
+    if (!mine.length) return;
+    for (const c of mine) c.provider = to;
+    this.write("index.json", this.index);
+  }
   /** The chat to open by itself. One that did not come from this Umbra waits in the list until the user opens it. */
   latest(provider: string): ChatMeta | undefined { return this.list().find((c) => c.provider === provider && this.mine(c.id)); }
   create(provider: string, title: string): Chat {

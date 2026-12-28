@@ -1,3 +1,4 @@
+import type { ProviderConfig } from "../../shared/types";
 import { UserError } from "../errors";
 import { OpenAIProvider, findCalls, maybeCall, showable, withoutCalls } from "./openai";
 import { LOCAL_CONTEXT as WANTED_CONTEXT, thinksNow } from "./pace";
@@ -12,6 +13,12 @@ const KEEP = "30m";
  * 4096 tokens: Ollama would then silently drop the start of the conversation, instructions included.
  */
 export class OllamaProvider extends OpenAIProvider {
+  constructor(config: ProviderConfig, key: string | null, private own?: () => Promise<string>) { super(config, key); }
+  /** Umbra's own engine runs only when it is needed. */
+  protected override async request(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+    if (this.own) this.config = { ...this.config, baseUrl: `${await this.own()}/v1` };
+    return super.request(path, body, signal);
+  }
   private context: { model: string; size: number; thinks: unknown[] | null } | null = null;
 
   private async facts(model: string, signal: AbortSignal): Promise<{ size: number; thinks: unknown[] | null }> {

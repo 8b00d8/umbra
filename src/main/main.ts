@@ -13,6 +13,7 @@ import { APP_TOOLS, runAppTool } from "./ai/app-tools";
 import { ChangeStore } from "./ai/changes";
 import { ChatStore, noteOf, type Chat } from "./ai/chats";
 import { createProvider } from "./ai/provider";
+import { Models } from "./models";
 import { isRisky, isSafe } from "./ai/safety";
 import { ASK_AI, validate } from "./ai/tools";
 import { ClaudeCodeLink, findClaude } from "./claude-code";
@@ -25,7 +26,7 @@ import { buildMenu } from "./menu";
 import { PreviewServer } from "./preview";
 import { Share } from "./share";
 import { Guide } from "./ai/guide";
-import { KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
+import { OTHER_APPS, DEFAULTS, KeyStore, SettingsStore, isLocal, type Cipher } from "./settings";
 import { Terminals } from "./terminal";
 import { UiBridge } from "./ui-bridge";
 import { watchFolder } from "./watcher";
@@ -78,6 +79,25 @@ export class Main {
     changed: (state) => { for (const { space } of this.tabs) space?.tell("update:changed", state); },
     quit: () => setImmediate(() => app.quit()), // after the reply to the button
   });
+  /** Umbra's own local models. */
+  readonly models = new Models({
+    engine: app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(app.getAppPath(), "build", process.platform === "darwin" ? "engine-mac" : "engine-linux"), data: app.getPath("userData"), home: app.getPath("home"), memory: os.totalmem(),
+    changed: (jobs) => { for (const { space } of this.tabs) space?.tell("models:changed", jobs); },
+  });
+  /** Only Umbra's own local models, or LM Studio and Ollama as well. Their chats and preferences go on with Umbra's own. */
+  onlyOwn(on: boolean): void {
+    const now = this.settings.get(), gone = (id: string) => OTHER_APPS.includes(id);
+    if (on && this.tabs.some((t) => t.space && gone(t.space.ai) && (t.space.project?.agent.busy || t.space.project?.team.busy))) throw new UserError("An AI is still working. Try again when it is done.");
+    const profiles = { ...now.profiles }, old = OTHER_APPS.map((id) => profiles[id]).find((p) => p?.instructions || p?.memory);
+    if (on && old && !profiles.umbra?.instructions && !profiles.umbra?.memory) profiles.umbra = old;
+    this.settings.set({ ownOnly: on, profiles, providers: on ? now.providers.filter((p) => !gone(p.id)) : [...now.providers.filter((p) => !gone(p.id)), ...DEFAULTS.providers.filter((p) => gone(p.id))],
+      ...(on && { openProjects: now.openProjects.map((o) => gone(o.ai) ? { ...o, ai: "umbra" } : o), ...(gone(now.activeProvider) && { activeProvider: "umbra" }) }) });
+    for (const { space } of this.tabs) if (space) {
+      if (on && gone(space.ai)) space.ai = "umbra";
+      if (on && space.project) { space.project.chats.adopt(OTHER_APPS, "umbra"); if (space.project.chat && gone(space.project.chat.meta.provider)) space.project.chat.meta.provider = "umbra"; space.emit("chats:changed", space.project.chats.list()); }
+      space.emit("settings:changed", space.settings.get());
+    }
+  }
   /** The user wants to stay after all. */
   private stay(): void { quitting = false; this.updates.cancel(); }
 
@@ -409,7 +429,7 @@ export class App {
 
   provider(id?: string) {
     const config = this.settings.provider(id);
-    return createProvider(config, this.keys.get(config));
+    return createProvider(config, this.keys.get(config), () => this.main.models.ready());
   }
 
   open(folder: string): Workspace {
@@ -425,10 +445,11 @@ export class App {
     });
     const identity = (id?: string) => {
       const p = this.settings.provider(id), profile = this.settings.get().profiles[p.id];
-      const name = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.model ? `${p.model} (through ${p.name.replace(" (local)", "")})` : p.name;
+      const name = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.id === "umbra" && p.model ? `Umbra (the local model ${p.model.split("/").pop()!.split(":")[0]})` : p.model ? `${p.model} (through ${p.name.replace(" (local)", "")})` : p.name;
       return { name, instructions: profile?.instructions ?? "", memory: profile?.memory ?? "" };
     };
     const chats = new ChatStore(path.join(app.getPath("userData"), "chats"), ws.root);
+    if (this.settings.get().ownOnly) chats.adopt(OTHER_APPS, "umbra");
     const team = new Team({
       providers: () => this.settings.get().providers, isLocal, hasKey: (p) => this.keys.get(p) !== null, provider: (id) => this.provider(id), claude: findClaude, root: () => ws.root, chats: () => chats,
       agent: (id, emit) => new Agent({
@@ -497,7 +518,7 @@ else {
   app.on("second-instance", () => { if (main?.window) { main.window.restore(); main.window.focus(); } });
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (process.platform !== "darwin" || quitting) app.quit(); });
-  app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
+  app.on("will-quit", () => { main?.remote.stop(); main?.sharing.stop(); main?.models.stop(); globalShortcut.unregisterAll(); main?.dispose(); main?.updates.stop();
     const next = main?.updates.swap(); if (next) app.relaunch({ execPath: next, args: [] }); });
   void app.whenReady().then(start);
 }

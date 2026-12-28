@@ -4,7 +4,7 @@ import { UserError, messageOf } from "../errors";
 
 export interface Hit { title: string; url: string; snippet: string }
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-const HEADERS = { "user-agent": "Mozilla/5.0 (compatible; Umbra/0.13)", "accept-language": "en,*;q=0.5" };
+const HEADERS = { "user-agent": "Mozilla/5.0 (compatible; Umbra/0.14)", "accept-language": "en,*;q=0.5" };
 const MAX_BYTES = 3_000_000;
 
 /** Addresses inside the user's own network must never be reached because of something a web page said. */

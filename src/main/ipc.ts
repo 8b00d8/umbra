@@ -115,7 +115,17 @@ export function handlersFor(app: App): Handlers {
     },
     "ai:cancel": () => project().agent.cancel(),
     "ai:approve": (id, decision) => app.decide(id, decision),
-    "ai:models": (id) => app.provider(id).models(),
+    "ai:models": async (id) => id === "umbra" && !await app.main.models.any() ? [] : app.provider(id).models(),
+    "models:list": async () => await app.main.models.any() ? app.main.models.list() : [],
+    "models:found": () => app.main.models.found(),
+    "models:bring": (id) => app.main.models.bring(id),
+    "models:search": (source, query) => app.main.models.search(source, query),
+    "models:sizes": (source, id) => app.main.models.sizes(source, id),
+    "models:download": (name) => app.main.models.download(name),
+    "models:cancel": (name) => app.main.models.cancel(name),
+    "models:remove": (name) => app.main.models.remove(name),
+    "models:only": (on) => app.main.onlyOwn(on),
+    "models:jobs": () => app.main.models.current(),
     "ai:test": async (id) => (await app.provider(id).complete("Reply with the single word OK.", "Connection test", AbortSignal.timeout(60000))).trim().slice(0, 100),
     "ai:complete": async (p, before, after) => {
       completion?.abort();

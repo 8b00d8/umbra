@@ -69,12 +69,21 @@ export interface ProviderConfig {
 }
 export type Think = "auto" | "always" | "never";
 export interface AiProfile { instructions: string; memory: string }
+/** A model that is in Umbra. `fits`: whether this computer has the memory for it. */
+export interface OwnModel { name: string; size: number; parameters: string; quality: string; loaded: boolean; fits: "yes" | "tight" | "no" }
+/** A model of another app that can move in. */
+export interface FoundModel { id: string; from: "LM Studio" | "Ollama"; name: string; size: number; /** Why it cannot. */ problem?: string; /** What to search for instead. */ look?: string }
+export interface ModelHit { source: "ollama" | "huggingface"; id: string; about: string; tags: string[]; downloads: string }
+export interface ModelSize { name: string; label: string; size: number; fits: OwnModel["fits"]; /** The largest that this computer holds easily. */ best?: boolean }
+export interface ModelJob { name: string; kind: "move" | "download"; done: number; total: number; step: string; error?: string }
 export interface ModelInfo { id: string; /** In memory and ready to answer. Only local servers report it. */ loaded?: boolean }
 export interface Settings {
   providers: ProviderConfig[];
   activeProvider: string;
   /** "review": every edit waits for approval. "auto": only protected files wait. */
   editMode: "review" | "auto";
+  /** Local models run in Umbra alone; LM Studio and Ollama are not used. */
+  ownOnly: boolean;
   /** Harmless commands run without asking. The rest always asks. */
   smartCommands: boolean;
   /** Commands run without asking, except those that could do damage that cannot be undone. */

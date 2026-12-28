@@ -6,7 +6,7 @@ import { useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { version } from "../../package.json";
 import { CLAUDE_CODE, personaOf, refreshKeys, statusOf } from "./ais";
-import { Bot, ChevronLeft, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Settings2, SquareTerminal, X } from "lucide-preact";
+import { Bot, ChevronLeft, Files, Folder, FolderOpen, GitBranch, Globe, MessagesSquare, PanelLeft, PanelRight, Plus, Search, Cpu, Settings2, SquareTerminal, X } from "lucide-preact";
 import { call, isMac, keys, on } from "./api";
 import { openFolder, openHome, run } from "./commands";
 import "./ui-actions";
@@ -31,6 +31,7 @@ import { loadProjects, projects } from "./projects";
 import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 import { Avatar, TogetherMark } from "./ui/Avatar";
 import { loadUpdate, UpdateCard } from "./ui/Update";
+import { MoveCard } from "./panels/ModelsPage";
 import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
 import { Palette } from "./ui/Palette";
 import { palette } from "./ui/palette-state";
@@ -106,6 +107,7 @@ function SideNav() {
       <button class={view === "explorer" ? "active" : ""} title={keys("Mod+Shift+E")} onClick={() => go("explorer")}><Files size={15} />Files</button>
       <button class={view === "search" ? "active" : ""} title={keys("Mod+Shift+F")} onClick={() => go("search")}><Search size={15} />Search</button>
       <button class={view === "git" ? "active" : ""} title={keys("Mod+Shift+G")} onClick={() => go("git")}><GitBranch size={15} />Changes{count > 0 && <small>{count}</small>}</button>
+      <button onClick={() => run("models.open")}><Cpu size={15} />Models</button>
       <button title={keys("Mod+,")} onClick={() => run("settings.open")}><Settings2 size={15} />Settings</button>
     </nav>
   );
@@ -192,7 +194,7 @@ function Shell() {
       </div>}
       {ws && !ai && <StatusBar />}
       {palette.value && <Palette key={palette.value} />}
-      <Overlays /><UpdateCard />
+      <Overlays /><UpdateCard /><MoveCard />
     </div>
   );
 }

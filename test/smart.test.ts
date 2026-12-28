@@ -184,7 +184,7 @@ test("thinking: when it is needed, always or never; older settings carry over", 
   assert.deepEqual([undefined, "auto", "always", "never"].map((t) => [thinksNow(p(t), r("none")), thinksNow(p(t), r()), thinksNow(p(t), r("hard"))]), [[false, false, true], [false, false, true], [false, true, true], [false, false, false]]);
   const file = path.join(tempDir(), "settings.json");
   writeFileSync(file, JSON.stringify({ providers: [{ ...p(true), id: "a" }, { ...p(false), id: "b" }, { ...p("never"), id: "c" }] }));
-  assert.deepEqual(new SettingsStore(file).get().providers.slice(0, 3).map((x) => x.think), ["always", undefined, "never"]);
+  assert.deepEqual(new SettingsStore(file).get().providers.filter((x) => x.id.length === 1).map((x) => x.think), ["always", undefined, "never"]);
 });
 test("Ollama: a model is asked to think only in ways it can, and keeps its thoughts while it works", async () => {
   const run = async (values: unknown[], text: string, think?: "always" | "never") => {

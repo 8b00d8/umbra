@@ -72,6 +72,18 @@ export interface Api {
   "ai:cancel"(): void;
   "ai:approve"(id: string, decision: T.ApprovalDecision): void;
   "ai:models"(provider: string): T.ModelInfo[];
+  "models:list"(): T.OwnModel[];
+  "models:found"(): T.FoundModel[];
+  /** Moves a model of LM Studio or Ollama into Umbra and returns its name here. */
+  "models:bring"(id: string): string;
+  "models:search"(source: T.ModelHit["source"], query: string): T.ModelHit[];
+  "models:sizes"(source: T.ModelHit["source"], id: string): T.ModelSize[];
+  "models:download"(name: string): string;
+  "models:cancel"(name: string): void;
+  "models:remove"(name: string): void;
+  "models:jobs"(): T.ModelJob[];
+  /** Stops using LM Studio and Ollama, or uses them again. */
+  "models:only"(on: boolean): void;
   /** Loads the local model in use into memory, so that the first answer comes fast. */
   "ai:warm"(): void;
   "ai:test"(provider: string): string;
@@ -131,7 +143,7 @@ export const CHANNELS: Channel[] = [
   "term:create", "term:write", "term:resize", "term:busy", "term:kill",
   "preview:start", "preview:external", "guide:learned", "guide:forget", "share:state", "share:stop",
   "settings:get", "settings:set", "keys:state", "keys:set", "keys:clear", "keys:secure",
-  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "ai:warm", "ai:test", "ai:complete",
+  "ai:send", "ai:continue", "ai:cancel", "ai:approve", "ai:models", "models:list", "models:found", "models:bring", "models:search", "models:sizes", "models:download", "models:cancel", "models:remove", "models:jobs", "models:only", "ai:warm", "ai:test", "ai:complete",
   "chats:list", "chats:enter", "chats:open", "chats:new", "chats:delete", "chats:rename", "chats:export", "chats:search", "app:quickKey", "group:get", "group:ask", "group:combine", "group:cancel", "group:open", "group:continue", "ui:result", "claude:status", "claude:start",
   "changes:list", "changes:content", "changes:apply", "changes:reject", "changes:undo",
   "remote:status", "remote:set", "remote:code", "remote:remove", "remote:site",
@@ -165,6 +177,7 @@ export interface Events {
   "term:held": { id: string; cols: number; rows: number } | { id: string; cols: null };
   "remote:changed": RemoteStatus;
   "update:changed": T.UpdateState;
+  "models:changed": T.ModelJob[];
   "share:changed": T.ShareState | null;
   "ws:changed": T.Workspace | null;
   "menu": string;
@@ -173,7 +186,7 @@ export interface Events {
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

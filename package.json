@@ -1,7 +1,7 @@
 {
   "name": "umbra",
   "productName": "Umbra",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "A dark, AI-native code editor",
   "author": "Umbra",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build.mjs --tests && node --test dist-test/*.test.cjs",
     "test:e2e": "npm run build && node test/e2e.mjs",
-    "package:mac": "node scripts/build.mjs --production && electron-builder --mac --arm64",
+    "package:mac": "node scripts/get-engine.mjs mac && node scripts/build.mjs --production && electron-builder --mac --arm64",
     "package:dir": "node scripts/build.mjs --production && electron-builder --dir"
   },
   "dependencies": {

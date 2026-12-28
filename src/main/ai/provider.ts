@@ -57,6 +57,7 @@ export interface Provider {
   room?(signal: AbortSignal): Promise<number | null>;
 }
 
-export function createProvider(config: ProviderConfig, key: string | null): Provider {
-  return config.kind === "anthropic" ? new AnthropicProvider(config, key) : config.id === "ollama" ? new OllamaProvider(config, key) : new OpenAIProvider(config, key);
+/** `own`: starts Umbra's own engine and gives its address. */
+export function createProvider(config: ProviderConfig, key: string | null, own?: () => Promise<string>): Provider {
+  return config.kind === "anthropic" ? new AnthropicProvider(config, key) : config.id === "ollama" || config.id === "umbra" ? new OllamaProvider(config, key, config.id === "umbra" ? own : undefined) : new OpenAIProvider(config, key);
 }

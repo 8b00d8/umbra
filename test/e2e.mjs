@@ -437,6 +437,23 @@ scenarios.projects = async (started) => {
   const saved = JSON.parse(readFileSync(path.join(x.data, "settings.json"), "utf8")); assert.deepEqual(saved.openProjects.map((p) => p.root), [one, two]);
   ai.close(); return x;
 };
+// Umbra's own models with the real engine: UMBRA_GGUF names a small real model that can chat, such as the one of qwen3:0.6b.
+if (process.env.UMBRA_GGUF) scenarios.models = async (started) => {
+  const home = temp("home"), at = path.join(home, ".lmstudio/models/maker/Small-Chat-GGUF/Small-Chat-Q4_K_M.gguf"), dir = project(FILES); mkdirSync(path.dirname(at), { recursive: true }); cpSync(process.env.UMBRA_GGUF, at);
+  const mlx = path.join(home, ".lmstudio/models/mlx-community/Other-4bit/model.safetensors"); mkdirSync(path.dirname(mlx), { recursive: true }); writeFileSync(mlx, "x");
+  const x = await launch("models", dir, { layout: "ai", activeProvider: "lmstudio", profiles: { lmstudio: { instructions: "Answer in one short sentence.", memory: "" } } }, started, { HOME: home, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", NODE_USE_ENV_PROXY: "1" }), { page, until, shot } = x;
+  await page.getByText("Move your local model into Umbra?").waitFor(); await page.getByText(/won't use LM Studio any more/).waitFor(); await shot("models-offer");
+  await page.getByRole("button", { name: "Move all into Umbra" }).click(); await page.getByText(/Umbra no longer uses LM Studio or Ollama/).waitFor({ timeout: 30000 }); assert.ok(!existsSync(at)); assert.ok(existsSync(mlx));
+  const s = (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value; assert.equal(s.activeProvider, "umbra"); assert.equal(s.providers.find((p) => p.id === "umbra").model, "small-chat:q4_k_m"); assert.ok(!s.providers.some((p) => ["ollama", "lmstudio"].includes(p.id))); assert.match(s.profiles.umbra.instructions, /one short/);
+  await page.getByLabel("Message", { exact: true }).fill("hello"); await page.keyboard.press("Enter"); await page.locator(".reply .actions").first().waitFor({ state: "attached", timeout: 60000 }); assert.ok((await page.locator(".reply").first().innerText()).length > 3); await shot("models-chat");
+  await page.getByRole("button", { name: "Models", exact: true }).click(); await page.getByText("In use", { exact: true }).first().waitFor(); await page.getByText(/Apple's MLX format/).waitFor(); await page.locator(".model-rows .hit, .models-page .warn").first().waitFor({ timeout: 25000 }); await shot("models-page");
+  if (process.env.UMBRA_LIVE) { // the real library
+    await page.getByLabel("Search for models").fill("smollm2"); await page.keyboard.press("Enter"); await page.locator(".hit-head", { hasText: /^smollm2/ }).first().click(); await page.locator(".model-sizes li", { hasText: "135m" }).first().getByRole("button", { name: "Download" }).click(); await shot("models-download");
+    await page.locator(".model-rows b", { hasText: /^smollm2:135m/ }).first().waitFor({ timeout: 60000 }); await shot("models-got");
+  }
+  await page.getByRole("button", { name: "Use them again" }).click(); await until("back", async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value.providers.some((p) => p.id === "lmstudio"));
+  await page.reload(); await page.locator(".settings, .chat").first().waitFor(); await page.waitForTimeout(500); assert.equal(await page.getByText("Move your local model").count(), 0); return x;
+};
 scenarios.restore = async (started) => {
   const one = project({ "one.txt": "first" }), two = project({ "two.txt": "second" });
   const x = await launch("restore", null, { layout: "ai", recents: [two, one], openProjects: [{ root: one, ai: "ollama" }, { root: "/gone", ai: "ollama" }, { root: two, ai: "lmstudio" }] }, started), { page, app } = x;

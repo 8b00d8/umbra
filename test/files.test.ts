@@ -69,7 +69,7 @@ test("globs", () => {
   assert.ok(matchesAny("pkg/.env.local", [".env*"]) && matchesAny("a/b.tsx", ["*.{ts,tsx}"]) && !matchesAny("environment.ts", [".env*"]));
 });
 test("API keys are never written in plain text", () => {
-  const dir = tempDir(), file = path.join(dir, "keys.json"), p = DEFAULTS.providers[1]!;
+  const dir = tempDir(), file = path.join(dir, "keys.json"), p = DEFAULTS.providers.find((x) => x.id === "openai")!;
   const cipher = { available: () => true, encrypt: (t: string) => Buffer.from([...t].reverse().join("")), decrypt: (b: Buffer) => [...b.toString()].reverse().join("") };
   const keys = new KeyStore(file, cipher);
   assert.equal(keys.set(p.id, " sk-secret-123 "), "stored");
@@ -82,7 +82,7 @@ test("API keys are never written in plain text", () => {
 });
 test("environment keys are only used with the vendor's own address", () => {
   process.env.OPENAI_API_KEY = "env-key";
-  const keys = new KeyStore(path.join(tempDir(), "k"), { available: () => false, encrypt: () => Buffer.alloc(0), decrypt: () => "" }), p = DEFAULTS.providers[1]!;
+  const keys = new KeyStore(path.join(tempDir(), "k"), { available: () => false, encrypt: () => Buffer.alloc(0), decrypt: () => "" }), p = DEFAULTS.providers.find((x) => x.id === "openai")!;
   assert.equal(keys.get(p), "env-key");
   assert.equal(keys.get({ ...p, baseUrl: "https://evil.example/v1" }), null);
   delete process.env.OPENAI_API_KEY;
