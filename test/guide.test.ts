@@ -6,7 +6,7 @@ import { Agent } from "../src/main/ai/agent";
 import { ChangeStore } from "../src/main/ai/changes";
 import { Guide, namesTheWeb, notTheWeb } from "../src/main/ai/guide";
 import { createProvider } from "../src/main/ai/provider";
-import { namedIn, shortcut } from "../src/main/ai/shortcut";
+import { namedIn, opensSite, shortcut } from "../src/main/ai/shortcut";
 import { Git } from "../src/main/git";
 import { DEFAULTS } from "../src/main/settings";
 import { Workspace } from "../src/main/workspace";
@@ -55,6 +55,12 @@ test("simple requests become one step; anything open is left to the big model", 
   const files = ["index.html", "app.js", "assets/logo.png"], two = ["Bakery-new/index.html", "Bakery-new/a.css", "shop/index.html", "README.md"], go = (i: Intent, t: string, f = files, lastPage?: string) => { const s = shortcut(i, t, { files: f, settings: DEFAULTS, lastPage }); return s && [s.name, s.input.action ?? "", s.input.target ?? s.input.path ?? ""].filter(Boolean).join(" "); };
   assert.equal(go("open", "open the website please"), "control_app open_preview index.html"); assert.equal(go("open", "its a website open it"), "control_app open_preview index.html"); assert.equal(go("open", "open app.js"), "open_file app.js"); assert.equal(go("open", "show me logo.png"), "show_image assets/logo.png");
   assert.equal(go("open", "open the bakery website", two), "control_app open_preview Bakery-new/index.html"); assert.equal(go("open", "open the website", two), null); assert.equal(go("open", "open the website", two, "shop/index.html"), "control_app open_preview shop/index.html");
+  // a slip of the fingers, and "the new one" among several
+  const many = ["Bakery/index.html", "Bakery/about.html", "Bakery-backup/index.html", "work/Bakery v2/site/index.html", "shop/index.html"], pick = (t: string, times: Record<string, number> = {}, f = many) => shortcut("open", t, { files: f, settings: DEFAULTS, changed: (p) => times[p] ?? 1 })?.input.target ?? null;
+  assert.equal(pick("open bakrey website"), "Bakery/index.html"); assert.equal(pick("open bakrey website its in this folder i want the new one", { "work/Bakery v2/site/index.html": 9, "shop/index.html": 20, "Bakery-backup/index.html": 30 }), "work/Bakery v2/site/index.html");
+  assert.equal(pick("open the new bakery website", { "Bakery/index.html": 5 }), "Bakery/index.html"); assert.equal(pick("open the newest website", { "shop/index.html": 5 }), "shop/index.html"); assert.equal(pick("open the new bakery site", {}, ["Bakery/index.html", "Bakery-new/index.html"]), "Bakery-new/index.html");
+  assert.equal(pick("open the new florist website"), null); assert.equal(pick("open the florist website"), null);
+  for (const x of ["open bakrey website its in this folder i want the new one", "show me the shop site"]) assert.ok(opensSite(x), x); for (const x of ["open the google website", "why does the website open slowly?", "open the website and make it blue", "open spotify", "add a page to the site"]) assert.ok(!opensSite(x), x);
   for (const x of ["open the website and make it blue", "open the contact page", "don't open the website", "open the thing from yesterday"]) assert.equal(go("open", x), null, x);
   assert.equal(go("share", "put it online only on my wifi so i can access it from my iphone"), "control_app share_wifi index.html"); assert.equal(go("share", "put the shop on my wifi", two), "control_app share_wifi shop/index.html"); assert.equal(go("share", "put it on my wifi", two), null); assert.equal(go("share", "add a page and put it on my wifi"), null);
   assert.equal(go("unshare", "stop sharing the website"), "control_app stop_sharing");

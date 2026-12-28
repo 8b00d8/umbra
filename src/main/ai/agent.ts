@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Tasks } from "../tasks";
 import { isPrivate, isWide, outside, within } from "./outside";
 import { randomUUID } from "node:crypto";
@@ -12,12 +13,12 @@ import type { Message, Provider, ToolCall, ToolResult, Turn, TurnHandlers, TurnR
 import type { Member } from "./team";
 import { Web } from "./web";
 import { isRisky, isSafe } from "./safety";
-import { LOCAL_CONTEXT, NEEDS_APP, NAMES_PATH, claimsDone, fit, isHard, isOrder, isPuzzle, maybeNeedsApp, paceOf, wantsWork, type Pace } from "./pace";
+import { LOCAL_CONTEXT, NEEDS_APP, NAMES_PATH, claimsDone, fit, spaceFor, tooLong, isHard, isOrder, isPuzzle, maybeNeedsApp, paceOf, wantsWork, type Pace } from "./pace";
 import type { Intent } from "../../shared/guide";
 import { SURE, hint, namesTheWeb, notTheWeb, type Guide } from "./guide";
-import { namedIn, shared, shortcut } from "./shortcut";
+import { namedIn, shared, shortcut, opensSite } from "./shortcut";
 import { SOURCE, importsOf, mapOf, unused } from "./map";
-import { HELP, READ_TOOLS, TOOLS, WEB_TOOLS, isSecret, runTool, titleOf, type ToolOutcome, type ToolContext } from "./tools";
+import { HELP, READ_TOOLS, summarise, TOOLS, WEB_TOOLS, isSecret, runTool, titleOf, type ToolOutcome, type ToolContext } from "./tools";
 
 const MAX_STEPS = 60;
 /** Characters a local model may think before it has to act. After the first few sentences small models mostly repeat themselves. */
@@ -252,7 +253,7 @@ export class Agent {
     if (r.intent) guide.learn(r.text, r.intent);
     else if (last && notTheWeb(r.text)) guide.learn(last.text, "web", 1, true);
     if (!r.intent && TIMED(r.text)) { this.pace = "work"; this.only = null; this.before = { text: r.text, intent: null }; return; } // for later, so nothing is done at once
-    const read = r.intent ? { intent: r.intent, sure: 1 } : guide.read(r.text), sure = !!read && read.sure >= SURE;
+    const seen = r.intent ? { intent: r.intent, sure: 1 } : guide.read(r.text), read = seen && seen.sure < SURE && opensSite(r.text) ? { intent: "open" as const, sure: 1 } : seen, sure = !!read && read.sure >= SURE;
     if (read) this.deps.emit({ type: "understood", intent: read.intent, sure, ...(r.intent && { chosen: true }) });
     let intent = sure ? read.intent : null;
     // A question about a file that is named, or open, is about that file.
@@ -277,7 +278,7 @@ export class Agent {
   private async quickly(signal: AbortSignal, emit: (e: AgentEvent) => void): Promise<boolean> {
     if (!this.fresh || !this.intent || !this.request || this.mode !== "agent") return false;
     this.fresh = false;
-    const step = shortcut(this.intent, this.request.text, { files: await this.deps.ws.files(), settings: this.deps.settings(), lastPage: this.lastPage });
+    const step = shortcut(this.intent, this.request.text, { files: await this.deps.ws.files(), settings: this.deps.settings(), lastPage: this.lastPage, changed: (p) => { try { return statSync(join(this.deps.ws.root, p)).mtimeMs; } catch { return 0; } } });
     if (!step || signal.aborted) return false;
     const call: ToolCall = { id: `umbra_${randomUUID().slice(0, 8)}`, name: step.name, input: step.input }, history = this.history;
     history.push({ role: "assistant", text: "", calls: [call] });
@@ -366,7 +367,7 @@ export class Agent {
         const turn: Turn = await this.turn(provider, {
           system: quick ? quickSystem(this.deps.identity().name, this.pace === "quick", this.pace === "quick" && hard) : answerOnly ? ANSWER_ONLY : searches ? webSystem(this.deps.identity().name) : full,
           tools: quick || answerOnly ? [] : this.only ? tools.filter((t) => t.name === this.only) : searches && online ? tools.filter((t) => WEB_TOOLS.includes(t.name)) : tools.filter((t) => this.online || this.browsed || !WEB_TOOLS.includes(t.name)),
-          messages: local ? fit(history, (room ?? LOCAL_CONTEXT) * 2.4) : history, signal,
+          messages: history, room: local ? room ?? LOCAL_CONTEXT : undefined, signal,
           effort: this.pace === "talk" || this.only || answerOnly ? "none" : quick ? (isPuzzle(said) ? "hard" : undefined) : (hard || (works && ADDS.test(said))) && (weighty(history.at(-1)) || (step === 0 && history.at(-1)?.role === "user" && (history.at(-1) as { text: string }).text.includes("<code>"))) ? "hard" : undefined,
         }, {
           onText: (delta) => {
@@ -503,8 +504,18 @@ export class Agent {
   }
 
   /** One answer of the model. A local one that thinks too long is stopped, keeps its thoughts, and has to go on from them. */
-  private async turn(provider: Provider, request: TurnRequest, on: TurnHandlers): Promise<Turn> {
-    if (!this.deps.local()) return provider.turn(request, on);
+  private async turn(provider: Provider, whole: TurnRequest, on: TurnHandlers): Promise<Turn> {
+    if (!this.deps.local()) return provider.turn(whole, on);
+    // How many tokens a text needs differs between models. When the server says it was too much, it gets less.
+    const space = spaceFor(whole.room ?? LOCAL_CONTEXT, whole.system.length + JSON.stringify(whole.tools).length);
+    for (const part of [1, 0.6, 0.35]) {
+      let began = false; const seen = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { began = true; f(...a); };
+      try { return await this.think(provider, { ...whole, messages: fit(whole.messages, space * part) }, { ...on, onText: seen(on.onText), onThinking: seen(on.onThinking) }); }
+      catch (error) { if (began || part === 0.35 || whole.signal.aborted || !tooLong(messageOf(error))) throw error; }
+    }
+    throw new UserError("This does not fit into the model's memory");
+  }
+  private async think(provider: Provider, request: TurnRequest, on: TurnHandlers): Promise<Turn> {
     const own = new AbortController(), stop = () => own.abort(), limit = THINK_LIMIT[provider.thorough || request.effort !== "hard" ? "always" : request.tools.length ? "work" : "puzzle"];
     let thoughts = "", late = "", answers = false, over = false;
     request.signal.addEventListener("abort", stop, { once: true });
@@ -734,12 +745,3 @@ export class Agent {
   }
 }
 
-/** Folder sizes for large projects, where a full listing would crowd out the actual work. */
-function summarise(files: string[]): string {
-  const dirs = new Map<string, number>();
-  for (const f of files) {
-    const dir = f.split("/").slice(0, -1).slice(0, 3).join("/") || ".";
-    dirs.set(dir, (dirs.get(dir) ?? 0) + 1);
-  }
-  return [...dirs].sort(([a], [b]) => a.localeCompare(b)).slice(0, 300).map(([d, n]) => `${d}/ (${n} files)`).join("\n") + "\n[Large project: use list_files with a glob to see file names]";
-}

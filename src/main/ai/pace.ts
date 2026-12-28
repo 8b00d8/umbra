@@ -82,16 +82,23 @@ export const maybeNeedsApp = (text: string): boolean => { const t = text.trimSta
 /** Memory of a local model, in tokens. More than this costs several gigabytes, so it depends on the computer. */
 export const LOCAL_CONTEXT = os.totalmem() > 30e9 ? 32768 : 16384;
 
+/** Characters of conversation that fit beside the rules, the tools and an answer. Paths and code need a token for every 2 to 3. */
+export const spaceFor = (room: number, rules: number): number => Math.max(3000, Math.round((room - Math.min(2000, room / 6) - rules / 3.3) * 2.2));
+/** What a server says when it was sent more than the model can hold. */
+export const tooLong = (message: string): boolean => /exceeds? the (available )?context|context (size|length|window)|maximum context|prompt is too long|n_ctx|input length/i.test(message);
+
 /**
- * Keeps a long conversation within a local model's memory by shortening old tool results. Without this the server drops
- * the beginning, instructions included. The stored conversation is not changed.
+ * Keeps a conversation within a local model's memory: old tool results are shortened first, then what is oldest is left
+ * out, then the newest results are cut. Without this the server refuses the request, or silently drops the beginning,
+ * instructions included. The stored conversation is not changed.
  */
 export function fit(messages: Message[], budget = LOCAL_CONTEXT * 2.4): Message[] {
-  const size = (m: Message) => m.role === "tool" ? m.results.reduce((n, r) => n + r.content.length, 0) : m.text.length + (m.role === "assistant" ? JSON.stringify(m.calls).length : 0);
-  let total = messages.reduce((n, m) => n + size(m), 0);
+  const size = (m: Message) => m.role === "tool" ? m.results.reduce((n, r) => n + r.content.length, 0) : m.text.length + (m.role === "assistant" ? JSON.stringify(m.calls).length + (m.native?.kind === "ollama" ? String(m.native.content).length : 0) : 0);
+  const sum = (list: Message[]) => list.reduce((n, m) => n + size(m), 0);
+  let total = sum(messages);
   if (total <= budget) return messages;
   const newest = messages.findLastIndex((m) => m.role === "tool");
-  return messages.map((m, i) => {
+  let out = messages.map((m, i) => {
     if (total <= budget * 0.6 || m.role !== "tool" || i === newest) return m;
     return { ...m, results: m.results.map((r) => {
       if (r.content.length < 500) return r;
@@ -100,6 +107,27 @@ export function fit(messages: Message[], budget = LOCAL_CONTEXT * 2.4): Message[
       return { ...r, content };
     }) };
   });
+  // Whole exchanges go, so that no result is left without its call. The current one always stays.
+  const now = Math.max(0, out.findLastIndex((m) => m.role === "user" && !m.own));
+  let from = 0;
+  while (from < now && sum(out.slice(from)) > budget) { from++; while (from < now && !(out[from]!.role === "user" && !(out[from] as { own?: boolean }).own)) from++; }
+  out = out.slice(from);
+  // Within one request the oldest steps go as well, but never the request itself.
+  const left = () => sum(out) - budget;
+  if (left() > 0) out = cut(out, left(), (m, i) => m.role === "tool" && i !== out.findLastIndex((x) => x.role === "tool"));
+  if (left() > 0) out = cut(out, left(), (m) => m.role === "tool");
+  if (left() > 0) out = cut(out, left(), (m) => m.role === "user");
+  return out;
+}
+/** Shortens the longest texts of some messages until `over` characters are gone, as far as possible. */
+function cut(messages: Message[], over: number, which: (m: Message, i: number) => boolean): Message[] {
+  const texts = messages.flatMap((m, i) => !which(m, i) ? [] : m.role === "tool" ? m.results.map((r) => r.content.length) : [m.text.length]), total = texts.reduce((a, b) => a + b, 0), aim = Math.max(0, total - over);
+  // One common limit: what is short stays whole.
+  let limit = 0, rest = aim, n = texts.length;
+  for (const t of texts.sort((a, b) => a - b)) { limit = rest / n; if (t > limit) break; rest -= t; n--; }
+  limit = Math.max(400, Math.floor(limit) - 120);
+  const short = (t: string, end: number) => t.length <= limit + 120 ? t : `${t.slice(0, limit - end)}\n[${(t.length - limit).toLocaleString("en-US")} characters left out here, because they do not fit into your memory. Ask for a smaller part.]\n${end ? t.slice(-end) : ""}`;
+  return messages.map((m, i) => !which(m, i) ? m : m.role === "tool" ? { ...m, results: m.results.map((r) => ({ ...r, content: short(r.content, 0) })) } : { ...m, text: short(m.text, Math.floor(limit * 0.6)) }); // the request itself is at the end
 }
 
 /** Whether a local model should think before this answer. */

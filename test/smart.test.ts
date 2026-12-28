@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spaceFor, tooLong } from "../src/main/ai/pace";
 import { test } from "node:test";
 import { symlinkSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
@@ -22,8 +23,8 @@ import { mapOf, unused } from "../src/main/ai/map";
 import { closeMatch, replaced, twice } from "../src/main/ai/tools";
 import { fakeServer, openaiCall, openaiText, sse, tempDir } from "./helpers";
 
-async function local(handlers: Parameters<typeof fakeServer>[0], o: { decide?: ApprovalDecision; mode?: "agent" | "ask"; trust?: boolean; share?: any } = {}) {
-  const ws = new Workspace(tempDir({ "a.txt": "hello\n", ".env": "KEY=TOP" })), server = await fakeServer(handlers), events: AgentEvent[] = [], ui: UiAction[] = [];
+async function local(handlers: Parameters<typeof fakeServer>[0], o: { decide?: ApprovalDecision; mode?: "agent" | "ask"; trust?: boolean; share?: any; files?: Record<string, string> } = {}) {
+  const ws = new Workspace(tempDir(o.files ?? { "a.txt": "hello\n", ".env": "KEY=TOP" })), server = await fakeServer(handlers), events: AgentEvent[] = [], ui: UiAction[] = [];
   const changes = new ChangeStore(ws, { protectedPatterns: () => DEFAULTS.protectedPatterns, isDirty: () => false, trash: async (abs) => rmSync(abs), onUpdate: () => {} });
   const agent: Agent = new Agent({ ws, git: new Git(ws), changes, settings: () => ({ ...DEFAULTS, trust: !!o.trust }), share: o.share, dirtyFiles: () => [], local: () => true, identity: () => ({ name: "Local", instructions: "", memory: "" }), remember: () => {},
     ui: async (a) => { ui.push(a); return a.type === "control" && a.action === "stop_claude" ? "Claude Code has stopped." : "Done."; },
@@ -424,4 +425,22 @@ test("sharing that nobody asked for is a question, and source that needs a build
     await t.ask(say); t.server.close(); return [t.asked(), t.bodies()[1].messages.at(-1).content] as const;
   };
   assert.equal((await go("make the page blue", "<p>"))[0], 1); assert.match((await go("put it on my wifi", '<script type="module" src="/src/main.tsx"></script>'))[1], /npm run build/);
+});
+
+test("nothing is ever sent that a local model cannot hold", () => {
+  const len = (l: Message[]) => l.reduce((n, m) => n + (m.role === "tool" ? m.results.reduce((k, r) => k + r.content.length, 0) : m.text.length), 0);
+  const tool = (n: number): Message => ({ role: "tool", results: [{ id: "1", name: "x", content: "y".repeat(n), isError: false }] }), call: Message = { role: "assistant", text: "", calls: [] }, ask = (text: string): Message => ({ role: "user", text });
+  const one = fit([ask("open it"), call, tool(60000)], 20000); assert.ok(len(one) <= 20000, String(len(one))); assert.equal((one[0] as any).text, "open it"); assert.match((one[2] as any).results[0].content, /do not fit into your memory/);
+  const old = fit([ask("a".repeat(9000)), { ...call, text: "b".repeat(9000) } as Message, ask("c".repeat(9000)), { ...call, text: "d" } as Message, ask("now")], 12000); assert.ok(len(old) <= 12000); assert.equal((old.at(-1) as any).text, "now"); assert.equal(old[0]!.role, "user"); assert.equal(old.length, 3);
+  const big = fit([ask(`${"code ".repeat(9000)}\nthe question`)], 9000); assert.ok(len(big) <= 9200); assert.match((big[0] as any).text, /the question$/);
+  assert.ok(spaceFor(16384, 16000) < 22000 && spaceFor(16384, 16000) > 15000); assert.ok(spaceFor(4096, 16000) >= 3000);
+  assert.ok(tooLong("Umbra (local) error 400: request (25373 tokens) exceeds the available context size (16384 tokens), try increasing it")); assert.ok(!tooLong("connection refused"));
+});
+test("a huge folder: the list is an overview, and a request that was too long is sent again shorter", async () => {
+  const files: Record<string, string> = { "Bakery/index.html": "<h1>B</h1>" }; for (let i = 0; i < 1500; i++) files[`archive/part-${i % 40}/some-long-file-name-${i}.txt`] = "";
+  const refuse = (res: any) => { res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "request (25373 tokens) exceeds the available context size (16384 tokens), try increasing it" } })); };
+  const t = await local([openaiCall("1", "list_files", { glob: "*/" }), openaiCall("2", "list_files", { glob: "archive" }), refuse, openaiText("Two folders.")], { files }); await t.ask("which folders are in this folder");
+  const said = (n: number) => String(t.server.requests[n]!.body.messages.findLast((m: any) => m.role === "tool").content);
+  assert.match(said(1), /1501 files/); assert.match(said(1), /Bakery\/index\.html/); assert.ok(said(1).length < 3000); assert.match(said(2), /archive\/part-7\/ \(\d+ files\)/); assert.ok(said(2).length < 8000);
+  assert.equal(t.server.requests.length, 4); assert.equal((t.events.findLast((e: any) => e.type === "end") as any).reason, "done"); t.server.close();
 });

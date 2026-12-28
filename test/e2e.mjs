@@ -1,7 +1,7 @@
 // Drives the built app the way a person would. Needs Playwright: `node test/e2e.mjs [scenario...]`
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { createRequire } from "node:module";
@@ -467,7 +467,9 @@ const fakeAi = async (answers) => {
   await new Promise((k) => server.listen(0, "127.0.0.1", k)); return { url: `http://127.0.0.1:${server.address().port}/v1`, close: () => { server.closeAllConnections(); server.close(); } };
 };
 scenarios.tasks = async (started) => {
-  const away = project({ "docs/old.txt": "before" }), docs = path.join(away, "docs"), dir = project(FILES);
+  const away = project({ "docs/old.txt": "before" }), docs = path.join(away, "docs"), dir = project({ ...FILES, "Bakery/index.html": "<h1>Old bakery</h1>", "Bakery v2/index.html": "<h1>New bakery</h1>" });
+  for (let i = 0; i < 15000; i++) { if (i < 50) mkdirSync(path.join(dir, "archive", `part-${i}`), { recursive: true }); writeFileSync(path.join(dir, "archive", `part-${i % 50}`, `some-file-${i}.txt`), ""); }
+  utimesSync(path.join(dir, "Bakery/index.html"), 1e9, 1e9);
   const ai = await fakeAi([
     call("1", "run_command", { command: "node -e \"require('fs').writeFileSync('made.txt','42')\"", reason: "Make it" }), say("The script ran."),
     call("2", "write_file", { path: path.join(docs, "new.txt"), content: "from Umbra" }), say("Saved in docs."),
@@ -477,6 +479,7 @@ scenarios.tasks = async (started) => {
   const x = await launch("tasks", dir, { layout: "ai", trust: undefined, news: undefined, editMode: "auto", activeProvider: "local", providers: [{ id: "local", name: "Local", kind: "openai", baseUrl: ai.url, model: "m", effort: "medium" }] }, started), { page, shot } = x;
   const send = async (text) => { await page.getByLabel("Message", { exact: true }).fill(text); await page.keyboard.press("Enter"); };
   await page.getByText("Umbra now runs commands and scripts by itself").waitFor(); await shot("tasks-news");
+  await send("open bakrey website its in this folder i want the new one"); await page.getByText(/Bakery v2\/index\.html.* is open in the preview/).waitFor(); await page.frameLocator("iframe").first().getByText("New bakery").waitFor(); await shot("tasks-website");
   await send("run the script that makes the file"); await page.getByText("The script ran.").waitFor(); assert.equal(readFileSync(path.join(dir, "made.txt"), "utf8"), "42"); assert.equal(await page.locator(".approval").count(), 0);
   await send(`write new.txt into ${docs}`); await page.locator(".approval").getByText(docs).waitFor(); await shot("tasks-folder"); assert.ok(!existsSync(path.join(docs, "new.txt")));
   await page.waitForTimeout(800); await page.getByRole("button", { name: "Always allow this folder" }).click(); await page.getByText("Saved in docs.").waitFor(); assert.equal(readFileSync(path.join(docs, "new.txt"), "utf8"), "from Umbra");
@@ -577,7 +580,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
     if (text.includes("not marked")) return "The backend is done too.";
     return "Hello from your Mac.";
   });
-  const port = 20000 + Math.floor(Math.random() * 30000);
+  const port = 20000 + Math.floor(Math.random() * 12000);
   const x = await launch("phone", dir, { layout: "ai", recents: [two], providers: [ai.provider, { ...ai.provider, id: "other", name: "Other" }], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }, { "phones.json": JSON.stringify({ port }) }), { page, menu, until, shot } = x;
   await page.locator(".chat-empty, .console").first().waitFor();
   // turned on in Settings, which shows the code
@@ -632,7 +635,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
 
 // Umbra's website (the folder web), run by Cloudflare's own local runtime. Needs `npm install` in web first.
 scenarios.site = async (started) => {
-  const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 30000), store = temp("site"), pushed = [], certs = temp("cert"), seen = [];
+  const dir = project(FILES), name = path.basename(dir), port = 20000 + Math.floor(Math.random() * 12000), store = temp("site"), pushed = [], certs = temp("cert"), seen = [];
   const url = `http://localhost:${port + 1}/`, run = async () => {
     const child = spawn(path.join(root, "web/node_modules/.bin/wrangler"), ["dev", "--port", String(port + 1), "--ip", "127.0.0.1", "--persist-to", store, "--show-interactive-dev-session=false"], { cwd: path.join(root, "web"), detached: true, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
     for (let i = 0; i < 150; i++) { if (await fetch(`${url}__umbra/status`).then((r) => r.ok, () => false)) return () => new Promise((r) => { child.once("exit", r); process.kill(-child.pid); }); await new Promise((r) => setTimeout(r, 200)); }

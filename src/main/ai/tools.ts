@@ -123,6 +123,27 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<ToolOut
   }
 }
 
+/** More names than this say little and fill the memory of a model. */
+const MANY = 600;
+/** Folder sizes for large projects, where a full listing would crowd out the actual work. */
+export function summarise(files: string[], most = 120): string {
+  let rows: [string, number][] = [];
+  for (const depth of [4, 3, 2, 1]) {
+    const dirs = new Map<string, number>();
+    for (const f of files) { const dir = f.split("/").slice(0, -1).slice(0, depth).join("/") || "."; dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
+    rows = [...dirs]; if (rows.length <= most) break;
+  }
+  const shown = rows.sort((a, b) => b[1] - a[1]).slice(0, most).sort(([a], [b]) => a.localeCompare(b));
+  return `${files.length} files, too many to name. By folder:\n${shown.map(([d, n]) => `${d}/ (${n} files)`).join("\n")}${rows.length > shown.length ? `\n… and ${rows.length - shown.length} smaller folders` : ""}\n[Call list_files with one of these folders, or with a name such as *invoice*, to see file names]`;
+}
+/** The top of a large project: its folders and files, and where its websites are. */
+function overview(files: string[]): string {
+  const dirs = new Map<string, number>(), top: string[] = [];
+  for (const f of files) { const at = f.indexOf("/"); if (at < 0) top.push(f); else dirs.set(f.slice(0, at), (dirs.get(f.slice(0, at)) ?? 0) + 1); }
+  const sites = files.filter((f) => /(^|\/)index\.html?$/i.test(f) && !/(^|\/)(node_modules|coverage|vendor|docs?)\//.test(f)).sort((a, b) => a.split("/").length - b.split("/").length);
+  const some = (list: string[], n: number) => list.slice(0, n).join("\n") + (list.length > n ? `\n… and ${list.length - n} more` : "");
+  return `The project has ${files.length} files. Its folders:\n${some([...dirs].sort((a, b) => a[0].localeCompare(b[0])).map(([d, n]) => `${d}/ (${n} files)`), 100)}${top.length ? `\nFiles at the top:\n${some(top.sort(), 60)}` : ""}${sites.length ? `\nWebsites (start pages):\n${some(sites, 25)}` : ""}\n[Call list_files with a folder, or with a name such as *invoice*, to see more]`;
+}
 const ok = (content: string, summary: string): ToolOutcome => ({ status: "ok", content: clip(content), summary });
 const clip = (text: string) => text.length <= MAX_OUTPUT ? text : `${text.slice(0, MAX_OUTPUT)}\n[Output cut: ${text.length - MAX_OUTPUT} more characters. Narrow the request to see the rest.]`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : word.endsWith("h") ? "es" : "s"}`;
@@ -137,8 +158,10 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       for (const c of ctx.changes.pending()) if (c.kind === "create") names.add(c.path); else if (c.kind === "delete") names.delete(c.path);
       // A folder name, "." or "/" is a common way to ask for a folder's files.
       const folder = String(input.glob ?? "").replace(/^\.?\/+|\/+$/g, "").replace(/^\.$/, "");
+      if (names.size > MANY && /^(\*\*?|\*\/\*\*?|\.)?$/.test(folder)) return ok(`${overview([...names])}${ctx.location ? `\n\n${ctx.location}` : ""}`, plural(names.size, "file"));
       const glob = [...names].some((n) => n.startsWith(`${folder}/`)) ? `${folder}/**` : folder;
       const list = [...names].filter((n) => !glob || matchesAny(n, [glob])).sort();
+      if (list.length > MANY) return ok(summarise(list), plural(list.length, "file"));
       return ok(list.length ? (ctx.location ? `Files in the project:\n${list.join("\n")}\n\n${ctx.location}` : list.join("\n")) : `No files match "${input.glob}". Call list_files without a glob to see every file.`, plural(list.length, "file"));
     }
     case "read_file": {

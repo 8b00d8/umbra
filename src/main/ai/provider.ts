@@ -28,7 +28,7 @@ export type Message =
   | { role: "assistant"; text: string; calls: ToolCall[]; native?: { kind: string; content: unknown } }
   | { role: "tool"; results: ToolResult[] };
 
-export interface TurnRequest { system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal; /** Small talk is answered at once; something hard is thought through, unless the user chose otherwise. */ effort?: "none" | "hard" }
+export interface TurnRequest { /** What a local model can hold, in tokens. */ room?: number; system: string; tools: ToolDef[]; messages: Message[]; signal: AbortSignal; /** Small talk is answered at once; something hard is thought through, unless the user chose otherwise. */ effort?: "none" | "hard" }
 export interface TurnHandlers {
   onText(delta: string): void;
   onThinking(delta: string): void;

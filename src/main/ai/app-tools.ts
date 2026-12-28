@@ -83,7 +83,20 @@ export async function locate(ctx: Pick<AppToolContext, "ws" | "changes">, given:
   throw new UserError(`File not found: ${given}. ${near.length ? `Did you mean ${near.slice(0, 5).join(" or ")}?` : "Call list_files to see the project's files, or write_file to create it."}`);
 }
 
-const isPage = (f: string) => /\.html?$/i.test(f) && !/(^|\/)(node_modules|coverage)\//.test(f);
+/** Whether two names are the same but for a slip of the fingers: "bakrey" and "bakery". */
+export function alike(a: string, b: string): boolean {
+  const most = Math.min(a.length, b.length) >= 5 ? 2 : 1;
+  if (Math.min(a.length, b.length) < 4 || a[0] !== b[0] || Math.abs(a.length - b.length) > most) return false;
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+  }
+  return d[a.length]![b.length]! <= most;
+}
+
+export const isPage = (f: string) => /\.html?$/i.test(f) && !/(^|\/)(node_modules|coverage)\//.test(f);
 /** The web page that a folder, a file of a site, or the name of a site belongs to. */
 export function pageOf(files: string[], target: string): string | null {
   const want = target.replace(/^\.?\/+|\/+$/g, ""), pages = files.filter(isPage);
@@ -101,10 +114,10 @@ export function pageOf(files: string[], target: string): string | null {
   const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), name = plain(want.split("/").at(-1)!.replace(/\.\w+$/, ""));
   if (name.length < 3) return null;
   const dirs = (match: (part: string) => boolean) => pages.filter((f) => f.split("/").slice(0, -1).some((p) => match(plain(p))));
-  const near = dirs((p) => p === name), wide = near.length ? near : dirs((p) => p.includes(name)), own = wide.filter((f) => !/backup|copy|old/i.test(f));
+  const near = dirs((p) => p === name), part = near.length ? near : dirs((p) => p.includes(name)), wide = part.length ? part : dirs((p) => alike(p, name)), own = wide.filter((f) => !/backup|copy|old/i.test(f));
   return best(own.length ? own : wide);
 }
-const BACKUP = /(^|[-_. (])(backup|bak|copy|old)([-_. )]|\d|$)/i;
+export const BACKUP = /(^|[-_. (])(backup|bak|copy|old)([-_. )]|\d|$)/i;
 /** Says when a page is from a backup and the site itself is there too, unless the user asked for the backup. */
 function newer(files: string[], page: string, said = ""): string {
   if (/\b(backup|bak|copy|old)\b/i.test(said) || !page.split("/").slice(0, -1).some((p) => BACKUP.test(p))) return "";

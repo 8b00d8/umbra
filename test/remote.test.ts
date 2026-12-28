@@ -25,7 +25,7 @@ async function start() {
   };
   const main: any = { active: app, tabs: [{ root: "/known", space: app }], settings, keys: { get: () => "sk-very-secret" }, list: () => [{ root: "/known", name: "known", state: "idle" }], share: () => {}, spaceOf: () => app };
   const { default: fs } = await import("node:fs");
-  fs.writeFileSync(path.join(data, "phones.json"), JSON.stringify({ port: 20000 + Math.floor(Math.random() * 30000), awake: false }));
+  fs.writeFileSync(path.join(data, "phones.json"), JSON.stringify({ port: 20000 + Math.floor(Math.random() * 12000), awake: false }));
   const remote = new Remote(data, path.join(ui, "phone"), main, CIPHER), status = await remote.set({ on: true }), base = `http://127.0.0.1:${status.port}`;
   const post = (url: string, body: unknown, headers: Record<string, string> = {}) => fetch(base + url, { method: "POST", headers: { "content-type": "application/json", origin: base, ...headers }, body: JSON.stringify(body) });
   const pair = async () => (await post("/api/pair", { code: remote.status().code, name: "iPhone" })).headers.get("set-cookie")!.split(";")[0]!;
