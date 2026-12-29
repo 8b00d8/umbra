@@ -1,4 +1,5 @@
-import type { JobInfo, ThemeName, UpdateState, Think, Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
+import type { Looks } from "./palettes";
+import type { JobInfo, UpdateState, Think, Approval, Change, ChatItem, ChatMeta, ChatView, GroupView, PlanStep, ProjectTab, SavedPrompt } from "./types";
 
 /** Contracts between the Mac app and its page on a phone. */
 export interface RemoteDevice { id: string; name: string; added: number; seen: number; online: boolean; notify: boolean }
@@ -28,7 +29,7 @@ export interface PhoneState {
   projects: ProjectTab[]; recents: string[];
   ais: PhoneAi[]; ai: string; power: "own" | "smart" | "auto" | "review"; prompts: SavedPrompt[];
   view: ChatView; chats: ChatMeta[]; busy: boolean; /** How long the AI has worked, and what it wrote. */ running: { ms: number; tokens: number } | null; plan: PlanStep[]; approvals: Approval[]; changes: Change[]; group: GroupView;
-  theme: ThemeName; jobs: { waiting: boolean; jobs: JobInfo[] };
+  looks: Looks; jobs: { waiting: boolean; jobs: JobInfo[] };
   claude: boolean; terminals: TermInfo[]; update: UpdateState;
 }
 /** A project on the start screen, with its newest chats. */

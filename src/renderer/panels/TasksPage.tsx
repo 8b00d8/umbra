@@ -5,6 +5,7 @@ import type { Task, TaskInput } from "../../shared/types";
 import { whenOf } from "../../shared/when";
 import { call, on } from "../api";
 import { workspace } from "../state";
+import { Box } from "../ui/Box";
 import { attempt, confirm, IconButton, toast } from "../ui/overlays";
 
 const tasks = signal<Task[]>([]);
@@ -18,15 +19,14 @@ export function TasksPage() {
   useEffect(() => { void attempt(async () => { tasks.value = await call("tasks:list"); }); look(); addEventListener("focus", look); return () => removeEventListener("focus", look); }, []);
   const list = tasks.value;
   return <div class="tasks-page models-page">
-    <p class="lead">Umbra does these by itself at the set time. You can also just tell an AI, for example “every day at 12, tell me what changed in this project”. Umbra has to be open and the Mac awake. A task that is more than 30 minutes late is skipped.</p>
+    <p class="muted">Umbra has to be open and the Mac awake. A task that is more than 30 minutes late is skipped.</p>
     {mac && !allowed && list.some((t) => t.kind === "whatsapp") && <p class="warn">To send WhatsApp messages, Umbra has to press Enter for you. macOS has not allowed that yet. <button class="link" onClick={() => void attempt(async () => setAllowed(await call("tasks:allowed", true)))}>Allow it</button> After an update of Umbra this can be needed again.</p>}
-    <ul class="model-rows">{list.map((t) => <li key={t.id} class={`model-row ${t.on ? "" : "off"}`}><div><b>{t.kind === "whatsapp" ? `WhatsApp to +${t.to}: ` : ""}{t.text}</b>
+    <Box title="Your tasks"><ul class="model-rows">{list.map((t) => <li key={t.id} class={`model-row ${t.on ? "" : "off"}`}><div><b>{t.kind === "whatsapp" ? `WhatsApp to +${t.to}: ` : ""}{t.text}</b>
       <small>{whenOf(t)}{t.root ? ` · in ${t.root.split("/").pop()}` : ""}{t.on ? "" : t.date && t.last ? " · over" : " · paused"}</small>{t.last && <small class={t.last.ok ? "" : "bad"}>{new Date(t.last.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}: {t.last.text}</small>}</div>
       <button class={`toggle ${t.on ? "on" : ""}`} role="switch" aria-checked={t.on} aria-label={`${t.text} is on`} onClick={() => void attempt(() => call("tasks:turn", t.id, !t.on))}><i /></button>
       <IconButton small label="Do it now" onClick={() => void attempt(async () => { if (t.kind === "whatsapp" && !await confirm("Send this message now?", `To +${t.to}: ${t.text}`, "Send")) return; await call("tasks:run", t.id); })}><Play size={13} /></IconButton>
       <IconButton small label="Change" onClick={() => setEdit({ ...t })}><Pencil size={13} /></IconButton>
-      <IconButton small label="Delete" onClick={() => void attempt(() => call("tasks:remove", t.id))}><Trash2 size={13} /></IconButton></li>)}</ul>
-    {!list.length && !edit && <p class="muted">There are no tasks yet.</p>}
+      <IconButton small label="Delete" onClick={() => void attempt(() => call("tasks:remove", t.id))}><Trash2 size={13} /></IconButton></li>)}</ul>{!list.length && <p class="muted">There are no tasks yet.</p>}</Box>
     {edit ? <Form key={edit.id ?? "new"} start={edit} close={() => { setEdit(null); look(); }} /> : <button class="btn" onClick={() => setEdit({ kind: "ask", text: "", time: "12:00", days: [] })}><Plus size={13} />New task</button>}
   </div>;
 }

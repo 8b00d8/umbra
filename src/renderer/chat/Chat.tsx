@@ -41,7 +41,7 @@ function ToolRow({ item, all }: { item: ToolItem; all?: boolean }) {
 function EndRow({ item }: { item: Extract<Item, { kind: "end" }> }) {
   return <End item={item}>{items.value.at(-1) === item && !busy.value && item.reason !== "cancelled" && <div class="do">
     {["error", "step-limit", "truncated"].includes(item.reason) && <button onClick={() => void attempt(resume)}>{item.reason === "error" ? "Try again" : "Continue"}</button>}
-    {/key|settings|model/i.test(item.message ?? "") && <button onClick={() => run("settings.open")}>Open Settings</button>}</div>}</End>;
+    {/key|settings|model/i.test(item.message ?? "") && <button onClick={() => run("providers.open")}>Open Settings</button>}</div>}</End>;
 }
 
 /** Pictures are read from the folder each time, so the saved chat stays small and shows the current version. */
@@ -275,7 +275,7 @@ function Hail() {
         <div class="me"><b>{new Date().getHours() < 5 ? "Still up?" : new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening"}</b><Logo /><span title={p.model}>{p.model || "no model chosen"}</span><span>{local ? "on this computer" : p.name}{notes > 0 && ` · ${notes} ${notes === 1 ? "note" : "notes"} about you`}</span><span title={workspace.value?.root}>{workspace.value?.root.replace(/^\/(Users|home)\/[^/]+/, "~")}</span></div>
         <div class="side"><h2>Say what you want in your own words</h2>{persona.starters.slice(0, 3).map((s) => <button key={s} onClick={() => starter(s)}><span>{s}</span></button>)}<p>Type <b>/</b> to see everything you can do.</p><hr /><h2>Earlier chats</h2>{earlier.map((c) => <button key={c.id} onClick={() => void attempt(() => openChat(c.id))}><small>{when(c.updated)}</small><span>{c.title}</span></button>)}{!earlier.length && <p>None in this folder yet</p>}</div></div>
       {!status.ready && <div class="end"><p>{status.text}. {local ? p.id === "umbra" ? "Download a model or choose one to start." : `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
-        <div class="do">{persona.name === "Claude" && <button onClick={() => run("claude.code")}>Use Claude Code</button>}<button onClick={() => run(p.id === "umbra" ? "models.open" : "settings.open")}>{p.id === "umbra" ? "Get a model" : "Open Settings"}</button>{local && <button onClick={() => void findLocalModels()}>Check again</button>}</div></div>}
+        <div class="do">{persona.name === "Claude" && <button onClick={() => run("claude.code")}>Use Claude Code</button>}<button onClick={() => run(p.id === "umbra" ? "models.open" : "providers.open")}>{p.id === "umbra" ? "Get a model" : "Open Settings"}</button>{local && <button onClick={() => void findLocalModels()}>Check again</button>}</div></div>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { batch, computed, signal } from "@preact/signals";
 import type { IRange, IPosition, editor as E } from "monaco-editor";
 import { ApiError, call } from "../api";
-import { aiLayout, layout, settings, workspace, refreshGit } from "../state";
+import { aiLayout, layout, settings, settingsOpen, workspace, refreshGit } from "../state";
 import { choose, toast, toastError } from "../ui/overlays";
 import { monaco, refreshLib, uriOf } from "./monaco";
 
@@ -10,8 +10,7 @@ export type Tab =
   | { id: string; kind: "image"; path: string; src: string }
   | { id: string; kind: "unsupported"; path: string; why: "binary" | "too-large" }
   | { id: string; kind: "git-diff"; path: string; staged: boolean; origPath?: string }
-  | { id: string; kind: "change"; path: string; changeId: string }
-  | { id: string; kind: "settings"; path: "Settings" };
+  | { id: string; kind: "change"; path: string; changeId: string };
 
 interface Doc { path: string; model: E.ITextModel; mtime: number | null; saved: number; view: E.ICodeEditorViewState | null }
 
@@ -51,7 +50,7 @@ export function show(tab: Tab): void {
       const at = tabs.value.findIndex((t) => t.id === activeId.value);
       tabs.value = at < 0 ? [...tabs.value, tab] : [...tabs.value.slice(0, at + 1), tab, ...tabs.value.slice(at + 1)];
     }
-    activeId.value = tab.id;
+    activeId.value = tab.id; settingsOpen.value = false;
     layout.stage.value = true; layout.front.value = "tabs";
   });
 }
@@ -68,7 +67,7 @@ export async function openFileOrFail(path: string, at?: IRange | IPosition): Pro
     await job;
   }
   if (at) reveal.value = { path, at };
-  activeId.value = id; layout.stage.value = true; layout.front.value = "tabs";
+  activeId.value = id; settingsOpen.value = false; layout.stage.value = true; layout.front.value = "tabs";
 }
 /** Shows a picture. Drawings (.svg) get a tab of their own, apart from their source text. */
 export async function openImage(path: string): Promise<void> {

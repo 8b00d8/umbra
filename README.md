@@ -72,7 +72,8 @@ An AI can also ask another one while it works. If the question would leave this 
 - **Background commands.** `⌃B` lets a running command go on by itself while the AI does something else. `/background` shows what they print and stops them.
 - **The next message** is suggested in grey, and `Tab` takes it. For this a cloud AI reads the end of the chat once more; a local model is not asked. `/suggestions` turns it off.
 - **Hide the checklist** with `⌃T`. **Long pasted text** becomes one short line, and the AI still gets all of it.
-- **Themes.** `/theme`: dark, light, both for colour blindness, or like the device. The iPhone uses the same one.
+- **Themes.** 35 of them, 24 dark and 11 light, from plain black and paper to Nord, Dracula, Gruvbox and two for colour blindness, each with an accent colour of your choice. Settings → Appearance shows them all; `/theme` or "use the Nord theme" works too. "Like the device" takes one theme for the light and one for the dark mode. The iPhone uses the same one.
+- **Settings are a page of their own.** They cover the window and leave everything behind them as it was; Esc goes back. A field finds any setting.
 - **Status line.** `/statusline` puts a line of your own under the message box. A shell command gets the state as JSON on its input, and what it prints is shown.
 - **Prompts.** Type `/` to use a saved text. Save any message as one, or edit them in Settings.
 - **Search all chats** (⇧⌘O), including the answers.

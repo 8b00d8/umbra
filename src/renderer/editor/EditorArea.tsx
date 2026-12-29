@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal, useSignalEffect } from "@preact/signals";
-import { Check, Circle, FileQuestion, GitCompare, Globe, Play, Settings2, Sparkles, X } from "lucide-preact";
+import { Check, Circle, FileQuestion, GitCompare, Globe, Play, Sparkles, X } from "lucide-preact";
 import type { editor as E } from "monaco-editor";
 import { call, keys } from "../api";
 import { aiLayout, layout, settings } from "../state";
 import { attempt, FileBadge, IconButton, openMenu } from "../ui/overlays";
 import { changes, resolveChanges } from "../chat/store";
-import { SettingsView } from "../panels/Settings";
 import { run } from "../commands";
 import { editorOptions, monaco, uriOf } from "./monaco";
 import { activeId, activeTab, closeOthers, closeTab, dirty, docs, live, missing, moveTab, openFile, pageInFront, reveal, tabs, type Tab } from "./tabs";
@@ -32,7 +31,7 @@ function TabBar() {
               onClick={() => front(t.id)} onKeyDown={(e) => { if (e.key === "Enter") front(t.id); }}
               onAuxClick={(e) => e.button === 1 && void closeTab(t.id)}
               onContextMenu={(e) => openMenu(e, [{ label: "Close", hint: keys("Mod+W"), run: () => void closeTab(t.id) }, { label: "Close Others", run: () => void closeOthers(t.id) }, "-", { label: "Copy Path", run: () => void navigator.clipboard.writeText(t.path) }])}>
-              {t.kind === "settings" ? <Settings2 size={13} /> : t.kind === "change" ? <Sparkles size={13} class="violet" /> : t.kind === "git-diff" ? <GitCompare size={13} class="violet" /> : <FileBadge path={t.path} />}
+              {t.kind === "change" ? <Sparkles size={13} class="violet" /> : t.kind === "git-diff" ? <GitCompare size={13} class="violet" /> : <FileBadge path={t.path} />}
               <span>{name}</span>
               <button class="tab-close" aria-label={`Close ${name}`} onClick={(e) => { e.stopPropagation(); void closeTab(t.id); }}>{isDirty && <Circle size={8} class="dot" fill="currentColor" />}<X size={13} class="x" /></button>
             </div>
@@ -169,7 +168,6 @@ export function EditorArea() {
         {(tab?.kind === "git-diff" || tab?.kind === "change") && <DiffView key={tab.id} tab={tab} />}
         {tab?.kind === "image" && <div class="empty checker"><img src={tab.src} alt={tab.path} /></div>}
         {tab?.kind === "unsupported" && <div class="empty"><FileQuestion size={28} /><p>{tab.why === "too-large" ? "This file is larger than 5 MB, so it is not opened in the editor." : "This file is binary or not UTF-8 text, so it cannot be edited here."}</p></div>}
-        {tab?.kind === "settings" && <SettingsView />}
         {!tab && <Placeholder />}
       </div>
     </section>

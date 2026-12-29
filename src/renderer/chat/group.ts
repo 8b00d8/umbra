@@ -14,7 +14,7 @@ export const checkClaude = () => call("claude:status").then((s) => { claudeInsta
 export function memberOf(id: string, name = "AI"): Persona {
   if (id === CLAUDE) return CLAUDE_CODE;
   const p = settings.value?.providers.find((x) => x.id === id);
-  return p ? personaOf(p) : { ...CLAUDE_CODE, name, color: "#a78bfa", mark: name.slice(0, 2) };
+  return p ? personaOf(p) : { ...CLAUDE_CODE, name, color: "var(--violet)", mark: name.slice(0, 2) };
 }
 /** Everyone who can answer now. */
 export const members = computed(() => [...(claudeInstalled.value ? [CLAUDE] : []), ...(settings.value?.providers ?? []).filter((p) => statusOf(p).ready).map((p) => p.id)]);

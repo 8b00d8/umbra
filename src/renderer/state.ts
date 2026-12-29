@@ -42,6 +42,9 @@ export const layout = {
   previewWidth: persisted("previewWidth", 420),
 };
 
+/** Settings fill the window until something else is opened. */
+export const settingsOpen = signal(false);
+
 /** path -> strongest git letter, for colouring the file tree. */
 export const gitMarks = computed(() => {
   const marks = new Map<string, string>();

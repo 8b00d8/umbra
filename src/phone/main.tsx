@@ -13,7 +13,6 @@ import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { PhoneProject } from "../shared/phone";
 import { lasted, DiffLines, End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
-import { THEMES } from "../shared/types";
 import type { Approval, ApprovalDecision, Change, ChatItem, ChatMeta, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
@@ -22,7 +21,11 @@ import { Term } from "./Term";
 import { UpdateBar, Updates, updateText, updating } from "./Update";
 import { findIn, markIn } from "../shared/find";
 import { fold, unfold } from "../shared/paste";
-import { THEME_NAMES } from "../shared/theme";
+import { isLight } from "../shared/colors";
+import { NAMES, nameOf, PALETTES, type Looks } from "../shared/palettes";
+import { look as shown } from "../shared/theme";
+import { Accents, ThemeCard } from "../shared/themes";
+import { Bot, Copy, Cpu, Eye, History, Palette, Rewind as Back, Search, ShieldCheck, Smartphone, SquareTerminal, Brain } from "lucide-preact";
 import { aside, askAside, closeAside, editsSince, goBack, mode, steps, suggestion, toggleSteps, activity, all, attachments, attempt, call, connect, draft, enter, forget, goTo, leave, link, look, newChat, note, pair, pending, place, projects, queued, say, screen, send, setScreen, state, tab, toggleAll, useAi, visit, visitChat, work, type Tab } from "./store";
 
 const copy = (text: string) => { // the modern way needs https, which a home network does not have
@@ -38,7 +41,7 @@ const Markdown = markdown({
   CodeBlock: ({ code, language }) => <div class="codeblock"><header><span>{language || "text"}</span><button onClick={() => copy(code)}>Copy</button></header><pre>{code}</pre></div>,
 });
 const Avatar = ({ of, size = 24 }: { of: Persona; size?: number }) => <span class="mark" style={{ width: `${size}px`, height: `${size}px`, fontSize: `${size * 0.44}px`, "--ai": of.color }} aria-hidden="true">{of.mark}</span>;
-const TOGETHER: Persona = { name: "Together", color: "#a78bfa", mark: "∞", about: "Every AI answers the same question.", starters: [] };
+const TOGETHER: Persona = { name: "Together", color: "var(--violet)", mark: "∞", about: "Every AI answers the same question.", starters: [] };
 
 // ---- sheets ----------------------------------------------------------------
 const sheet = signal<{ title: string; body: () => ComponentChildren } | null>(null);
@@ -51,6 +54,9 @@ function Sheet() {
 }
 const Line = ({ icon, title, detail, on, end, run }: { icon?: ComponentChildren; title: string; detail?: string; on?: boolean; end?: ComponentChildren; run(): void }) =>
   <button class={`line-row ${on ? "on" : ""}`} onClick={run}>{icon}<span><b>{title}</b>{detail && <small>{detail}</small>}</span>{end ?? (on && <Check size={17} />)}</button>;
+
+/** Rows that belong together, with their name in the border. */
+const Group = ({ title, children }: { title?: string; children: ComponentChildren }) => <section class={`cluster ${title ? "named" : ""}`}>{title && <h3>{title}</h3>}{children}</section>;
 
 const open = (title: string, body: () => ComponentChildren) => { sheet.value = { title, body }; };
 /** What reached Downloads while the Mac sat in the back is found now. */
@@ -154,7 +160,17 @@ function JobOutput({ id, first }: { id: string; first: string }) {
   return <><pre class="job">{text.trimEnd() || "(no output so far)"}</pre>{on && <button class="btn wide" onClick={() => void attempt(() => call("jobs:stop", id))}>Stop it</button>}</>;
 }
 const showJobs = () => open("Background commands", () => <Jobs />);
-const showTheme = () => open("Theme", () => <>{THEMES.map((t) => <Line key={t} title={THEME_NAMES[t][0]} detail={THEME_NAMES[t][1]} on={state.value?.theme === t} run={() => { close(); void attempt(() => call("phone:theme", t)); }} />)}</>);
+/** The same themes as on the Mac, which changes along. */
+function Themes() {
+  const [light, setLight] = useState<boolean | null>(null), l = state.value?.looks;
+  if (!l) return null;
+  const auto = l.theme === "auto", set = (patch: Partial<Looks>) => void attempt(() => call("phone:theme", { ...l, ...patch }));
+  return <><div class="choice">{([["All", null], ["Dark", false], ["Light", true]] as const).map(([name, v]) => <button key={name} class={light === v ? "on" : ""} aria-pressed={light === v} onClick={() => setLight(v)}>{name}</button>)}</div>
+    <Line title="Like the device" detail={auto ? "Choose one light and one dark theme" : "Changes with the light and dark mode"} end={<i class={`switch ${auto ? "on" : ""}`} aria-label={auto ? "On" : "Off"} />} run={() => set({ theme: auto ? shown.value.name : "auto" })} />
+    <div class="gallery"><div class="themes" role="radiogroup" aria-label="Theme">{NAMES.filter((n) => light === null || isLight(PALETTES[n]) === light).map((n) => <ThemeCard key={n} name={n} on={auto ? n === l.day || n === l.night : n === l.theme} tag={auto ? n === l.day ? "light" : n === l.night ? "dark" : "" : ""} pick={() => { const side = isLight(PALETTES[n]) ? { day: n } : { night: n }; set(auto ? side : { theme: n, ...side }); }} />)}</div>
+    <h3>Accent colour</h3><Accents value={l.accent} pick={(accent) => set({ accent })} /></div></>;
+}
+const showTheme = () => open("Theme", () => <Themes />);
 /** The answer to a question on the side. */
 function Side() {
   const a = aside.value;
@@ -185,7 +201,7 @@ const COMMANDS: Command[] = [
   { name: "find", also: "search record", text: "Search everything in this chat", run: () => { tab.value = "chat"; finding.value = true; } },
   { name: "rewind", also: "undo back", text: "Go back to before a message", run: showRewind },
   { name: "background", also: "jobs", text: "Commands that go on in the background", run: showJobs },
-  { name: "theme", also: "light dark colors", text: "Light, dark, or for colour blindness", run: showTheme },
+  { name: "theme", also: "light dark colors", text: "Choose a theme and an accent colour", run: showTheme },
   { name: "all", also: "verbose", text: "Show every line and thought, or less", run: () => { toggleAll(); say(all.value ? "Showing everything" : "Showing the short form"); } },
   { name: "files", text: "Look at the files", run: () => { tab.value = "files"; } },
   { name: "edits", also: "diff", text: "Look at what the AI edited", run: () => { tab.value = "changes"; } },
@@ -199,16 +215,18 @@ const COMMANDS: Command[] = [
 function Menu() {
   const s = state.value, a = s?.ais.find((x) => x.id === s.ai), go = (run: () => void) => () => { close(); setTimeout(run, 0); };
   if (!s) return null;
+  const running = s.jobs.jobs.filter((j) => j.state === "running").length;
   return <>
-    <Line title="New chat" run={go(() => void attempt(newChat))} /><Line title="Earlier chats" detail={`${s.chats.length} in this project`} run={go(showChats)} />
-    <h3>The AI</h3>
-    <Line title="Switch AI" detail={screen.value === "claude" ? "Claude Code" : screen.value === "together" ? "Together" : a ? personaOf(a).name : ""} run={go(showAis)} /><Line title="Model" detail={a?.model || "Choose a model"} run={go(showModels)} />
-    <Line title="What it may do by itself" detail={powerNow()} run={go(showPower)} />
-    {a?.local && <Line title={THINKS[a.think][0]} detail={THINKS[a.think][1]} end={<span class="more">Change</span>} run={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))} />}
-    <h3>Here</h3>
-    <Line title="Show every line and thought" end={<i class={`switch ${all.value ? "on" : ""}`} aria-label={all.value ? "On" : "Off"} />} run={toggleAll} /><Line title="Find in this chat" run={go(() => { tab.value = "chat"; finding.value = true; })} /><Line title="Go back to before a message" run={go(showRewind)} /><Line title="Background commands" detail={s.jobs.jobs.some((j) => j.state === "running") ? `${s.jobs.jobs.filter((j) => j.state === "running").length} running` : undefined} run={go(showJobs)} /><Line title="Copy the last answer" run={go(lastAnswer)} />
-    <Line title="Theme" detail={THEME_NAMES[s.theme][0]} run={go(showTheme)} />
-    <Line title="This phone and updates" run={go(showPhone)} />
+    <Group><Line icon={<Plus size={17} />} title="New chat" run={go(() => void attempt(newChat))} /><Line icon={<History size={17} />} title="Earlier chats" detail={`${s.chats.length} in this project`} run={go(showChats)} /></Group>
+    <Group title="The AI">
+      <Line icon={<Bot size={17} />} title="Switch AI" detail={screen.value === "claude" ? "Claude Code" : screen.value === "together" ? "Together" : a ? personaOf(a).name : ""} run={go(showAis)} /><Line icon={<Cpu size={17} />} title="Model" detail={a?.model || "Choose a model"} run={go(showModels)} />
+      <Line icon={<ShieldCheck size={17} />} title="What it may do by itself" detail={powerNow()} run={go(showPower)} />
+      {a?.local && <Line icon={<Brain size={17} />} title={THINKS[a.think][0]} detail={THINKS[a.think][1]} end={<span class="more">Change</span>} run={() => void attempt(() => call("phone:think", a.id, NEXT_THINK[a.think]))} />}</Group>
+    <Group title="This chat">
+      <Line icon={<Eye size={17} />} title="Show every line and thought" end={<i class={`switch ${all.value ? "on" : ""}`} aria-label={all.value ? "On" : "Off"} />} run={toggleAll} /><Line icon={<Search size={17} />} title="Find in this chat" run={go(() => { tab.value = "chat"; finding.value = true; })} /><Line icon={<Back size={17} />} title="Go back to before a message" run={go(showRewind)} /><Line icon={<SquareTerminal size={17} />} title="Background commands" detail={running ? `${running} running` : undefined} run={go(showJobs)} /><Line icon={<Copy size={17} />} title="Copy the last answer" run={go(lastAnswer)} /></Group>
+    <Group title="Umbra">
+      <Line icon={<Palette size={17} />} title="Theme" detail={nameOf(s.looks.theme)} run={go(showTheme)} />
+      <Line icon={<Smartphone size={17} />} title="This phone and updates" run={go(showPhone)} /></Group>
   </>;
 }
 
@@ -378,7 +396,7 @@ function Terminals() {
 function Project({ p }: { p: PhoneProject }) {
   const [more, setMore] = useState(false), shown = more ? p.chats : p.chats.slice(0, 3);
   return <section class="project"><header><button class="name" onClick={() => visit(p.root)}><i class={`dot ${p.state}`} /><b>{p.name}</b>{STATES[p.state] ? <em class={p.state}>{STATES[p.state]}</em> : <small>{p.root.split("/").slice(-3, -1).join("/")}</small>}</button>
-    <button class="act" aria-label={`New chat in ${p.name}`} onClick={() => visit(p.root, newChat)}>+ new</button></header>
+    <button class="act" aria-label={`New chat in ${p.name}`} onClick={() => visit(p.root, newChat)}><span>+ new</span></button></header>
     {shown.map((c) => <button key={c.id} class="session" onClick={() => visitChat(p.root, c)}><span>{c.title}</span><small>{ago(c.updated)}</small></button>)}
     {p.chats.length > 3 && <button class="session rest" onClick={() => setMore(!more)}>{more ? "Show less" : `… +${p.chats.length - 3} chats`}</button>}
     {!p.chats.length && <button class="session rest" onClick={() => visit(p.root)}>No chats yet</button>}</section>;
@@ -394,7 +412,7 @@ function Home() {
       setScreen("ai"); await newChat(); attachments.value = []; await send(t); draft.value ||= text; if (!attachments.value.length) attachments.value = files;
     }); };
   return <div class="home tty">
-    <header class="bar"><Logo size={2.4} /><h1>Umbra</h1><small class={online ? "on" : ""}>{online ? "your Mac is connected" : "connecting…"}</small><button class="icon" aria-label="This phone" onClick={showPhone}><Ellipsis size={20} /></button></header>
+    <header class="bar"><Logo size={2.6} /><h1>umbra</h1><small class={online ? "on" : ""}>{online ? "your Mac is connected" : "connecting…"}</small><button class="icon" aria-label="This phone" onClick={showPhone}><Ellipsis size={20} /></button></header>
     <Offline />
     <UpdateBar open={showUpdates} />
     <div class="scroll">

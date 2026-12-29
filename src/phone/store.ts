@@ -114,7 +114,7 @@ function apply(event: string, payload: any): void {
     if (s.running && (!state.value?.busy || state.value.root !== s.root || !work.value.since)) work.value = { since: Date.now() - s.running.ms, written: s.running.tokens, more: 0 };
     if (s.busy) suggestion.value = "";
     if (state.value && state.value.view.meta?.id !== s.view.meta?.id) suggestion.value = "";
-    state.value = s; link.value = "online"; useTheme(s.theme);
+    state.value = s; link.value = "online"; useTheme(s.looks);
     if (s.root) { project = s.root; remember("project", project); }
     activity.value = s.busy ? activity.value || "Working" : "";
     if (screen.value === "claude" && !s.claude) setScreen("ai");

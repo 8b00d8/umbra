@@ -125,7 +125,7 @@ const scenarios = {
     await page.keyboard.type("sleep 60\n"); await page.waitForTimeout(400); await page.keyboard.press("Control+c"); await page.keyboard.type("echo inter$((1+1))\n"); await until("ctrl-c", async () => (await screen()).includes("inter2"));
     await page.getByRole("button", { name: "New terminal" }).click(); await until("second terminal", async () => await page.locator(".term-tab").count() === 2);
     // preview, live reload, css, error reporting
-    await row("index.html").click(); await menu("run.file");
+    await row("index.html").click(); await page.locator(".tab.active", { hasText: "index.html" }).waitFor(); await menu("run.file");
     const frame = page.frameLocator(".frame-host iframe"); await frame.getByText("Preview one").waitFor();
     await page.getByText("1 error").first().waitFor();
     writeFileSync(path.join(dir, "index.html"), readFileSync(path.join(dir, "index.html"), "utf8").replace("Preview one", "Preview two")); await frame.getByText("Preview two").waitFor();
@@ -166,7 +166,7 @@ const scenarios = {
     await page.getByPlaceholder("Paste your key").fill("sk-test-key"); await page.getByRole("button", { name: "Save key" }).click(); await page.getByText(/Key (saved, encrypted|kept until you quit)/).first().waitFor();
     for (const f of ["settings.json", "keys.json"]) if (existsSync(path.join(data, f))) assert.ok(!readFileSync(path.join(data, f), "utf8").includes("sk-test-key"));
     // the loaded model was found and chosen without being asked for
-    await page.locator(".status-bar .model", { hasText: "mock-1" }).waitFor(); await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings");
+    await page.locator(".model-list .active", { hasText: "mock-1" }).getByText("Loaded").waitFor(); await shot("settings"); await page.keyboard.press("Escape"); await page.locator(".status-bar .model", { hasText: "mock-1" }).waitFor();
     loaded = "mock-2"; await page.locator(".status-bar .model").click(); await page.locator(".picker button", { hasText: /mock-2.*loaded/ }).click(); await page.locator(".status-bar .model", { hasText: "mock-2" }).waitFor();
     await menu("ai.new");
     // coordinated edit across files, reviewed before anything is written
@@ -266,7 +266,7 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     await page.locator(".claude-code .term textarea, .claude-code textarea").first().focus(); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Continue last session" }).waitFor();
     // everything is still there after a restart of the window
     await page.reload(); await page.locator(".claude-code h1").waitFor(); await roster("First AI").click(); await page.locator(".chat-empty, .user").first().waitFor(); await page.locator(".chat-list .saved", { hasText: "Show me the logo" }).click(); await page.getByText("Still here.").waitFor(); await page.locator(".shot img").waitFor();
-    await menu("settings.open"); await page.getByLabel(/What First AI remembers/).waitFor(); await page.waitForTimeout(300); await shot("ai-settings");
+    await menu("settings.open"); await page.getByRole("tab", { name: "AI providers" }).click(); await page.getByLabel(/What First AI remembers/).waitFor(); await page.waitForTimeout(300); await shot("ai-settings");
     await page.getByRole("tab", { name: "Permissions" }).click(); await page.getByText("Protected files", { exact: true }).waitFor(); await shot("ai-permissions"); await page.getByRole("tab", { name: "About" }).click(); await page.getByText(/^Version \d/).waitFor();
     x.problems = x.problems.filter((p) => !/undefinedFn/.test(p));
     ai.closeAllConnections(); ai.close();
@@ -487,7 +487,7 @@ scenarios.tasks = async (started) => {
   await menu("view.sidebar"); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
   await page.getByRole("button", { name: "Send on WhatsApp" }).click(); await page.getByLabel("To", { exact: true }).fill("0151 2345678"); await page.locator(".task-form textarea").fill("Good morning"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText(/needs its country code/).waitFor();
   await page.getByLabel("To", { exact: true }).fill("+49 151 23456789"); await page.getByRole("button", { name: "Sun", exact: true }).click(); await shot("tasks-form"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText("WhatsApp to +4915123456789: Good morning").waitFor(); await shot("tasks-list");
-  await page.getByRole("button", { name: "Do it now" }).first().click(); await page.getByText("Nothing changed today.").waitFor(); await page.getByText(/Done by Local in/).waitFor(); await shot("tasks-done");
+  await page.getByRole("button", { name: "Do it now" }).first().click(); await page.getByText(/Done by Local in/).waitFor(); await shot("tasks-done"); await page.keyboard.press("Escape"); await page.getByText("Nothing changed today.").waitFor(); await menu("settings.open");
   const saved = JSON.parse(readFileSync(path.join(x.data, "tasks.json"), "utf8")); assert.equal(saved.length, 2); assert.deepEqual(saved.find((t) => t.kind === "whatsapp").days, [1, 2, 3, 4, 5, 6]);
   await page.getByRole("tab", { name: "Permissions" }).click(); await page.locator(".folders code", { hasText: docs }).waitFor(); await shot("tasks-permissions"); ai.close(); return x;
 };
@@ -610,8 +610,8 @@ scenarios.console = async (started) => {
   await page.keyboard.press("Control+e"); const record = page.getByRole("region", { name: "Full record" }); await record.locator(".user", { hasText: "line 119" }).waitFor(); await page.keyboard.press("/"); await page.getByLabel("Search the record").waitFor(); await page.keyboard.type("waiting"); await record.getByText(/^\d of [2-9]$/).waitFor(); const first = await record.getByRole("status").innerText(); await page.keyboard.press("Enter"); await page.keyboard.press("n"); assert.notEqual(await record.getByRole("status").innerText(), first); await shot("record"); await page.keyboard.press("g"); await until("top", async () => await record.locator(".messages").evaluate((e) => e.scrollTop) === 0); await page.keyboard.press("?"); await record.getByText("previous, next message of yours").waitFor(); await page.keyboard.press("q"); await record.waitFor({ state: "detached" });
   // the status line and the themes
   await box.focus(); await ask("/statusline"); await page.locator(".picker button", { hasText: "Folder, model and memory" }).click(); await page.locator(".statusline", { hasText: `${path.basename(dir)}  ` }).waitFor(); assert.match(await page.locator(".statusline").innerText(), /  mock  \d+% of memory used$/);
-  for (const [name, bg] of [["Light", "rgb(255, 255, 255)"], ["Light, for colour blindness", "rgb(255, 255, 255)"], ["Dark, for colour blindness", "rgb(0, 0, 0)"], ["Dark", "rgb(0, 0, 0)"]]) { await ask("/theme"); await page.locator(".picker button").filter({ has: page.getByText(name, { exact: true }) }).click(); await until(name, async () => await page.locator(".body.ai").evaluate((e) => getComputedStyle(e).backgroundColor) === bg); await page.waitForTimeout(250); await shot(`theme-${name.replace(/\W+/g, "-").toLowerCase()}`); }
-  await ask("/theme"); await page.getByRole("dialog", { name: "Theme" }).waitFor(); await page.keyboard.press("2"); await until("light", async () => await page.locator(".body.ai").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(255, 255, 255)"); await ask("/settings"); await page.getByRole("tab", { name: "Editor" }).click(); await page.getByLabel("Theme").waitFor(); await shot("light-settings");
+  for (const [name, bg] of [["Light", "rgb(255, 255, 255)"], ["Light, for colour blindness", "rgb(255, 255, 255)"], ["Dark, for colour blindness", "rgb(0, 0, 0)"], ["Dark", "rgb(0, 0, 0)"]]) { await ask("/theme"); await page.getByLabel("Filter").fill(name); await page.locator(".picker button").filter({ has: page.getByText(name, { exact: true }) }).click(); await until(name, async () => await page.locator(".body.ai").evaluate((e) => getComputedStyle(e).backgroundColor) === bg); await page.waitForTimeout(250); await shot(`theme-${name.replace(/\W+/g, "-").toLowerCase()}`); }
+  await ask("/theme"); await page.getByRole("dialog", { name: "Theme" }).waitFor(); await page.keyboard.type("white"); await page.keyboard.press("Enter"); await until("light", async () => await page.locator(".body.ai").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(255, 255, 255)"); await ask("/settings"); await page.getByRole("tab", { name: "Appearance" }).click(); await page.getByRole("radiogroup", { name: "Theme", exact: true }).waitFor(); await shot("light-settings");
   ai.close(); slow(); return x;
 };
 scenarios.phone = async (started) => {
@@ -707,7 +707,7 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   await command("/find"); await p.getByLabel("Find in this chat").fill("holding"); await p.locator(".find").getByText(/^\d+ of \d+$/).waitFor(); await snap("find"); await p.getByRole("button", { name: "Close search" }).click();
   await mbox.focus(); await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "a\nb\nc\nd\ne"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); }); assert.match(await mbox.inputValue(), /^\[Pasted text #1 \+5 lines\]$/); await mbox.fill("");
   await command("/rewind"); await p.locator(".sheet .line-row", { hasText: "hold on a moment" }).click(); await p.locator(".sheet .line-row", { hasText: "Only the chat" }).click(); await until("back", async () => await mbox.inputValue() === "hold on a moment"); assert.equal(await p.locator(".user", { hasText: "hold on a moment" }).count(), 0); await mbox.fill("");
-  await command("/theme"); await p.locator(".sheet .line-row", { hasText: "White, for bright rooms" }).click(); await until("light", async () => await p.evaluate(() => document.documentElement.dataset.theme) === "light"); await until("light on the Mac", async () => await page.evaluate(() => document.documentElement.dataset.theme) === "light"); await snap("light"); await p.getByRole("button", { name: "Menu" }).click(); await snap("light-menu"); await p.getByRole("button", { name: "Close" }).click();
+  await command("/theme"); await p.getByRole("radio", { name: "Light", exact: true }).waitFor(); await snap("themes"); await p.getByRole("radio", { name: "Light", exact: true }).click(); await until("light", async () => await p.evaluate(() => document.documentElement.dataset.theme) === "light"); await until("light on the Mac", async () => await page.evaluate(() => document.documentElement.dataset.theme) === "light"); await snap("light"); await p.getByRole("button", { name: "Close" }).click(); await p.getByRole("button", { name: "Menu" }).click(); await snap("light-menu"); await p.getByRole("button", { name: "Close" }).click();
   // removed: out at once
   const { devices: [d] } = (await page.evaluate(() => window.umbra.invoke("remote:status", []))).value; await page.evaluate((id) => window.umbra.invoke("remote:remove", [id]), d.id); await p.getByText("Connect to your Mac").waitFor();
   await context.close(); await browser.close(); ai.close(); return x;
@@ -831,6 +831,41 @@ scenarios.site = async (started) => {
   await p.getByLabel("Message", { exact: true }).fill("hello at home"); await p.getByRole("button", { name: "Send" }).click(); await until("answer at home", () => seen.some((t) => t.includes("hello at home")));
   assert.equal((await page.evaluate(() => window.umbra.invoke("remote:status", []))).value.devices.length, 1); // still one phone
   await context.close(); await browser.close(); await stop(); front.closeAllConnections(); front.close(); ai.close(); return x;
+};
+
+// Themes, and Settings as a page of its own.
+scenarios.looks = async (started) => {
+  const ai = await mock(async (text, last) => last.role === "tool" ? "Done. `add` now has a **comment**." : text.includes("comment") ? [["edit_file", { path: "src/math.ts", old_text: "  return a + b;", new_text: "  // plus\n  return a + b;" }]] : "Hello."), dir = project(FILES);
+  const x = await launch("looks", dir, { layout: "ai", editMode: "auto", recents: [dir], providers: [ai.provider], activeProvider: "qwen" }, started), { page, menu, until, shot, app, data } = x;
+  const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); }, saved = () => JSON.parse(readFileSync(path.join(data, "settings.json"), "utf8"));
+  const ground = (sel = ".body.ai") => page.locator(sel).evaluate((e) => getComputedStyle(e).backgroundColor), rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  await page.locator(".hail").waitFor(); await page.waitForTimeout(300); await shot("looks-start");
+  await ask("add a comment"); await page.getByText("now has a").first().waitFor(); await page.locator(".edited .add").first().waitFor();
+  // Settings take the whole window and leave everything behind them as it was
+  await menu("settings.open"); await page.getByRole("heading", { name: "Appearance" }).waitFor(); assert.equal(await page.locator(".body.ai").isVisible(), false); await page.waitForTimeout(200); await shot("looks-appearance");
+  const themes = page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio"); assert.ok(await themes.count() >= 30, "many themes");
+  for (const [name, id, bg] of [["Nord", "nord", "#2e3440"], ["Paper", "paper", "#f7f1e3"], ["Phosphor", "phosphor", "#030a04"], ["Dracula", "dracula", "#282a36"], ["Solarized Light", "solarized-light", "#fdf6e3"], ["Ember", "ember", "#140d0a"], ["Sakura", "sakura", "#fdf2f5"]]) {
+    await page.getByRole("radio", { name, exact: true }).click(); await until(name, async () => await ground(".settings") === rgb(bg)); assert.equal(saved().theme, id);
+    if (["nord", "paper"].includes(id)) await shot(`looks-appearance-${id}`);
+    await page.keyboard.press("Escape"); await page.locator(".body.ai").waitFor(); assert.equal(await ground(), rgb(bg)); await page.waitForTimeout(60); await shot(`looks-chat-${id}`); await menu("settings.open"); await page.locator(".settings").waitFor();
+  }
+  await page.getByRole("button", { name: "light", exact: true }).click(); assert.ok(await page.getByRole("radio", { name: "Paper" }).isVisible()); assert.equal(await page.getByRole("radio", { name: "Nord" }).count(), 0); await page.getByRole("button", { name: "all", exact: true }).click();
+  // an accent colour goes with every theme
+  const tone = () => page.locator(".settings [role=tab].active").evaluate((e) => getComputedStyle(e).color), before = await tone(); await page.getByRole("radio", { name: "Green", exact: true }).click(); await until("accent", async () => await tone() !== before); assert.equal(saved().accent, "green"); await page.getByRole("radio", { name: "The theme's own" }).click(); await until("own accent", async () => await tone() === before);
+  // like the device: one theme for its light and one for its dark mode
+  await page.getByRole("switch", { name: "Like the device" }).click(); await page.getByRole("radio", { name: "Mint" }).click(); await page.getByRole("radio", { name: "Tokyo Night" }).click(); await page.emulateMedia({ colorScheme: "light" }); await until("light mode", async () => await ground(".settings") === rgb("#f1f8f3")); await page.emulateMedia({ colorScheme: "dark" }); await until("dark mode", async () => await ground(".settings") === rgb("#1a1b26")); await shot("looks-auto"); await page.emulateMedia({ colorScheme: null });
+  await page.getByRole("switch", { name: "Like the device" }).click(); await page.getByRole("radio", { name: "Dark", exact: true }).click();
+  // text size, search, and every page
+  await page.getByRole("button", { name: "Larger text" }).click(); await page.getByRole("button", { name: "Larger text" }).click(); await until("text size", async () => await page.locator(".chat.tty").evaluate((e) => getComputedStyle(e).fontSize) === "15px"); await page.getByRole("button", { name: "Smaller text" }).click(); await page.getByRole("button", { name: "Smaller text" }).click();
+  await page.getByLabel("Find a setting").fill("secret"); await page.locator(".settings-hits button", { hasText: "Protected files" }).click(); await page.getByRole("heading", { name: "Permissions" }).waitFor(); await page.locator(".setting.found", { hasText: "Protected files" }).waitFor();
+  for (const name of ["Chat", "Permissions", "AI providers", "Prompts", "Tasks", "Editor", "iPhone", "About"]) { await page.getByRole("tab", { name, exact: true }).click(); await page.getByRole("heading", { name, exact: true, level: 1 }).waitFor(); await page.waitForTimeout(120); await shot(`looks-settings-${name.replace(" ", "-").toLowerCase()}`); const wide = await page.locator(".settings-body").evaluate((e) => e.scrollWidth - e.clientWidth); assert.ok(wide <= 0, `${name} is ${wide}px too wide`); }
+  // opening something else puts them away
+  await page.getByRole("tab", { name: "Appearance" }).click(); await menu("view.explorer"); await page.locator(".tree-row", { hasText: "hello.py" }).click(); await page.locator(".view-line").first().waitFor(); await shot("looks-files");
+  await page.evaluate(() => window.umbra.invoke("settings:set", [{ theme: "latte", dayTheme: "bad", accent: "nonsense" }])).then((r) => { assert.equal(r.value.theme, "latte"); assert.equal(r.value.dayTheme, "light"); assert.equal(r.value.accent, ""); });
+  await menu("palette.commands"); await page.locator(".palette-item").first().waitFor(); await page.waitForTimeout(200); await shot("looks-palette"); await page.keyboard.press("Escape"); await menu("view.layout"); await page.locator(".body.code").waitFor(); await page.waitForTimeout(300); await shot("looks-code");
+  await page.evaluate(() => window.umbra.invoke("settings:set", [{ theme: "gruvbox" }])); await menu("editor.zoomIn"); await page.waitForTimeout(300); await shot("looks-code-gruvbox"); await menu("folder.close"); await page.locator(".welcome").waitFor(); await page.waitForTimeout(200); await shot("looks-welcome-gruvbox"); await menu("settings.open"); await page.getByRole("radio", { name: "Dark", exact: true }).click(); await page.keyboard.press("Escape"); await page.locator(".welcome").waitFor(); await page.waitForTimeout(200); await shot("looks-welcome");
+  // the window starts in the theme's own background, before the page is there
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark"); ai.close(); return x;
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(scenarios);

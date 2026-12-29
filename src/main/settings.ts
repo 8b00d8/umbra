@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { THEMES, type KeyState, type ProviderConfig, type Settings, type ThemeName } from "../shared/types";
+import { isAccent, isTheme } from "../shared/palettes";
+import type { KeyState, ProviderConfig, Settings } from "../shared/types";
 import { UserError } from "./errors";
 
 export const DEFAULTS: Settings = {
@@ -39,6 +40,10 @@ export const DEFAULTS: Settings = {
     { name: "page", text: "Create a one-page website and show it to me. It is about: " },
   ],
   theme: "dark",
+  dayTheme: "light",
+  nightTheme: "dark",
+  accent: "",
+  textSize: 13,
   statusLine: "",
   suggestions: true,
   quickKey: true,
@@ -107,7 +112,13 @@ function pick(input: Record<string, any>): Partial<Settings> {
     } else if (key === "news") {
       out[key] = value === "own" ? value : "";
     } else if (key === "theme") {
-      out[key] = THEMES.includes(value as ThemeName) ? value : "dark";
+      out[key] = isTheme(value) ? value : "dark";
+    } else if (key === "dayTheme" || key === "nightTheme") {
+      out[key] = isTheme(value) && value !== "auto" ? value : DEFAULTS[key];
+    } else if (key === "accent") {
+      out[key] = isAccent(value) ? value : "";
+    } else if (key === "textSize") {
+      out[key] = Math.min(20, Math.max(11, Math.round(value) || 13));
     } else if (key === "statusLine") {
       out[key] = value.trim().slice(0, 2000);
     } else if (key === "layout") {

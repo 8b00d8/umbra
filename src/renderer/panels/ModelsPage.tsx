@@ -6,6 +6,7 @@ import { call, on } from "../api";
 import { chooseModel, loadModels } from "../chat/models";
 import { settings } from "../state";
 import { update } from "../ui/Update";
+import { Box } from "../ui/Box";
 import { attempt, confirm, IconButton, toast } from "../ui/overlays";
 
 export const modelJobs = signal<ModelJob[]>([]);
@@ -59,28 +60,23 @@ export function ModelsPage() {
   const move = async (list: FoundModel[]) => { if (await askToMove(list)) { await moveIn(list); await refresh(); } };
   const download = (name: string) => void attempt(async () => { const at = await call("models:download", name); toast(`${at} is ready`, "ok"); await settle(at); await refresh(); });
   return <div class="models-page">
-    <p class="lead">Umbra runs these models by itself, on this computer. You need neither LM Studio nor Ollama for them.</p>
     {error && <p class="warn">{error}</p>}
     {jobs.length > 0 && <div class="model-jobs">{jobs.map((j) => <div key={j.name} class={`model-job ${j.error ? "failed" : ""}`} role="status">
       <div><b>{j.name}</b><small>{j.error ?? `${j.step}${j.total ? `, ${gb(j.done)} of ${gb(j.total)}` : "…"}`}</small></div>
       <IconButton small label={j.error ? `Close ${j.name}` : `Stop ${j.name}`} onClick={() => void call("models:cancel", j.name)}><X size={13} /></IconButton>
       {!j.error && <progress max={j.total || 1} value={j.total ? j.done : undefined} aria-label={`Progress of ${j.name}`} />}</div>)}</div>}
 
-    <h2>In Umbra</h2>
-    {!own ? <p class="muted">Looking…</p> : !own.length ? <p class="muted">No models yet. {can.length ? "Move the ones you already have in, just below." : "Find one below."}</p> : <ul class="model-rows">{own.map((m) => <li key={m.name}>
+    <Box title="In Umbra">{!own ? <p class="muted">Looking…</p> : !own.length ? <p class="muted">No models yet. {can.length ? "Move the ones you already have in, just below." : "Find one below."}</p> : <ul class="model-rows">{own.map((m) => <li key={m.name}>
       <div><b>{m.name}</b><small>{[gb(m.size), m.parameters, m.loaded && "In memory", FITS[m.fits]].filter(Boolean).join(" · ")}</small></div>
       {used === m.name && active ? <span class="tag">In use</span> : <button class="btn small" onClick={() => void chooseModel("umbra", m.name, true)}>Use</button>}
-      <IconButton small label={`Delete ${m.name}`} onClick={() => void confirm(`Delete ${m.name}?`, `This frees ${gb(m.size)}. To use it again you would have to download it.`, "Delete", true).then((yes) => yes && attempt(async () => { await call("models:remove", m.name); if (used === m.name) await chooseModel("umbra", ""); await refresh(); }))}><Trash2 size={13} /></IconButton></li>)}</ul>}
+      <IconButton small label={`Delete ${m.name}`} onClick={() => void confirm(`Delete ${m.name}?`, `This frees ${gb(m.size)}. To use it again you would have to download it.`, "Delete", true).then((yes) => yes && attempt(async () => { await call("models:remove", m.name); if (used === m.name) await chooseModel("umbra", ""); await refresh(); }))}><Trash2 size={13} /></IconButton></li>)}</ul>}</Box>
 
-    {found.length > 0 && <>
-      <h2>In your other apps{can.length > 1 && <button class="btn small primary" disabled={jobs.some((j) => j.kind === "move" && !j.error)} onClick={() => void move(can)}>Move all into Umbra</button>}</h2>
-      <ul class="model-rows">{found.map((f) => <li key={f.id}><div><b>{f.name}</b><small>{f.problem ?? `${f.from} · ${gb(f.size)}`}</small></div>
-        {f.problem ? f.look && <button class="btn small" onClick={() => setQuery(f.look!)}>Find it</button> : <button class="btn small" disabled={jobs.some((j) => j.name === f.name && !j.error)} onClick={() => void move([f])}>Move into Umbra</button>}</li>)}</ul></>}
+    {found.length > 0 && <Box title="In your other apps" end={can.length > 1 && <button class="btn small primary" disabled={jobs.some((j) => j.kind === "move" && !j.error)} onClick={() => void move(can)}>Move all into Umbra</button>}><ul class="model-rows">{found.map((f) => <li key={f.id}><div><b>{f.name}</b><small>{f.problem ?? `${f.from} · ${gb(f.size)}`}</small></div>
+        {f.problem ? f.look && <button class="btn small" onClick={() => setQuery(f.look!)}>Find it</button> : <button class="btn small" disabled={jobs.some((j) => j.name === f.name && !j.error)} onClick={() => void move([f])}>Move into Umbra</button>}</li>)}</ul></Box>}
 
     {settings.value?.ownOnly && <p class="muted only">Umbra does not use LM Studio or Ollama. <button class="link" onClick={() => void attempt(async () => { await call("models:only", false); })}>Use them again</button></p>}
 
-    <h2>Get more</h2>
-    <Browse key={query} start={query} have={new Set(own?.map((m) => m.name))} download={download} />
+    <Box title="Get more"><Browse key={query} start={query} have={new Set(own?.map((m) => m.name))} download={download} /></Box>
   </div>;
 }
 

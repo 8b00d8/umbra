@@ -1,4 +1,4 @@
-import { THEMES } from "../shared/types";
+import { nameOf, THEMES } from "../shared/palettes";
 import type { UiAction } from "../shared/types";
 import { call, on } from "./api";
 import { messages, ownOrigin, previewFile, previewUrl, url } from "./panels/preview-store";
@@ -9,7 +9,7 @@ import { closeDialog, confirm } from "./ui/overlays";
 import { monaco, pathOf } from "./editor/monaco";
 import { projects } from "./projects";
 import { activeTab, closeAll, closeTab, dirty, docs, selection, activeId, openFileOrFail, openImage, pageInFront, tabs } from "./editor/tabs";
-import { gitStatus, layout, openView, settings, sidebar, updateSettings, workspace, type SidebarView } from "./state";
+import { settingsOpen, gitStatus, layout, openView, settings, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 
 const VIEWS: Record<string, SidebarView> = { files: "explorer", explorer: "explorer", search: "search", git: "git", chats: "chats" };
 const label = (view: SidebarView) => view === "explorer" ? "files" : view;
@@ -36,6 +36,7 @@ function describe(): string {
     ...(problems.length ? [`Problems in open files:\n${problems.slice(0, 15).join("\n")}`] : []),
     ...(git?.isRepo ? [`Git: branch ${git.branch ?? "(detached)"}, ${git.files.length} changed ${git.files.length === 1 ? "file" : "files"}`] : []),
     ...(projects.value.length > 1 ? [`Open projects: ${projects.value.map((p) => p.name + (p.active ? " (this one)" : "")).join(", ")}`] : []),
+    ...(settingsOpen.value ? ["Settings fill the window"] : []),
     `Terminal: ${layout.bottom.value && stage ? "visible" : "hidden"}`,
     `Web preview: ${layout.preview.value && stage ? `${ai && !pageInFront.value ? "open behind the tabs, " : ""}showing ${ownOrigin.value ? url.value.replace(ownOrigin.value + "/", "") || "the project" : url.value}` : "hidden"}`,
     ...(terminalText(12) ? [`End of the terminal:\n${terminalText(12)}`] : []),
@@ -53,6 +54,7 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
   if (action.type === "show-image") { await openImage(action.path); return `The user can see ${action.path} now.`; }
   if (action.type === "confirm") { if (!await confirm("Run this command?", action.command, "Run", false, id)) throw new Error("The user declined"); return "yes"; }
   const target = (action.target ?? "").trim(), key = target.toLowerCase();
+  if (["show", "open_preview", "switch_tab", "layout", "switch_project"].includes(action.action)) settingsOpen.value = false;
   switch (action.action) {
     case "look": return describe();
     case "stop_claude": { const on = !!claudeSession.value && !claudeSession.value.exited; if (on) stopClaude(); return on ? "Claude Code has stopped." : ""; }
@@ -85,8 +87,8 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
       return `Ran "${cmd.label}".`;
     }
     case "set": {
-      const theme = /^\s*theme\s*(?:=|:|to|\s)\s*([\w-]+)\s*$/i.exec(target)?.[1]?.toLowerCase();
-      if (theme) { const to = THEMES.find((t) => t === theme); if (!to) throw new Error(`The themes are ${THEMES.join(", ")}`); await updateSettings({ theme: to }); return `The theme is ${to} now.`; }
+      const theme = /^\s*theme\s*(?:=|:|to|\s)\s*([\p{L}\w -]+?)\s*$/iu.exec(target)?.[1]?.toLowerCase();
+      if (theme) { const to = THEMES.find((t) => t === theme) ?? THEMES.find((t) => nameOf(t).toLowerCase() === theme) ?? THEMES.find((t) => nameOf(t).toLowerCase().includes(theme)); if (!to) throw new Error(`The themes are ${THEMES.join(", ")}`); await updateSettings({ theme: to }); return `The theme is ${to} now.`; }
       const [, name = "", value = ""] = /^\s*(\w+)\s*(?:=|:|to|\s)\s*(\w+)\s*$/.exec(target) ?? [], option = (["fontSize", "tabSize", "wordWrap", "minimap"] as const).find((o) => o.toLowerCase() === name.toLowerCase());
       if (!option) throw new Error("Only theme, fontSize, tabSize, wordWrap and minimap can be set, such as fontSize=16 or theme=light. The user changes everything else in Settings.");
       const number = option === "fontSize" || option === "tabSize";
@@ -100,7 +102,7 @@ export async function perform(action: UiAction, id = ""): Promise<string> {
       else if (key === "sidebar") sidebar.open.value = on;
       else if (key === "terminal") { if (on) showTerminal(); else layout.bottom.value = false; }
       else if (key === "preview") { if (on) await previewFile(activeTab.value?.path); else layout.preview.value = false; }
-      else if (key === "settings") { if (on) run("settings.open"); else await closeTab("settings"); }
+      else if (key === "settings") { if (on) run("settings.open"); else settingsOpen.value = false; }
       else throw new Error(`There is no panel named "${target}". Panels: files, search, git, chats, terminal, preview, settings.`);
       return `${key} is ${on ? "visible" : "hidden"} now.${on && key === "terminal" ? " You cannot see what is written in it, so do not describe it." : ""}`;
     }

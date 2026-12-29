@@ -1,3 +1,4 @@
+import type { AccentName, PaletteName, ThemeName } from "./palettes";
 import type { Intent, Understood } from "./guide";
 // Data contracts shared by the main process, preload bridge and renderer.
 // All paths crossing this boundary are POSIX-style and relative to the open folder.
@@ -113,6 +114,12 @@ export interface Settings {
   /** Texts the user reuses, offered after typing "/". */
   prompts: SavedPrompt[];
   theme: ThemeName;
+  /** The two themes that "auto" changes between. */
+  dayTheme: PaletteName; nightTheme: PaletteName;
+  /** An accent colour in place of the theme's own. Empty for the theme's. */
+  accent: AccentName;
+  /** Size of the text in conversations. */
+  textSize: number;
   /** The user's own shell command, whose output is shown under the message box. Empty for none. */
   statusLine: string;
   /** The next message is suggested in grey. */
@@ -151,8 +158,6 @@ export type KeyState = "none" | "stored" | "session" | "environment";
 export type ChatMode = "agent" | "ask" | "plan";
 /** A command that goes on while the AI does something else. */
 export interface JobInfo { id: string; command: string; state: "running" | "done" | "failed" | "stopped"; since: number; ms?: number; summary: string }
-export const THEMES = ["dark", "light", "dark-colorblind", "light-colorblind", "auto"] as const;
-export type ThemeName = (typeof THEMES)[number];
 export interface Attachment { path: string; startLine?: number; endLine?: number; text?: string }
 export interface ChatRequest {
   text: string;

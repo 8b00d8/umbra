@@ -95,7 +95,7 @@ export function Together() {
           : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || !picked.length} onClick={() => ask(text)}><ArrowUp size={15} /></button>}
       </div>
         <div class="members" role="group" aria-label="Who answers">{members.value.map((id) => { const p = memberOf(id), on = picked.includes(id); return <button key={id} aria-pressed={on} class={on ? "on" : ""} style={{ "--ai": p.color }} title={on ? `Leave ${p.name} out` : `Include ${p.name}`} onClick={() => toggle(id)}><i aria-hidden="true">{on ? "[x]" : "[ ]"}</i>{p.name}</button>; })}
-          {members.value.length < 2 && <button onClick={() => run("settings.open")}><Plus size={11} />Set up another AI</button>}</div>
+          {members.value.length < 2 && <button onClick={() => run("providers.open")}><Plus size={11} />Set up another AI</button>}</div>
       </div>
       {fresh && picked.length > 0 && <div class="starters"><h2>Suggestions</h2>{IDEAS.map((s) => <button key={s} onClick={() => { if (s.endsWith(": ")) { setText(s); box.current?.focus(); } else ask(s); }}><span>{s.trim()}</span><ArrowUp size={13} /></button>)}</div>}
     </section>

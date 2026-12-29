@@ -4,6 +4,7 @@ import qrcode from "qrcode-generator";
 import { Smartphone } from "lucide-preact";
 import type { RemoteStatus } from "../../shared/phone";
 import { call, on } from "../api";
+import { Box } from "../ui/Box";
 import { attempt, confirm } from "../ui/overlays";
 
 const remote = signal<RemoteStatus | null>(null);
@@ -48,11 +49,10 @@ export function PhonePage() {
   const way: Way = chosen ?? (s.site.step !== "off" ? "cloudflare" : "home");
   const address = way === "home" ? s.home[0] : way === "tailscale" ? s.away : s.site.step === "on" ? s.site.address : null;
   return <>
-    <p class="lead">Use Umbra from your iPhone: every project, every AI, Claude Code and the terminal. The work stays on this Mac, so it has to be on.</p>
-    <div class="setting"><div><b>Allow my iPhone</b><p>Off by default. A phone can only connect with the code shown here.</p></div><button class={`toggle ${s.on ? "on" : ""}`} role="switch" aria-checked={s.on} aria-label="Allow my iPhone" onClick={() => change(() => call("remote:set", { on: !s.on }))}><i /></button></div>
+    <Box title="Access"><div class="setting"><div><b>Allow my iPhone</b><p>Off by default. A phone can only connect with the code shown here.</p></div><button class={`toggle ${s.on ? "on" : ""}`} role="switch" aria-checked={s.on} aria-label="Allow my iPhone" onClick={() => change(() => call("remote:set", { on: !s.on }))}><i /></button></div>
     {s.on && s.error && <p class="error-text">{s.error}</p>}
-    {s.on && !s.error && <>
-      <div class="setting"><div><b>Keep this Mac awake</b><p>The screen may turn off, but the Mac does not fall asleep by itself. It still sleeps when you close the lid.</p></div><button class={`toggle ${s.awake ? "on" : ""}`} role="switch" aria-checked={s.awake} aria-label="Keep this Mac awake" onClick={() => change(() => call("remote:set", { awake: !s.awake }))}><i /></button></div>
+    {s.on && !s.error && <div class="setting"><div><b>Keep this Mac awake</b><p>The screen may turn off, but the Mac does not fall asleep by itself. It still sleeps when you close the lid.</p></div><button class={`toggle ${s.awake ? "on" : ""}`} role="switch" aria-checked={s.awake} aria-label="Keep this Mac awake" onClick={() => change(() => call("remote:set", { awake: !s.awake }))}><i /></button></div>}</Box>
+    {s.on && !s.error && <><Box title="Connect a phone">
       <div class="segmented ways" role="tablist">{((s.site.step === "on" ? [["cloudflare", "Cloudflare, and at home"], ["home", "At home only"], ["tailscale", "Tailscale"]] : [["home", "At home"], ["cloudflare", "Anywhere: Cloudflare"], ["tailscale", "Anywhere: Tailscale"]]) as [Way, string][]).map(([id, label]) => <button key={id} role="tab" aria-selected={way === id} class={way === id ? "active" : ""} onClick={() => choose(id)}>{label}</button>)}</div>
       <div class="pairing">
         {address && <Qr text={`${address}/#${s.code}`} />}
@@ -71,9 +71,9 @@ export function PhonePage() {
           </> : <p>This Mac is not in a network. Connect it to the Wi-Fi your iPhone uses.</p>}
         </div>
       </div>
-      {way === "home" && <p class="dim">In the home network the connection is not encrypted, so use it in networks you trust. Notifications need the Cloudflare website.</p>}
-      {s.devices.length > 0 && <><h3 style={{ margin: "18px 0 4px" }}>Phones</h3>{s.devices.map((d) => <div key={d.id} class={`device ${d.online ? "online" : ""}`}><i /><Smartphone size={14} /><b>{d.name}</b><span class="grow dim">{d.online ? "Connected now" : `Last used ${when(d.seen)}`}{d.notify && " · notifications on"}</span>
-        <button class="btn small" onClick={() => void confirm(`Remove ${d.name}?`, "It can no longer use Umbra until you scan a new code.", "Remove", true).then((yes) => { if (yes) change(() => call("remote:remove", d.id)); })}>Remove</button></div>)}</>}
+      {way === "home" && <p class="dim">In the home network the connection is not encrypted, so use it in networks you trust. Notifications need the Cloudflare website.</p>}</Box>
+      {s.devices.length > 0 && <Box title="Phones">{s.devices.map((d) => <div key={d.id} class={`device ${d.online ? "online" : ""}`}><i /><Smartphone size={14} /><b>{d.name}</b><span class="grow dim">{d.online ? "Connected now" : `Last used ${when(d.seen)}`}{d.notify && " · notifications on"}</span>
+        <button class="btn small" onClick={() => void confirm(`Remove ${d.name}?`, "It can no longer use Umbra until you scan a new code.", "Remove", true).then((yes) => { if (yes) change(() => call("remote:remove", d.id)); })}>Remove</button></div>)}</Box>}
     </>}
   </>;
 }

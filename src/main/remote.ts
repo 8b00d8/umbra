@@ -232,7 +232,7 @@ export class Remote {
         try { key ||= this.main.keys.get(x) !== null; } catch { /* the key cannot be read */ }
         return { id: x.id, name: x.name.replace(" (local)", ""), model: x.model, local, ready: key && !!x.model, think: x.think ?? "auto" };
       }),
-      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts, theme: s.theme, jobs: app?.jobs() ?? { waiting: false, jobs: [] },
+      ai: s.activeProvider, power: s.editMode === "review" ? "review" : s.smartCommands ? (s.trust ? "own" : "smart") : "auto", prompts: s.prompts, looks: { theme: s.theme, day: s.dayTheme, night: s.nightTheme, accent: s.accent }, jobs: app?.jobs() ?? { waiting: false, jobs: [] },
       view: app?.view() ?? { meta: null, items: [] }, chats: p?.chats.list() ?? [], busy: p?.agent.busy ?? false, running: p?.agent.running ?? null, plan: app?.plan ?? [], approvals: [...app?.asking.values() ?? []], changes: p?.changes.list() ?? [],
       group: app?.groupView() ?? { meta: null, rounds: [], busy: false }, claude: !!findClaude(), terminals: app?.terminals.list() ?? [], update: this.main.updates.state(),
     };
@@ -418,7 +418,7 @@ export class Remote {
     const settings = app.settings.get();
     switch (channel) {
       case "phone:power": { const own = args[0] === "own", smart = own || args[0] === "smart"; app.settings.set({ editMode: smart ? "auto" : "review", smartCommands: smart, trust: own }); break; }
-      case "phone:theme": app.settings.set({ theme: args[0] }); break;
+      case "phone:theme": { const { theme, day, night, accent } = args[0] ?? {}; app.settings.set({ theme, dayTheme: day, nightTheme: night, accent }); break; }
       case "phone:model": case "phone:think": {
         if (channel === "phone:model" ? typeof args[1] !== "string" : !["auto", "always", "never"].includes(args[1])) throw new UserError("Not allowed");
         app.settings.set({ providers: settings.providers.map((p) => p.id !== args[0] ? p : channel === "phone:model" ? { ...p, model: args[1] } : { ...p, think: args[1] }) }); break;

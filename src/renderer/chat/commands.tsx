@@ -2,8 +2,8 @@ import { signal } from "@preact/signals";
 import { useState } from "preact/hooks";
 import { version } from "../../../package.json";
 import { NEXT_THINK, THINKS } from "../../shared/chat";
-import { THEME_NAMES } from "../../shared/theme";
-import { THEMES, type Settings } from "../../shared/types";
+import { hintOf, nameOf, THEMES } from "../../shared/palettes";
+import { type Settings } from "../../shared/types";
 import { activeProvider, personaOf, statusOf } from "../ais";
 import { call } from "../api";
 import { run } from "../commands";
@@ -73,7 +73,7 @@ async function showJob(id: string): Promise<void> {
     ...(j.state === "running" ? [{ label: "Look again", run: () => void showJob(id) }, { label: "Stop it", run: () => void attempt(() => call("jobs:stop", id)) }] : []), { label: "Back to the list", run: pickJobs }] });
 }
 export const moveToBackground = () => void attempt(async () => { await call("jobs:move"); });
-const pickTheme = () => show({ title: "Theme", options: THEMES.map((t) => ({ label: THEME_NAMES[t][0], hint: THEME_NAMES[t][1], on: settings.value?.theme === t, run: () => void updateSettings({ theme: t }) })) });
+const pickTheme = () => show({ title: "Theme", options: THEMES.map((t) => ({ label: nameOf(t), hint: hintOf(t), on: settings.value?.theme === t, run: () => void updateSettings({ theme: t }) })) });
 const LINES = {
   git: `printf '%s  %s' "$(basename "$PWD")" "$(git branch --show-current 2>/dev/null)"`,
   model: String.raw`j=$(cat); f() { printf %s "$j" | sed -n 's/.*"'"$1"'":"\{0,1\}\([^,"}]*\).*/\1/p'; }; u=$(f used_percentage); printf '%s  %s' "$(basename "$PWD")" "$(f display_name)"; [ "$u" = null ] || printf '  %s%% of memory used' "$u"`,
@@ -123,7 +123,7 @@ export const COMMANDS: { name: string; also?: string; text: string; /** It needs
   { name: "rename", text: "Rename this chat", run: () => thisChat(async (c) => { const t = await prompt("Rename chat", { value: c.title, label: "Rename" }); if (t) await call("chats:rename", c.id, t); }) },
   { name: "export", text: "Save this chat as a document", run: () => thisChat(async (c) => { if (await call("chats:export", c.id)) toast("Chat exported", "ok"); }) },
   { name: "delete", text: "Delete this chat", run: () => thisChat(deleteChat) },
-  { name: "theme", also: "colors light dark", text: "Light, dark, or for colour blindness", run: pickTheme },
+  { name: "theme", also: "colors light dark", text: "Choose between 35 themes and more accents", run: pickTheme },
   { name: "statusline", text: "A line of your own under the message box", run: pickLine },
   { name: "suggestions", text: "Suggest the next message in grey, or not", run: () => { const on = !settings.value!.suggestions; void updateSettings({ suggestions: on }); toast(on ? "The next message is suggested" : "Suggestions are off"); } },
   { name: "status", also: "context usage", text: "Folder, model, memory and tokens", run: aboutUse },

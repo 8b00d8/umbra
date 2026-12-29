@@ -30,12 +30,14 @@ import { results } from "./panels/search-store";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { disposeTerminals } from "./panels/terminal-store";
 import { loadProjects, projects } from "./projects";
-import { aiLayout, gitStatus, layout, openView, refreshGit, settings, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
+import { aiLayout, gitStatus, layout, openView, refreshGit, settings, settingsOpen, showView, sidebar, updateSettings, workspace, type SidebarView } from "./state";
 import { Avatar, TogetherMark } from "./ui/Avatar";
 import { loadUpdate, UpdateCard } from "./ui/Update";
-import { settingsPage } from "./panels/Settings";
+import { settingsPage, SettingsView } from "./panels/Settings";
+import { Box } from "./ui/Box";
+import { Logo } from "../shared/term";
 import { MoveCard } from "./panels/ModelsPage";
-import { attempt, IconButton, openMenu, Overlays, Resizer, toast, toastError } from "./ui/overlays";
+import { attempt, IconButton, openMenu, Overlays, Resizer, Toasts, toast, toastError } from "./ui/overlays";
 import { Palette } from "./ui/Palette";
 import { palette } from "./ui/palette-state";
 
@@ -51,7 +53,7 @@ function ProjectTabs() {
   return (
     <div class="projects" role="tablist" aria-label="Projects">
       {projects.value.map((p, i) => <div key={p.root} class={`project ${p.active ? "active" : ""} ${p.state}`} onContextMenu={(e) => openMenu(e, [{ label: "Close Project", run: () => close(p.root) }, { label: "Close Others", run: () => { for (const x of projects.value) if (x.root !== p.root) close(x.root); } }])}>
-        <button role="tab" aria-selected={p.active} title={`${p.root}${i < 9 ? ` (${keys(`Mod+${i + 1}`)})` : ""}${states[p.state] && `\n${states[p.state]}`}`} onClick={() => open(p.root)} onAuxClick={(e) => { if (e.button === 1) close(p.root); }}><i class="dot" /><span>{p.name}</span></button>
+        <button role="tab" aria-selected={p.active} title={`${p.root}${i < 9 ? ` (${keys(`Mod+${i + 1}`)})` : ""}${states[p.state] && `\n${states[p.state]}`}`} onClick={() => open(p.root)} onAuxClick={(e) => { if (e.button === 1) close(p.root); }}>{i < 9 && <em aria-hidden="true">{i + 1}</em>}<span>{p.name}</span><i class="dot" /></button>
         <button class="shut" aria-label={`Close ${p.name}`} onClick={() => close(p.root)}><X size={11} /></button></div>)}
       <IconButton small label="Open another project" onClick={(e) => openMenu(e, [...past.slice(0, 8).map((x) => ({ label: x.split("/").pop()!, hint: x.split("/").slice(-2, -1)[0], run: () => open(x) })), ...(past.length ? ["-" as const] : []),
         { label: "Umbra folder", run: () => void openHome() }, { label: "Open Folder…", hint: keys("Mod+O"), run: () => void openFolder() }])}><Plus size={14} /></IconButton>
@@ -158,17 +160,17 @@ function Welcome() {
   });
   return (
     <main class="welcome"><div class="welcome-inner">
-      <header><Mark size={30} /><h1>Umbra</h1><small>{version}</small></header>
-      <section><h2>Start a chat</h2><div class="faces">
+      <header><Logo size={9} /><h1>umbra</h1><p>Tell an AI what to do. It does it on your Mac.</p><small>version {version}</small></header>
+      <Box title="Start a chat"><div class="faces">
         <button onClick={() => void attempt(async () => { layout.screen.value = "together"; await openHome(); })}><TogetherMark size={24} /><b>Together</b><small>All your AIs at once</small></button>
         <button onClick={() => meet(null)}><Avatar of={CLAUDE_CODE} size={24} /><b>Claude Code</b><small>Claude account</small></button>
         {(settings.value?.providers ?? []).map((p) => { const status = statusOf(p); return <button key={p.id} onClick={() => meet(p.id)}><Avatar of={personaOf(p)} size={24} /><b>{personaOf(p).name}</b><small class={status.ready ? "ready" : ""}>{status.text}</small></button>; })}
-      </div></section>
-      <section><h2>Open a project</h2><div class="faces">
+      </div></Box>
+      <Box title="Open a project"><div class="faces">
         <button onClick={() => void openFolder()}><FolderOpen size={16} /><b>Open Folder…</b><small>{keys("Mod+O")}</small></button>
         {recents.slice(0, 6).map((x) => <button key={x} title={x} onClick={() => void openFolder(x)}><Folder size={16} /><b>{x.split("/").pop()}</b><small>{x.split("/").slice(0, -1).join("/")}</small></button>)}
         <button onClick={() => run("settings.open")}><Settings2 size={16} /><b>Settings</b><small>{keys("Mod+,")}</small></button>
-      </div></section></div></main>
+      </div></Box></div></main>
   );
 }
 
@@ -176,7 +178,6 @@ const VIEWS = { chats: Chats, explorer: Explorer, search: SearchPanel, git: GitP
 
 function Shell() {
   const ws = workspace.value, ai = aiLayout.value;
-  const showSettings = !ws && tabs.value.length > 0;
   // The same elements serve both layouts and only change places, so switching never loses an editor, page or terminal.
   const stage = !ws || !ai || (layout.stage.value && hasStage.value), chatOpen = !!ws && (ai || layout.chat.value);
   const page = pageInFront.value;
@@ -193,17 +194,18 @@ function Shell() {
   return (
     <div class="app">
       <TitleBar />
-      {!ws && !showSettings ? <Welcome /> : <div class={`body ${ai && ws ? "ai" : "code"}`}>
+      {settingsOpen.value && <SettingsView />}
+      {!ws ? !settingsOpen.value && <Welcome /> : <div class={`body ${ai && ws ? "ai" : "code"}`} hidden={settingsOpen.value}>
         {ws && !ai && <Rail />}
-        {ws && sidebar.open.value && <><aside class="panel sidebar" style={{ width: `${layout.sidebarWidth.value}px` }}>{ai && sidebar.view.value !== "chats" && <button class="back" onClick={() => openView("chats")}><ChevronLeft size={14} />Chats</button>}<div class="view"><View /></div>{ai && <SideNav />}</aside><Resizer axis="x" size={layout.sidebarWidth} min={180} max={() => innerWidth * 0.4} /></>}
+        {ws && sidebar.open.value && <><aside class="panel sidebar" style={{ width: `${layout.sidebarWidth.value}px` }}>{ai && sidebar.view.value !== "chats" && <button class="back" onClick={() => openView("chats")}><ChevronLeft size={14} />Chats</button>}<div class="view"><View /></div>{ai && <SideNav />}</aside><Resizer axis="x" size={layout.sidebarWidth} min={200} max={() => innerWidth * 0.4} /></>}
         <div class="center" hidden={!stage} style={ai && ws ? { width: `${layout.stageWidth.value}px` } : undefined}><div class={`top ${ai && ws ? "stacked" : ""}`} hidden={ai && !!ws && !tabs.value.length && !layout.preview.value}><div class={`editor-slot ${page ? "tabs-only" : ""}`}><EditorArea /></div>{layout.preview.value && ws && <>{!ai && <Resizer axis="x" size={layout.previewWidth} min={260} max={() => innerWidth * 0.6} invert />}<div class="preview-slot" hidden={ai && !page} style={ai ? undefined : { width: `${layout.previewWidth.value}px` }}><Preview /></div></>}</div>
           {ws && layout.bottom.value && <><Resizer axis="y" size={layout.bottomHeight} min={100} max={() => innerHeight * 0.7} invert /><div class="terminal-slot" style={{ height: `${layout.bottomHeight.value}px` }}><TerminalPanel key={ws.root} /></div></>}</div>
         {chatOpen && stage && <div class="split" key={ai ? "stage" : "chat"}><Resizer axis="x" size={ai ? layout.stageWidth : layout.chatWidth} min={300} max={() => innerWidth * (ai ? 0.6 : 0.5)} invert /></div>}
         {chatOpen && <div class="chat-slot" style={ai ? undefined : { width: `${layout.chatWidth.value}px` }}>{layout.screen.value === "claude" ? <ClaudeCode /> : layout.screen.value === "together" ? <Together /> : <Chat />}</div>}
       </div>}
-      {ws && !ai && <StatusBar />}
+      {ws && !ai && !settingsOpen.value && <StatusBar />}
       {palette.value && <Palette key={palette.value} />}
-      <Overlays /><UpdateCard /><MoveCard />
+      <Overlays /><div class="corner"><MoveCard /><UpdateCard /><Toasts /></div>
     </div>
   );
 }
@@ -212,7 +214,7 @@ function Shell() {
 const sessionKey = (root: string) => `session:${root}`;
 let restoring = false;
 async function enterWorkspace(next: typeof workspace.value): Promise<void> {
-  clearChat(); disposeTerminals(); resetPreview();
+  clearChat(); disposeTerminals(); resetPreview(); settingsOpen.value = false;
   results.value = null; gitStatus.value = null; changes.value = []; chats.value = [];
   workspace.value = next;
   resetExplorer();
@@ -240,7 +242,7 @@ tabs.subscribe(rememberTabs); activeId.subscribe(rememberTabs);
 
 on("ws:changed", (ws) => void enterWorkspace(ws));
 on("menu", run);
-effect(() => { if (settings.value) useTheme(settings.value.theme); });
+effect(() => { if (settings.value) { const s = settings.value; useTheme({ theme: s.theme, day: s.dayTheme, night: s.nightTheme, accent: s.accent }); document.documentElement.style.setProperty("--fs", `${s.textSize}px`); }; });
 on("settings:changed", (s) => { settings.value = s; });
 on("app:error", (message) => toast(message, "error"));
 on("git:changed", () => { diffRefresh.value++; refreshGit(); });

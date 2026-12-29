@@ -1,8 +1,8 @@
 import { settingsPage } from "./panels/Settings";
 import { call, isMac } from "./api";
-import { aiLayout, layout, openView, settings, showView, sidebar, updateSettings, workspace } from "./state";
+import { aiLayout, layout, openView, settings, settingsOpen, showView, sidebar, updateSettings, workspace } from "./state";
 import { attempt, confirm, prompt, toast } from "./ui/overlays";
-import { activeTab, closeAll, closeTab, hasStage, live, openFile, save, saveActive, saveAll, selection, show, activeId } from "./editor/tabs";
+import { activeTab, closeAll, closeTab, hasStage, live, openFile, save, saveActive, saveAll, selection, activeId } from "./editor/tabs";
 import { focusRequest, pending, resolveChanges, newChat, askAbout } from "./chat/store";
 import { newGroup } from "./chat/group";
 import { speaking, stopReading } from "./chat/speech";
@@ -47,7 +47,7 @@ export const COMMANDS: Command[] = [
   } },
   { id: "file.save", label: "Save", key: "Mod+S", when: hasFile, run: saveActive },
   { id: "file.saveAll", label: "Save All", key: "Mod+Alt+S", when: hasWs, run: saveAll },
-  { id: "tab.close", label: "Close Tab", key: "Mod+W", when: () => activeId.value !== null, run: () => closeTab(activeId.value!) },
+  { id: "tab.close", label: "Close Tab", key: "Mod+W", when: () => settingsOpen.value || activeId.value !== null, run: () => { if (settingsOpen.value) settingsOpen.value = false; else return closeTab(activeId.value!); } },
   { id: "editor.find", label: "Find in File", key: "Mod+F", when: hasFile, run: () => editorAction("actions.find") },
   { id: "editor.replace", label: "Replace in File", key: isMac ? "Mod+Alt+F" : "Mod+H", when: hasFile, run: () => editorAction("editor.action.startFindReplaceAction") },
   { id: "editor.format", label: "Format Document", key: "Shift+Alt+F", when: hasFile, run: async () => {
@@ -84,8 +84,10 @@ export const COMMANDS: Command[] = [
   { id: "terminal.new", label: "New Terminal", when: hasWs, run: async () => { showTerminal(); await newTerminal(); } },
   { id: "phone.open", label: "Use on iPhone…", run: async () => { settingsPage.value = "iPhone"; await run("settings.open"); } },
   { id: "tasks.open", label: "Tasks…", run: async () => { settingsPage.value = "Tasks"; await run("settings.open"); } },
+  { id: "providers.open", label: "AI Providers…", run: async () => { settingsPage.value = "AI providers"; await run("settings.open"); } },
+  { id: "themes.open", label: "Themes…", run: async () => { settingsPage.value = "Appearance"; await run("settings.open"); } },
   { id: "models.open", label: "Local Models…", run: async () => { settingsPage.value = "Models"; await run("settings.open"); } },
-  { id: "settings.open", label: "Settings", key: "Mod+,", run: () => { layout.stage.value = true; show({ id: "settings", kind: "settings", path: "Settings" }); } },
+  { id: "settings.open", label: "Settings", key: "Mod+,", run: () => { settingsOpen.value = true; } },
   { id: "ai.new", label: "New Chat", key: "Mod+Shift+N", when: hasWs, run: () => layout.screen.value === "together" ? newGroup() : newChat() },
   { id: "ai.focus", label: "Write to the AI", when: hasWs, run: () => { layout.chat.value = true; focusRequest.value++; } },
   { id: "palette.chats", label: "Search Chats…", key: "Mod+Shift+O", when: hasWs, run: () => { palette.value = "chats"; } },
@@ -99,7 +101,10 @@ export const COMMANDS: Command[] = [
   { id: "ai.rejectAll", label: "AI: Reject All Changes", when: () => pending.value.length > 0, run: () => resolveChanges("reject", pending.value.map((c) => c.id)) },
 ];
 
+/** These work with Settings open. Everything else shows something that is behind them. */
+const BESIDE = /^(settings|phone|tasks|providers|themes|models|editor\.zoom|palette|tab\.close|ai\.stop)/;
 export function run(id: string): void {
   const command = COMMANDS.find((c) => c.id === id);
+  if (!BESIDE.test(id)) settingsOpen.value = false;
   if (command && (!command.when || command.when())) void attempt(() => command.run());
 }

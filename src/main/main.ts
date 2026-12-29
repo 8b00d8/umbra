@@ -1,7 +1,8 @@
 import { Tasks } from "./tasks";
+import { PALETTES } from "../shared/palettes";
 import { whatsapp } from "./ai/mac";
 import { randomUUID } from "node:crypto";
-import { app, systemPreferences, BaseWindow, dialog, globalShortcut, net, Notification, powerMonitor, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
+import { app, nativeTheme, systemPreferences, BaseWindow, dialog, globalShortcut, net, Notification, powerMonitor, protocol, safeStorage, shell, session, WebContentsView, type WebContents } from "electron";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -285,11 +286,13 @@ export class Main {
     return this.tabs.find((t) => t.root === real)?.space ?? null;
   }
 
+  /** What the window shows before the page does. */
+  private background(): string { const s = this.settings.get(); return PALETTES[s.theme !== "auto" ? s.theme : nativeTheme.shouldUseDarkColors ? s.nightTheme : s.dayTheme].bg; }
   createWindow(folder: string | null = null): void {
     this.closing = false; this.saving.clear();
     const window = this.window = new BaseWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 560, show: false,
-      backgroundColor: /^light/.test(this.settings.get().theme) ? "#ffffff" : "#000000", title: "Umbra",
+      backgroundColor: this.background(), title: "Umbra",
       titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
       trafficLightPosition: { x: 16, y: 15 },
     });

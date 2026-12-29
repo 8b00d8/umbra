@@ -106,6 +106,12 @@ export function Overlays() {
     <>
       {menu.value && <MenuView />}
       {dialog.value && <DialogView key={dialog.value.title} state={dialog.value} />}
+    </>
+  );
+}
+
+export function Toasts() {
+  return (
       <div class="toasts" role="status">
         {toasts.value.map((t) => (
           <div key={t.id} class={`toast ${t.kind}`}>
@@ -116,7 +122,6 @@ export function Overlays() {
           </div>
         ))}
       </div>
-    </>
   );
 }
 
