@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { ChevronDown, ChevronRight, Ellipsis, Plus, Search } from "lucide-preact";
+import { ChevronDown, ChevronRight, Ellipsis, Search } from "lucide-preact";
 import type { ChatMeta } from "../../shared/types";
 import { activeProvider, CLAUDE_CODE, personaOf, statusOf } from "../ais";
 import { busy, chat, chatMenu, chats, enterAi, newChat, openChat } from "../chat/store";
@@ -30,16 +30,17 @@ export function Chats() {
   for (const c of found) groups.set(age(c.updated), [...groups.get(age(c.updated)) ?? [], c]);
   return (
     <div class="scroll">
-      <h2 class="group">AIs</h2>
+      {active && !code && <button class="new-chat" aria-label="New chat" disabled={!open} title={open ? undefined : "This chat is still empty"} onClick={() => void attempt(together ? newGroup : newChat)}>+ New chat</button>}
+      <h2 class="group">Talk to</h2>
       <ul class="roster">
-        <li><button class={`ai-row ${together ? "active" : ""}`} aria-pressed={together} onClick={() => run("together")}><TogetherMark live={group.value.busy} colors={(members.value.length ? members.value : [CLAUDE, ...shown.map((p) => p.id)]).map((id) => memberOf(id).color)} /><b>Together</b></button></li>
+        <li><button class={`ai-row ${together ? "active" : ""}`} aria-pressed={together} onClick={() => run("together")}><TogetherMark live={group.value.busy} colors={(members.value.length ? members.value : [CLAUDE, ...shown.map((p) => p.id)]).map((id) => memberOf(id).color)} /><b>Together</b><small>all at once</small></button></li>
         <li><button class={`ai-row ${code ? "active" : ""}`} aria-pressed={code} onClick={() => run("claude.code")}><Avatar of={CLAUDE_CODE} /><b>Claude Code</b></button></li>
         {shown.map(row)}
         {more && rest.map(row)}
-        {rest.length > 0 && <li><button class="ai-row more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{more ? "Show less" : `${rest.length} not set up`}</button></li>}
+        {rest.length > 0 && <li><button class="ai-row more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{more ? "Show less" : `${rest.length} more to set up`}</button></li>}
       </ul>
       {active && !code && <>
-        <h2 class="group">Chats<span class="grow" /><IconButton small label={`Search all chats (${keys("Mod+Shift+O")})`} disabled={!chats.value.length} onClick={() => run("palette.chats")}><Search size={13} /></IconButton><IconButton small label="New chat" disabled={!open} onClick={() => void attempt(together ? newGroup : newChat)}><Plus size={14} /></IconButton></h2>
+        <h2 class="group">Your chats<span class="grow" /><IconButton small label={`Search all chats (${keys("Mod+Shift+O")})`} disabled={!chats.value.length} onClick={() => run("palette.chats")}><Search size={13} /></IconButton></h2>
         {mine.length > 7 && <input class="field chat-filter" value={filter} aria-label="Filter chats" placeholder="Filter chats" onInput={(e) => setFilter(e.currentTarget.value)} />}
         {!found.length && <p class="hint">{mine.length ? "No chat matches." : together ? "Questions you ask all AIs are kept here." : `No chats with ${personaOf(active).name} in this folder yet.`}</p>}
         <ul class="chat-list">{[...groups].map(([label, list]) => <li key={label}><h3>{label}</h3><ul>{list.map((c) => (

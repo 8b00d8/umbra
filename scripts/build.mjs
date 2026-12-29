@@ -27,12 +27,12 @@ if (process.argv.includes("--tests")) {
   await Promise.all([
     build({ ...node, entryPoints: { main: "src/main/main.ts", preload: "src/preload/preload.ts" }, outdir: "dist" }),
     build({
-      ...common, plugins: [themes, glyphs(false)], entryPoints: { app: "src/renderer/main.tsx" }, outdir: "dist/ui", format: "esm", splitting: true, target: "chrome140",
+      ...common, plugins: [themes, glyphs], entryPoints: { app: "src/renderer/main.tsx" }, outdir: "dist/ui", format: "esm", splitting: true, target: "chrome140",
       jsx: "automatic", jsxImportSource: "preact", loader: { ".ttf": "file", ".woff2": "file" }, assetNames: "assets/[name]-[hash]", chunkNames: "chunks/[name]-[hash]",
       alias: { react: "preact/compat", "react-dom": "preact/compat" },
     }),
     build({
-      ...common, plugins: [themes, glyphs(true)], sourcemap: false, entryPoints: { app: "src/phone/main.tsx" }, outdir: "dist/phone", format: "esm", target: "safari16.4",
+      ...common, plugins: [themes], sourcemap: false, entryPoints: { app: "src/phone/main.tsx" }, outdir: "dist/phone", format: "esm", target: "safari16.4",
       jsx: "automatic", jsxImportSource: "preact", loader: { ".woff2": "file" }, assetNames: "assets/[name]-[hash]",
     }),
     build({

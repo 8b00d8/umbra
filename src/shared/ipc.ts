@@ -211,12 +211,14 @@ export interface Events {
   "share:changed": T.ShareState | null;
   "ws:changed": T.Workspace | null;
   "menu": string;
+  /** Full screen has no window buttons, so nothing has to make room for them. */
+  "window:full": boolean;
   "app:saveAllAndClose": null;
   "app:error": string;
 }
 export type EventName = keyof Events;
 export const EVENTS: EventName[] = [
-  "tasks:changed", "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "aside", "jobs:changed", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "menu", "app:saveAllAndClose", "app:error",
+  "tasks:changed", "share:changed", "fs:changed", "git:changed", "term:data", "term:exit", "ai:event", "aside", "jobs:changed", "changes:updated", "chats:changed", "group:updated", "settings:changed", "ui:action", "ui:answered", "projects:changed", "projects:news", "chat:started", "chat:opened", "term:opened", "term:held", "remote:changed", "update:changed", "models:changed", "ws:changed", "window:full", "menu", "app:saveAllAndClose", "app:error",
 ];
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string; code?: string };

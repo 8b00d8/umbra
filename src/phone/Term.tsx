@@ -15,6 +15,9 @@ const THEME = {
 };
 const KEYS: [string, string, ComponentChildren?][] = [["Escape", "\x1b", "esc"], ["Tab", "\t", "tab"], ["Shift Tab", "\x1b[Z", "⇧tab"], ["Up", "\x1b[A", <ArrowUp size={16} />], ["Down", "\x1b[B", <ArrowDown size={16} />], ["Left", "\x1b[D", <ArrowLeft size={16} />], ["Right", "\x1b[C", <ArrowRight size={16} />], ["Control C", "\x03", "^C"]];
 
+/** The size a terminal gets on this screen, so that its first line already fits. */
+export const room = (): [number, number] => [Math.max(20, Math.floor((innerWidth - 20) / 7.2)), 30];
+
 /** A terminal of the Mac. Reading happens above, typing in a normal text field, which suits a phone's keyboard. */
 export function Term({ id, hint, claude }: { id: string; hint: string; claude?: boolean }) {
   const host = useRef<HTMLDivElement>(null), [text, setText] = useState(""), [closed, setClosed] = useState(false);
@@ -37,6 +40,8 @@ export function Term({ id, hint, claude }: { id: string; hint: string; claude?: 
     };
     const observer = new ResizeObserver(() => { clearTimeout(wait); wait = window.setTimeout(join, 150); });
     observer.observe(el);
+    // Letters are measured again once the right font is here. Until then lines would end in the wrong place.
+    void document.fonts.load('12px "JetBrains Mono Variable"').then(() => { if (!el.isConnected) return; term.options.fontFamily = "monospace"; term.options.fontFamily = '"JetBrains Mono Variable", ui-monospace, Menlo, monospace'; join(); }, () => {});
     // Swiping scrolls through what was printed.
     let y = 0, rest = 0;
     const start = (e: TouchEvent) => { y = e.touches[0]!.clientY; rest = 0; };

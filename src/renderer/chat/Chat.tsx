@@ -16,7 +16,7 @@ import { aiLayout, layout, settings, workspace } from "../state";
 import { attempt, IconButton, openMenu, toastError } from "../ui/overlays";
 import { fuzzy } from "../ui/Palette";
 import { copy, ReplyActions } from "./actions";
-import { moveToBackground, pickJobs, pickRewind, help, NEXT, nextThink, pickAi, pickModel, pickPower, powerName, powerNow, savePrompt, setPower, useCommands, when } from "./commands";
+import { moveToBackground, pickJobs, pickRewind, help, NEXT, nextThink, pickAi, pickModel, pickPower, powerName, powerNow, savePrompt, setPower, useCommands } from "./commands";
 import { fold, unfold } from "../../shared/paste";
 import { Aside, askAside, aside } from "./Aside";
 import { Record, record } from "./Record";
@@ -24,7 +24,7 @@ import { StatusLine } from "./StatusLine";
 import { CLAUDE, memberOf } from "./group";
 import { findLocalModels, isLocal } from "./models";
 import { Markdown } from "./Markdown";
-import { asTyped, jobs, suggestion, correct, activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, chats, draft, editsSince, focusRequest, items, memory, newChat, openChat, pending, picker, plan, queued, resolveChanges, resume, rewind, send, work, type Item, type Pick } from "./store";
+import { asTyped, jobs, suggestion, correct, activity, approvals, attachments, busy, cancel, changes, chat, chatMenu, draft, editsSince, focusRequest, items, memory, newChat, pending, picker, plan, queued, resolveChanges, resume, rewind, send, work, type Item, type Pick } from "./store";
 
 const provider = () => activeProvider.value;
 /** On a Mac the control key is free for this, as in a terminal. Elsewhere the menu uses ctrl+o. */
@@ -67,12 +67,12 @@ function UnderstoodLine({ item }: { item: Extract<Item, { kind: "user" }> }) {
   const u = item.understood!, newest = items.value.findLast((i) => i.kind === "user") === item;
   if (!newest && !u.chosen) return null;
   const pick = () => { picker.value = { title: "What did you mean?", detail: "Umbra remembers it for next time.", options: CHOICES.map((c) => ({ label: INTENTS[c], hint: c === u.intent ? "this is what it did" : undefined, on: c === u.intent, run: () => void attempt(() => correct(item, c)) })) }; };
-  return <button class="understood" title="Not what you meant? Click to correct it. Umbra remembers." onClick={newest ? pick : undefined}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+  return <button class="understood" title="Not what you meant? Click to correct it. Umbra remembers." onClick={newest ? pick : undefined}>{u.sure ? INTENTS[u.intent] : `Did you mean: ${INTENTS[u.intent].toLowerCase()}? Click to change`}</button>;
 }
 
 function Row({ item, last, all }: { item: Item; last: boolean; /** Every line, as in the record. */ all?: boolean }) {
   switch (item.kind) {
-    case "user": { const own = /^! /.test(item.text), text = all ? item.text : item.shown ?? item.text; return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? text.slice(2) : text}{item.attachments.map((a) => <small key={a.path}>@{chip(a)}</small>)}</div><UserActions item={item} />{item.understood && <UnderstoodLine item={item} />}</div>; }
+    case "user": { const own = /^! /.test(item.text), text = all ? item.text : item.shown ?? item.text; return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? text.slice(2) : text}{item.attachments.map((a) => <small key={a.path}>@{chip(a)}</small>)}</div><UserActions item={item} />{item.understood && !(settings.value?.simple && item.understood.sure) && <UnderstoodLine item={item} />}</div>; }
     case "text": return <div class="reply"><Markdown text={item.text} />{!(last && busy.value) && <ReplyActions text={item.text} />}</div>;
     case "thinking": return <Thought item={item} live={last && busy.value} all={all} />;
     case "image": return <ImageCard path={item.path} caption={item.caption} />;
@@ -216,7 +216,7 @@ function Composer() {
       {attachments.value.length > 0 && <div class="chips">{attachments.value.map((a, i) => <span class="chip">@{chip(a)}<button aria-label={`Remove ${a.path}`} onClick={() => { attachments.value = attachments.value.filter((_, n) => n !== i); }}><X size={11} /></button></span>)}</div>}
       <span class="prompt" aria-hidden="true">{">"}</span>
       <textarea ref={box} rows={1} value={draft.value} disabled={!workspace.value} aria-label="Message" spellcheck={false}
-        placeholder={!workspace.value ? "Open a folder to start" : hint ? hint : items.value.length ? "" : `Try "${(p ? personaOf(p).starters[0] : "") || "What files are here?"}"`}
+        placeholder={!workspace.value ? "Open a folder to start" : hint ? hint : `Tell ${p ? personaOf(p).name : "the AI"} what to do`}
         onInput={(e) => {
           const el = e.currentTarget; if (el.value === "?" && !draft.value) { el.value = ""; help.value = !help.value; return; }
           draft.value = el.value;
@@ -249,14 +249,14 @@ function Composer() {
           : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!draft.value.trim()} onClick={() => void submit()}><ArrowUp size={14} /></button>}
     </div>
       {slash.menu || files_ || (help.value ? <div class="help" role="note" aria-label="Keys">{KEYS.map(([k, t]) => <span key={k}><b>{k}</b>{t}</span>)}</div> : <><div class="status-bar">
-        <button class={`edits ${power}`} title="What this AI may do" onClick={pickPower}>{">>"} {powerName(power)}</button>
+        <button class={`edits ${power}`} title="What this AI may do" onClick={pickPower}>permission: {powerName(power)}</button>
         <small>{again ? draft.value ? "esc again to clear" : "esc again to go back" : shell ? "runs in your folder at once" : busy.value ? "esc to stop" : hint ? "tab to take the suggestion" : "shift+tab to change · ? for help"}</small>
         <span class="grow" />
         {jobs.value.jobs.some((j) => j.state === "running") && <button class="shared" onClick={pickJobs}>{jobs.value.jobs.filter((j) => j.state === "running").length} in the background</button>}
         {shared.value && <button class="shared" title={`${shared.value.name} can be opened in your Wi-Fi: ${shared.value.url}`} onClick={(e) => openMenu(e, [{ label: "Copy address", hint: shared.value!.url, run: () => void navigator.clipboard.writeText(shared.value!.url) }, { label: "Open here", run: () => void attempt(() => call("preview:external", shared.value!.url)) }, { label: "Stop sharing", run: () => void attempt(() => call("share:stop")) }])}>on your Wi-Fi</button>}
         {activeTab.value?.kind === "file" && <button aria-label={`Attach ${activeTab.value.path}`} title={`Attach ${activeTab.value.path}`} onClick={() => attach(activeTab.value!.path)}>@{activeTab.value.path.split("/").pop()}</button>}
         {local && <button class="think" title={THINKS[thinks][1]} onClick={nextThink}>{THINKS[thinks][0].toLowerCase()}</button>}
-        <button class="model" onClick={() => void pickModel()} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}>{p?.model || "choose a model"}</button>
+        <button class="model" onClick={() => void pickModel()} title={p ? `${p.name}: ${p.model || "no model chosen"}` : ""}>{p?.model ? `model: ${p.model}` : "choose a model"}</button>
         {left !== null && left < 60 && <small title="How much of the model's memory is free. Umbra drops the oldest parts by itself.">{left}% memory left</small>}
       </div><StatusLine /></>)}
     </div>
@@ -267,13 +267,13 @@ function Composer() {
 function Hail() {
   const p = provider();
   if (!p) return null;
-  const persona = personaOf(p), status = statusOf(p), local = isLocal(p), earlier = chats.value.filter((c) => c.provider === p.id && c.id !== chat.value?.id).slice(0, 3), notes = settings.value?.profiles[p.id]?.memory.trim().split("\n").filter(Boolean).length ?? 0;
+  const persona = personaOf(p), status = statusOf(p), local = isLocal(p), notes = settings.value?.profiles[p.id]?.memory.trim().split("\n").filter(Boolean).length ?? 0;
   const starter = (s: string) => { if (busy.value) return; if (s.startsWith("Remember")) { draft.value = "Remember that I like "; focusRequest.value++; } else void send(s, "agent"); };
   return (
     <div class="chat-empty">
-      <div class="hail"><h1>{persona.name} <small>v{version}</small></h1>
-        <div class="me"><b>{new Date().getHours() < 5 ? "Still up?" : new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening"}</b><Logo /><span title={p.model}>{p.model || "no model chosen"}</span><span>{local ? "on this computer" : p.name}{notes > 0 && ` · ${notes} ${notes === 1 ? "note" : "notes"} about you`}</span><span title={workspace.value?.root}>{workspace.value?.root.replace(/^\/(Users|home)\/[^/]+/, "~")}</span></div>
-        <div class="side"><h2>Say what you want in your own words</h2>{persona.starters.slice(0, 3).map((s) => <button key={s} onClick={() => starter(s)}><span>{s}</span></button>)}<p>Type <b>/</b> to see everything you can do.</p><hr /><h2>Earlier chats</h2>{earlier.map((c) => <button key={c.id} onClick={() => void attempt(() => openChat(c.id))}><small>{when(c.updated)}</small><span>{c.title}</span></button>)}{!earlier.length && <p>None in this folder yet</p>}</div></div>
+      <div class="hail"><h1>{persona.name} <small>v{version}</small></h1><Logo />
+        <div class="me"><b>Tell {persona.name} what you want. It does the work on your Mac.</b><span title={workspace.value?.root}>Project: {workspace.value?.root.replace(/^\/(Users|home)\/[^/]+/, "~")}</span><span title={p.model}>Model: {p.model || "none chosen yet"} {local ? "(on this Mac)" : `(${p.name})`}</span>{notes > 0 && <span>Remembers: {notes} {notes === 1 ? "note" : "notes"} about you</span>}</div></div>
+      {!items.value.length && <div class="examples"><h2>For example</h2>{persona.starters.slice(0, 4).map((s) => <button key={s} onClick={() => starter(s)}>{s}</button>)}<p>Write below in your own words. Type <b>/</b> to see everything you can do.</p></div>}
       {!status.ready && <div class="end"><p>{status.text}. {local ? p.id === "umbra" ? "Download a model or choose one to start." : `Open ${p.name.replace(" (local)", "")} on this computer and start its server, or choose a model.` : persona.name === "Claude" ? "Add an API key to chat here, or use Claude Code with your Claude account and no key." : "Add an API key to start."}</p>
         <div class="do">{persona.name === "Claude" && <button onClick={() => run("claude.code")}>Use Claude Code</button>}<button onClick={() => run(p.id === "umbra" ? "models.open" : "providers.open")}>{p.id === "umbra" ? "Get a model" : "Open Settings"}</button>{local && <button onClick={() => void findLocalModels()}>Check again</button>}</div></div>}
     </div>

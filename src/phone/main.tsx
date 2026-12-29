@@ -17,7 +17,7 @@ import type { Approval, ApprovalDecision, Change, ChatItem, ChatMeta, Entry, Fil
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
 import { PhotoButton } from "./PhotoButton";
-import { Term } from "./Term";
+import { room, Term } from "./Term";
 import { UpdateBar, Updates, updateText, updating } from "./Update";
 import { findIn, markIn } from "../shared/find";
 import { fold, unfold } from "../shared/paste";
@@ -241,7 +241,7 @@ function Understood({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
   const u = item.understood!, newest = state.value?.view.items.findLast((i) => i.kind === "user") === item;
   if (!newest) return null;
   const pick = (intent: Intent) => { close(); void attempt(() => call("ai:send", { text: item.text, mode: "agent", attachments: [], turn: crypto.randomUUID?.() ?? String(Math.random()), intent })); };
-  return <button class="understood" disabled={state.value?.busy} onClick={() => open("What did you mean?", () => <>{CHOICES.map((c) => <Line key={c} title={INTENTS[c]} on={c === u.intent} run={() => pick(c)} />)}</>)}>{u.sure ? INTENTS[u.intent] : `Not sure: ${INTENTS[u.intent].toLowerCase()}?`}</button>;
+  return <button class="understood" disabled={state.value?.busy} onClick={() => open("What did you mean?", () => <>{CHOICES.map((c) => <Line key={c} title={INTENTS[c]} on={c === u.intent} run={() => pick(c)} />)}</>)}>{u.sure ? INTENTS[u.intent] : `Did you mean: ${INTENTS[u.intent].toLowerCase()}? Tap to change`}</button>;
 }
 function Tool({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
   const s = state.value!, change = changeOf(item, s.view.items, s.changes), [rows, setRows] = useState<Row[]>([]);
@@ -251,7 +251,7 @@ function Tool({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
 function Item({ item, last }: { item: ChatItem; last: boolean }) {
   const busy = !!state.value?.busy;
   switch (item.kind) {
-    case "user": { const own = /^! /.test(item.text), text = all.value ? item.text : item.shown ?? item.text; return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? text.slice(2) : text}{item.attachments.map((a) => <small key={a.path}>@{a.path}</small>)}</div>{item.understood && <Understood item={item} />}</div>; }
+    case "user": { const own = /^! /.test(item.text), text = all.value ? item.text : item.shown ?? item.text; return <div class="said"><div class={`user ${own ? "shell" : ""}`}>{own ? text.slice(2) : text}{item.attachments.map((a) => <small key={a.path}>@{a.path}</small>)}</div>{item.understood && (all.value || !item.understood.sure) && <Understood item={item} />}</div>; }
     case "text": return <div class="reply"><Markdown text={item.text} /></div>;
     case "thinking": return <Thought item={item} live={last && busy} all={all.value} />;
     case "notice": return isProgress(item.text) ? <div class="reply">{item.text}</div> : <p class="note">{item.text}</p>;
@@ -350,7 +350,7 @@ function Together() {
 }
 function Claude() {
   const s = state.value!, running = s.terminals.find((t) => t.kind === "claude"), [starting, setStarting] = useState(false);
-  const start = async (resume: boolean) => { setStarting(true); await attempt(() => call("claude:start", 48, 30, resume)); setStarting(false); };
+  const start = async (resume: boolean) => { setStarting(true); await attempt(() => call("claude:start", ...room(), resume)); setStarting(false); };
   return <div class="chat tty" style={{ "--ai": CLAUDE_CODE.color }}>
     {running ? <Term key={running.id} id={running.id} hint="Message Claude Code" claude /> : <div class="messages"><Hail of={CLAUDE_CODE} model="Your Claude account" place={s.name}><button class="try" disabled={starting} onClick={() => void start(false)}><i aria-hidden="true">&gt;</i>Start</button><button class="try" disabled={starting} onClick={() => void start(true)}><i aria-hidden="true">&gt;</i>Continue last session</button></Hail></div>}
     <div class="tray"><Questions /></div>
@@ -388,7 +388,7 @@ function Changes() {
 }
 function Terminals() {
   const list = state.value!.terminals.filter((t) => t.kind === "shell"), [chosen, setChosen] = useState<string | null>(null), id = list.some((t) => t.id === chosen) ? chosen! : list.at(-1)?.id;
-  const add = () => void attempt(async () => setChosen((await call("term:create", 48, 30)).id));
+  const add = () => void attempt(async () => setChosen((await call("term:create", ...room())).id));
   return <div class="page">{id && <header><div class="tabs">{list.map((t, i) => <button key={t.id} class={t.id === id ? "on" : ""} onClick={() => setChosen(t.id)}>{t.title} {i + 1}</button>)}</div><button class="icon" aria-label="End terminal" onClick={() => { if (confirm("End this terminal? What runs in it stops.")) void attempt(() => call("term:kill", id)); }}><Trash2 size={17} /></button><button class="icon" aria-label="New terminal" onClick={add}><Plus size={19} /></button></header>}
     {id ? <Term key={id} id={id} hint="Type a command" /> : <div class="messages tty"><p class="hint">A real terminal on your Mac, in {state.value!.name}.</p><button class="try" onClick={add}><i aria-hidden="true">&gt;</i>Open a terminal</button></div>}</div>;
 }
@@ -477,10 +477,17 @@ const Note = () => note.value && <button class={`toast ${note.value.bad ? "bad" 
 // Tapping a button while typing must not close the keyboard first: everything would move away under the finger.
 addEventListener("mousedown", (e) => { if ((e.target as Element).closest("button") && /TEXTAREA|INPUT/.test(document.activeElement?.tagName ?? "")) e.preventDefault(); }, true);
 
-// The keyboard covers the page on iPhones instead of making it smaller.
+// The keyboard covers the page on iPhones instead of making it smaller. And from the Home Screen, iPhones say a height
+// that leaves out the status bar although the page lies under it: what is missing would stay empty below the message box.
 const view = window.visualViewport, root = document.documentElement;
-const size = () => { root.style.setProperty("--h", `${view?.height ?? innerHeight}px`); root.classList.toggle("typing", !!view && innerHeight - view.height > 120 || /TEXTAREA|INPUT/.test(document.activeElement?.tagName ?? "") && matchMedia("(pointer: coarse)").matches); scrollTo(0, 0); };
-view?.addEventListener("resize", size); view?.addEventListener("scroll", size); addEventListener("focusin", size); addEventListener("focusout", () => setTimeout(size, 150)); size();
+const inset = () => { const e = document.createElement("i"); e.style.cssText = "position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top)"; document.body.append(e); const n = parseFloat(getComputedStyle(e).paddingTop) || 0; e.remove(); return n; };
+const size = () => {
+  const seen = view?.height ?? innerHeight, writing = /TEXTAREA|INPUT/.test(document.activeElement?.tagName ?? "") && matchMedia("(pointer: coarse)").matches, covered = innerHeight - seen > 120;
+  const whole = innerHeight > innerWidth ? Math.max(window.screen.width, window.screen.height) : Math.min(window.screen.width, window.screen.height), missing = whole - innerHeight, under = installed && apple ? inset() : 0;
+  root.style.setProperty("--h", `${!covered && under > 0 && missing > 0 && missing <= under + 1 ? whole : seen}px`);
+  root.classList.toggle("under", under > 0); root.classList.toggle("typing", covered || writing); scrollTo(0, 0);
+};
+view?.addEventListener("resize", size); view?.addEventListener("scroll", size); addEventListener("resize", size); addEventListener("pageshow", () => { size(); setTimeout(size, 400); }); addEventListener("focusin", size); addEventListener("focusout", () => setTimeout(size, 150)); size();
 const query = new URLSearchParams(location.search), to = query.get("go");
 if (to) goTo(to); else if (location.hash.length > 1) link.value = "unpaired"; else connect();
 if (to !== null || query.has("pass") && link.value !== "unpaired" && !installed) history.replaceState(null, "", "/");

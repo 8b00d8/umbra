@@ -207,6 +207,7 @@ export class Main {
     const space = new App(this, ai && known.providers.some((p) => p.id === ai) ? ai : known.activeProvider);
     if (tab.root) space.open(tab.root);
     tab.space = space;
+    space.contents.on("did-finish-load", () => { if (this.window && !this.window.isDestroyed()) space.emit("window:full", this.window.isFullScreen()); });
     space.load();
   }
   show(space: App): void {
@@ -298,6 +299,7 @@ export class Main {
     });
     window.on("focus", () => void this.updates.look());
     window.on("resize", () => { if (this.active) this.place(this.active); });
+    for (const [event, full] of [["enter-full-screen", true], ["leave-full-screen", false]] as const) window.on(event as "resize", () => { for (const { space } of this.tabs) space?.emit("window:full", full); });
     // The projects of last time come back as tabs. Only the one in front is loaded, the others when they are used.
     const saved = this.settings.get().openProjects.filter((p) => { try { return statSync(p.root).isDirectory(); } catch { return false; } });
     this.tabs = saved.map((p) => ({ root: p.root, space: null }));

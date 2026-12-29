@@ -3,8 +3,8 @@
 /* On the Home Screen the clock and the battery are always white. */
 :root[data-light] body::before { content: ""; position: fixed; z-index: 30; inset: 0 0 auto; height: env(safe-area-inset-top); background: black; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); overscroll-behavior: none; }
-body { color: var(--text); font: 15px/1.5 var(--mono); -webkit-text-size-adjust: 100%; }
+html { height: max(100%, var(--h)); } html, body { margin: 0; overflow: hidden; background: var(--bg); overscroll-behavior: none; }
+body { height: 100%; color: var(--text); font: 15px/1.5 var(--mono); -webkit-text-size-adjust: 100%; }
 #root { position: fixed; inset: 0 0 auto; height: var(--h); display: flex; flex-direction: column; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; touch-action: manipulation; } button:disabled { opacity: .4; } button:active { opacity: .65; }
 textarea, input { font: inherit; color: inherit; } h1, h2, h3, h4, h5, h6, p, pre, figure, ul, ol { margin: 0; } i { font-style: normal; } small { color: var(--faint); font-size: 13px; } :focus { outline: none; } button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
@@ -83,9 +83,11 @@ h3 { font: 12.5px var(--mono); color: var(--faint); padding: 18px 14px 6px; } .h
 .comment { width: 100%; margin-top: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: 16px/1.4 var(--mono); resize: none; } .side { padding: 6px 16px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; } .job { margin: 0; padding: 10px 16px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; } .mode.plan { color: var(--green); }
 
 /* One terminal, as on the Mac: one ground, characters and words, lines only where something ends. */
-:root { --panel: var(--bg); } .mark { width: 2ch; border: 0; background: none; font: inherit; font-size: 11px; } .icon .gl { font-size: 17px; }
+:root { --panel: var(--bg); } .mark { width: 2ch; border: 0; background: none; font: inherit; font-size: 11px; }
 nav { border: 0; padding: 0 8px; gap: 4px; border-bottom: 1px solid var(--line); } nav button { height: 38px; } nav button + button { border: 0; } nav .on { background: none; box-shadow: none; color: var(--violet); }
-.line-row { border: 0; min-height: 46px; } .line-row > .gl { flex: none; width: 2ch; font-size: 15px !important; color: var(--faint); } .line-row.on { background: none; } .line-row.on > .gl:last-child { color: var(--violet); }
-.project, .cluster, .hail { border-radius: 5px; } .btn, .filter, .send { border-radius: 4px; } .send { background: none; color: var(--violet); } .send.stop { background: none; color: var(--text); } .send .gl { font-size: 18px; }
+.line-row { border: 0; min-height: 46px; } .line-row > svg { width: 19px; } .line-row.on { background: none; } .line-row.on > svg:last-child { color: var(--violet); }
+.project, .cluster, .hail { border-radius: 5px; } .btn, .filter, .send { border-radius: 4px; } .send { background: none; color: var(--violet); } .send.stop { background: none; color: var(--text); }
 .switch { width: auto; height: auto; border: 0; background: none !important; font: inherit; color: var(--faint); } .switch::after { content: "off"; position: static; width: auto; height: auto; background: none !important; transform: none !important; } .switch.on { color: var(--green); } .switch.on::after { content: "on"; }
 .tty .fold > button { min-height: 32px !important; align-items: center; font-size: 13.5px; }
+/* On newer iPhones what lies directly under the clock is blurred, so the first line keeps away from it. */
+.under .bar { padding-top: calc(env(safe-area-inset-top) + 14px); }

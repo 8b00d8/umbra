@@ -220,7 +220,8 @@ const use = async (name, args) => (await (await fetch(url, { method: "POST", hea
     const ask = async (t) => { await page.getByLabel("Message", { exact: true }).fill(t); await page.keyboard.press("Enter"); };
     const roster = (n) => page.locator(".ai-row", { hasText: n }), last = () => bodies.at(-1).messages.at(-1).content;
     // the chat is the app: nothing else is open until there is something to show
-    await page.locator(".chat-empty h1", { hasText: "First AI" }).waitFor(); assert.equal(await page.locator(".center").isVisible(), false); assert.equal(await page.locator(".sidebar").count(), 0); await page.waitForTimeout(400); await shot("ai-home"); await menu("view.sidebar");
+    await page.locator(".chat-empty h1", { hasText: "First AI" }).waitFor(); assert.equal(await page.locator(".center").isVisible(), false); await page.locator(".side-nav").waitFor(); await page.waitForTimeout(400); await shot("ai-home");
+    await page.getByRole("button", { name: "Hide menu" }).click(); assert.equal(await page.locator(".sidebar").count(), 0); await page.getByRole("button", { name: "Show menu" }).click();
     // the AI opens a picture, a page and closes a tab; each result is what really happened
     script.push(call("show_image", { path: "logo.svg", caption: "The logo" }), call("control_app", { action: "open_preview", target: "index.html" }), say("Here is the logo, and the page beside it.")); await ask("Show me the logo and the page");
     await page.getByText("and the page beside it").waitFor(); await page.locator(".shot img").waitFor(); await page.locator(".tab.active", { hasText: "Web page" }).waitFor();
@@ -301,7 +302,7 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
 `, { mode: 0o755 });
     const x = await launch("together", dir, { layout: "ai", providers: [provider("qwen", "Qwen"), provider("llama", "Llama")], activeProvider: "qwen" }, started, { PATH: `${bin}:${process.env.PATH}` }), { page, menu, until, shot } = x;
     const roster = (n) => page.locator(".ai-row", { hasText: n }), box = page.getByLabel("Message", { exact: true }), answer = (n) => page.getByRole("article", { name: `${n}'s answer` });
-    await page.locator(".chat-empty").waitFor(); await menu("view.sidebar"); await roster("Together").click(); await page.locator(".members .on").nth(2).waitFor(); await page.waitForTimeout(400); await shot("together-home");
+    await page.locator(".chat-empty").waitFor(); await roster("Together").click(); await page.locator(".members .on").nth(2).waitFor(); await page.waitForTimeout(400); await shot("together-home");
     // everyone answers side by side
     await box.fill("What is in this folder, and what should I do first?"); await page.keyboard.press("Enter");
     for (const n of ["Claude Code", "Qwen", "Llama"]) await answer(n).getByRole("button", { name: `Continue with ${n}` }).waitFor();
@@ -364,7 +365,8 @@ else { process.stdin.resume().on("end", () => { ev({ type: "content_block_start"
     const home = temp("home"), x = await launch("welcome", null, { recents: [project({ "a.txt": "x" })] }, started, { UMBRA_HOME: home }), { page, app, shot } = x;
     await page.getByRole("button", { name: /Open Folder/ }).waitFor(); await page.waitForTimeout(500); await shot("welcome");
     // picking an AI is enough to start: it opens Umbra's own folder
-    await page.locator(".faces button", { hasText: "Ollama" }).click(); await page.locator(".hail h1", { hasText: "Ollama" }).waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
+    await page.locator(".faces button", { hasText: "Set up" }).click(); await page.locator(".settings [role=tab].active").waitFor(); await page.keyboard.press("Escape");
+    await page.locator(".faces button", { hasText: "Claude Code" }).click(); await page.locator(".claude-code").waitFor(); assert.ok(existsSync(path.join(home, "Umbra")));
     await page.evaluate(() => window.umbra.invoke("ws:close", [])); await page.getByRole("button", { name: /Open Folder/ }).waitFor();
     const target = project({ "opened.txt": "yes" });
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, target);
@@ -446,7 +448,7 @@ if (process.env.UMBRA_GGUF) scenarios.models = async (started) => {
   await page.getByRole("button", { name: "Move all into Umbra" }).click(); await page.getByText(/Umbra no longer uses LM Studio or Ollama/).waitFor({ timeout: 30000 }); assert.ok(!existsSync(at)); assert.ok(existsSync(mlx));
   const s = (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value; assert.equal(s.activeProvider, "umbra"); assert.equal(s.providers.find((p) => p.id === "umbra").model, "small-chat:q4_k_m"); assert.ok(!s.providers.some((p) => ["ollama", "lmstudio"].includes(p.id))); assert.match(s.profiles.umbra.instructions, /one short/);
   await page.getByLabel("Message", { exact: true }).fill("hello"); await page.keyboard.press("Enter"); await page.locator(".reply .actions").first().waitFor({ state: "attached", timeout: 60000 }); assert.ok((await page.locator(".reply").first().innerText()).length > 3); await shot("models-chat");
-  await menu("view.sidebar"); await page.getByRole("button", { name: "Models", exact: true }).click(); await page.getByText("In use", { exact: true }).first().waitFor(); await page.getByText(/Apple's MLX format/).waitFor(); await page.locator(".model-rows .hit, .models-page .warn").first().waitFor({ timeout: 25000 }); await shot("models-page");
+  await page.getByRole("button", { name: "Models", exact: true }).click(); await page.getByText("In use", { exact: true }).first().waitFor(); await page.getByText(/Apple's MLX format/).waitFor(); await page.locator(".model-rows .hit, .models-page .warn").first().waitFor({ timeout: 25000 }); await shot("models-page");
   if (process.env.UMBRA_LIVE) { // the real library
     await page.getByLabel("Search for models").fill("smollm2"); await page.keyboard.press("Enter"); await page.locator(".hit-head", { hasText: /^smollm2/ }).first().click(); await page.locator(".model-sizes li", { hasText: "135m" }).first().getByRole("button", { name: "Download" }).click(); await shot("models-download");
     await page.locator(".model-rows b", { hasText: /^smollm2:135m/ }).first().waitFor({ timeout: 60000 }); await shot("models-got");
@@ -484,7 +486,7 @@ scenarios.tasks = async (started) => {
   await send(`write new.txt into ${docs}`); await page.locator(".approval").getByText(docs).waitFor(); await shot("tasks-folder"); assert.ok(!existsSync(path.join(docs, "new.txt")));
   await page.waitForTimeout(800); await page.getByRole("button", { name: "Always allow this folder" }).click(); await page.getByText("Saved in docs.").waitFor(); assert.equal(readFileSync(path.join(docs, "new.txt"), "utf8"), "from Umbra");
   await send("every day at 12 say what changed in this project"); await page.getByText("Do you want to set this up?").waitFor(); await shot("tasks-ask"); await page.waitForTimeout(800); await page.getByRole("button", { name: /^Yes/ }).click(); await page.getByText("Every day at 12.", { exact: true }).waitFor();
-  await menu("view.sidebar"); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click(); await page.getByText(/^Every day at 12:00/).waitFor(); await page.getByRole("button", { name: "New task" }).click();
   await page.getByRole("button", { name: "Send on WhatsApp" }).click(); await page.getByLabel("To", { exact: true }).fill("0151 2345678"); await page.locator(".task-form textarea").fill("Good morning"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText(/needs its country code/).waitFor();
   await page.getByLabel("To", { exact: true }).fill("+49 151 23456789"); await page.getByRole("button", { name: "Sun", exact: true }).click(); await shot("tasks-form"); await page.getByRole("button", { name: "Save", exact: true }).click(); await page.getByText("WhatsApp to +4915123456789: Good morning").waitFor(); await shot("tasks-list");
   await page.getByRole("button", { name: "Do it now" }).first().click(); await page.getByText(/Done by Local in/).waitFor(); await shot("tasks-done"); await page.keyboard.press("Escape"); await page.getByText("Nothing changed today.").waitFor(); await menu("settings.open");
@@ -582,6 +584,9 @@ scenarios.simple = async (started) => {
   for (const n of ["start", "security", "themes"]) assert.ok(existsSync(path.join(dir, `${n}.html`)), n);
   assert.equal(await page.locator(".tool").count(), 0); assert.ok(await page.locator(".fold").count() >= 3); await shot("simple");
   await page.locator(".fold > button").first().click(); await page.locator(".tool", { hasText: "start.html" }).waitFor(); await shot("simple-open");
+  // full screen has no window buttons, so the first line keeps no room for them
+  const say = (full) => x.app.evaluate(({ webContents }, v) => { for (const w of webContents.getAllWebContents()) w.send("window:full", v); }, full);
+  await say(true); await page.locator(".titlebar.full").waitFor(); assert.equal(await page.locator(".titlebar.mac").count(), 0); await say(false); await page.locator(".titlebar.full").waitFor({ state: "detached" });
   ai.close(); return x;
 };
 scenarios.console = async (started) => {
@@ -726,6 +731,11 @@ process.stdin.on("data", async (d) => { for (const c of String(d)) if (c === "\\
   await mbox.focus(); await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "a\nb\nc\nd\ne"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); }); assert.match(await mbox.inputValue(), /^\[Pasted text #1 \+5 lines\]$/); await mbox.fill("");
   await command("/rewind"); await p.locator(".sheet .line-row", { hasText: "hold on a moment" }).click(); await p.locator(".sheet .line-row", { hasText: "Only the chat" }).click(); await until("back", async () => await mbox.inputValue() === "hold on a moment"); assert.equal(await p.locator(".user", { hasText: "hold on a moment" }).count(), 0); await mbox.fill("");
   await command("/theme"); await p.getByRole("radio", { name: "Light", exact: true }).waitFor(); await snap("themes"); await p.getByRole("radio", { name: "Light", exact: true }).click(); await until("light", async () => await p.evaluate(() => document.documentElement.dataset.theme) === "light"); await until("light on the Mac", async () => await page.evaluate(() => document.documentElement.dataset.theme) === "light"); await snap("light"); await p.getByRole("button", { name: "Close" }).click(); await p.getByRole("button", { name: "Menu" }).click(); await snap("light-menu"); await p.getByRole("button", { name: "Close" }).click();
+  // from the Home Screen an iPhone says a height without its status bar, and the page still reaches the bottom
+  { const home = await browser.newContext({ ...devices["iPhone 14"], viewport: { width: 390, height: 797 }, screen: { width: 390, height: 844 }, storageState: await context.storageState() }), q = await home.newPage(), cdp = await home.newCDPSession(q);
+    await q.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true })); await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34 } });
+    await q.goto(url); await q.locator(".home .tray").waitFor(); const tall = () => q.evaluate(() => document.getElementById("root").getBoundingClientRect().height); assert.equal(await tall(), 844); await snap("installed", q);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, bottom: 34 } }); await q.reload(); await q.locator(".home .tray").waitFor(); assert.equal(await tall(), 797); await home.close(); }
   // removed: out at once
   const { devices: [d] } = (await page.evaluate(() => window.umbra.invoke("remote:status", []))).value; await page.evaluate((id) => window.umbra.invoke("remote:remove", [id]), d.id); await p.getByText("Connect to your Mac").waitFor();
   await context.close(); await browser.close(); ai.close(); return x;

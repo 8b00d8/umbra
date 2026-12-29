@@ -21,7 +21,7 @@ export const layout = {
   codeView: persisted<SidebarView>("view", "explorer"),
   codeSidebar: persisted("sidebar", true),
   aiView: persisted<SidebarView>("aiView", "chats"),
-  aiSidebar: persisted("aiPanel", false),
+  aiSidebar: persisted("menu", true),
   /** The AI's list of steps is shown under what it does. */
   steps: persisted("steps", true),
   /** AI layout: whether the workspace beside the chat is shown when it has something in it. */
