@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { ArrowLeft, Bot, ChevronDown, ChevronRight, Clock, Code, Cpu, Info, LoaderCircle, MessagesSquare, Palette, Plus, ShieldCheck, Smartphone, SquareSlash, Trash2, type LucideIcon } from "lucide-preact";
+import { ChevronDown, ChevronRight, LoaderCircle, Plus, Trash2 } from "lucide-preact";
 import { isLight } from "../../shared/colors";
 import { NAMES, PALETTES, type PaletteName } from "../../shared/palettes";
 import { Logo } from "../../shared/term";
@@ -30,7 +30,7 @@ function Setting({ title, detail, children }: { title: string; detail?: string; 
   return <div class="setting"><div><b>{title}</b>{detail && <p>{detail}</p>}</div><div class="control">{children}</div></div>;
 }
 function Toggle({ on, label, onChange }: { on: boolean; label: string; onChange(v: boolean): void }) {
-  return <button class={`toggle ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i /></button>;
+  return <button class={`toggle ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}>{on ? "on" : "off"}</button>;
 }
 
 function ProviderCard({ p, active, open, toggle, keyState, refresh }: { p: ProviderConfig; active: boolean; open: boolean; toggle(): void; keyState: KeyState; refresh(): void }) {
@@ -92,19 +92,19 @@ function Updates() {
 
 /** The pages, and what can be found on each: its name and other words for it. */
 const PAGES = {
-  Appearance: { icon: Palette, about: "Themes, colours and text size, for this Mac and the iPhone.", has: [["Theme", "colour dark light design look"], ["Like the device", "auto day night"], ["Accent colour", ""], ["Text size", "font bigger smaller chat"], ["Layout", "chat editor middle"]] },
-  Permissions: { icon: ShieldCheck, about: "What an AI does by itself, and what it asks you first.", has: [["Work on its own", "ask commands trust"], ["Smart commands", "ask"], ["File edits", "review write"], ["Protected files", "secret env"], ["Folders outside the project", "access"], ["Internet", "web search"]] },
-  Chat: { icon: MessagesSquare, about: "How a conversation goes.", has: [["Suggest the next message", "grey tab"], ["Updates while working", "progress"], ["Umbra's own model", "guide learned small"], ["Status line", "shell command"]] },
-  "AI providers": { icon: Bot, about: "", has: [["API keys", "claude openai gemini openrouter key"], ["Custom server", "address openai-compatible"], ["Instructions", "behave language memory remembers"]] },
-  Models: { icon: Cpu, about: "Umbra runs these models by itself, on this computer. You need neither LM Studio nor Ollama for them.", has: [["Local models", "download delete gguf"], ["Move models in", "ollama lm studio"]] },
-  Prompts: { icon: SquareSlash, about: "Texts you use often. Type / in the message box and choose one.", has: [["Saved prompts", "text slash"]] },
-  Tasks: { icon: Clock, about: "Umbra does these by itself at the set time. You can also just tell an AI, for example “every day at 12, tell me what changed in this project”.", has: [["Scheduled tasks", "every day time whatsapp"]] },
-  Editor: { icon: Code, about: "For the files you open yourself.", has: [["Font size", ""], ["Tab size", "indentation"], ["Word wrap", ""], ["Minimap", ""], ["AI suggestions while typing", "inline completion"]] },
-  iPhone: { icon: Smartphone, about: "Use Umbra from your iPhone: every project, every AI, Claude Code and the terminal. The work stays on this Mac, so it has to be on.", has: [["Allow my iPhone", "phone pair code"], ["Keep this Mac awake", "sleep"], ["Cloudflare", "website anywhere tailscale"]] },
-  About: { icon: Info, about: "", has: [["Updates", "new version install"], ["Quick key", "shortcut"], ["Your data", "privacy folder"], ["Version", ""]] },
-} satisfies Record<string, { icon: LucideIcon; about: string; has: [string, string][] }>;
+  Appearance: { about: "Themes, colours and text size, for this Mac and the iPhone.", has: [["Theme", "colour dark light design look"], ["Like the device", "auto day night"], ["Accent colour", ""], ["Text size", "font bigger smaller chat"], ["Layout", "chat editor middle"]] },
+  Permissions: { about: "What an AI does by itself, and what it asks you first.", has: [["Work on its own", "ask commands trust"], ["Smart commands", "ask"], ["File edits", "review write"], ["Protected files", "secret env"], ["Folders outside the project", "access"], ["Internet", "web search"]] },
+  Chat: { about: "How a conversation goes.", has: [["Suggest the next message", "grey tab"], ["Simple view", "steps details short"], ["Updates while working", "progress"], ["Umbra's own model", "guide learned small"], ["Status line", "shell command"]] },
+  "AI providers": { about: "", has: [["API keys", "claude openai gemini openrouter key"], ["Custom server", "address openai-compatible"], ["Instructions", "behave language memory remembers"]] },
+  Models: { about: "Umbra runs these models by itself, on this computer. You need neither LM Studio nor Ollama for them.", has: [["Local models", "download delete gguf"], ["Move models in", "ollama lm studio"]] },
+  Prompts: { about: "Texts you use often. Type / in the message box and choose one.", has: [["Saved prompts", "text slash"]] },
+  Tasks: { about: "Umbra does these by itself at the set time. You can also just tell an AI, for example “every day at 12, tell me what changed in this project”.", has: [["Scheduled tasks", "every day time whatsapp"]] },
+  Editor: { about: "For the files you open yourself.", has: [["Font size", ""], ["Tab size", "indentation"], ["Word wrap", ""], ["Minimap", ""], ["AI suggestions while typing", "inline completion"]] },
+  iPhone: { about: "Use Umbra from your iPhone: every project, every AI, Claude Code and the terminal. The work stays on this Mac, so it has to be on.", has: [["Allow my iPhone", "phone pair code"], ["Keep this Mac awake", "sleep"], ["Cloudflare", "website anywhere tailscale"]] },
+  About: { about: "", has: [["Updates", "new version install"], ["Quick key", "shortcut"], ["Your data", "privacy folder"], ["Version", ""]] },
+} satisfies Record<string, { about: string; has: [string, string][] }>;
 export type Page = keyof typeof PAGES;
-const GROUPS: [string, Page[]][] = [["Umbra", ["Appearance", "Chat", "Permissions"]], ["AI", ["AI providers", "Models", "Prompts", "Tasks"]], ["App", ["Editor", "iPhone", "About"]]];
+const ORDER: Page[] = ["Appearance", "Chat", "Permissions", "AI providers", "Models", "Prompts", "Tasks", "Editor", "iPhone", "About"];
 export const settingsPage = signal<Page>("Appearance");
 
 function Appearance({ s, set }: { s: Settings; set(patch: Partial<Settings>): void }) {
@@ -132,6 +132,12 @@ export function SettingsView() {
   useEffect(() => { body.current?.scrollTo(0, 0); }, [page]);
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const from = e.target as HTMLElement, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName) && from !== find.current;
+      if (/^Arrow/.test(e.key) && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector(".scrim, .menu-scrim, .palette")) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") { if (from === find.current) return; const n = ORDER.indexOf(settingsPage.value) + (e.key === "ArrowRight" ? 1 : -1); settingsPage.value = ORDER[(n + ORDER.length) % ORDER.length]!; }
+        else { const stops = [...body.current!.querySelectorAll<HTMLElement>("button, select, input, textarea")].filter((x) => x.offsetParent && !(x as HTMLButtonElement).disabled), n = stops.indexOf(from) + (e.key === "ArrowDown" ? 1 : -1); if (n < 0) find.current?.focus(); else stops[n]?.focus(); }
+        e.preventDefault(); return;
+      }
       if (e.key !== "Escape" || document.querySelector(".scrim, .menu-scrim") || e.defaultPrevented) return;
       if (e.target === find.current && find.current!.value) { setQuery(""); return; }
       settingsOpen.value = false; focusRequest.value++;
@@ -147,13 +153,12 @@ export function SettingsView() {
   const go = (to: Page, title?: string) => { settingsPage.value = to; setQuery(""); if (title) setTimeout(() => { const row = [...body.current?.querySelectorAll<HTMLElement>(".setting, .box") ?? []].find((e) => e.querySelector("b, h2")?.textContent === title); row?.scrollIntoView({ block: "center" }); row?.classList.add("found"); setTimeout(() => row?.classList.remove("found"), 1600); }, 60); };
   const about = page === "AI providers" ? `${secure ? "API keys are encrypted by your operating system and sent only to their provider." : "Secure storage is not available on this computer, so API keys are kept in memory and forgotten when you quit."} Messages, and files an AI reads, go to its provider. Claude Code is separate: it uses its own sign-in, which Umbra never sees.` : PAGES[page].about;
   return (
-    <div class="settings" role="region" aria-label="Settings">
-      <aside>
-        <button class="settings-back" onClick={() => { settingsOpen.value = false; focusRequest.value++; }}><ArrowLeft size={14} />Back<kbd>esc</kbd></button>
-        <input ref={find} class="field" type="text" aria-label="Find a setting" placeholder="Find a setting" value={query} spellcheck={false} onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(hits[0].page, hits[0].title); }} />
+    <div class="settings tty" role="region" aria-label="Settings">
+      <header class="settings-top">
+        <div class="settings-line"><b>Settings</b><label><i aria-hidden="true">/</i><input ref={find} type="text" aria-label="Find a setting" placeholder="Find a setting" value={query} spellcheck={false} onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(hits[0].page, hits[0].title); }} /></label><button class="settings-back" onClick={() => { settingsOpen.value = false; focusRequest.value++; }}>esc to go back</button></div>
         {q ? <div class="settings-hits">{hits.map((h) => <button key={h.page + h.title} onClick={() => go(h.page, h.title)}><b>{h.title}</b><small>{h.page}</small></button>)}{!hits.length && <p class="hint">Nothing found.</p>}</div>
-          : <nav role="tablist" aria-label="Settings sections" aria-orientation="vertical">{GROUPS.map(([name, pages]) => <div key={name} role="presentation"><h3>{name}</h3>{pages.map((x) => { const Icon = PAGES[x].icon; return <button key={x} role="tab" aria-selected={x === page} class={x === page ? "active" : ""} onClick={() => go(x)}><Icon size={14} />{x}</button>; })}</div>)}</nav>}
-      </aside>
+          : <nav role="tablist" aria-label="Settings sections">{ORDER.map((x) => <button key={x} role="tab" aria-selected={x === page} class={x === page ? "active" : ""} onClick={() => go(x)}>{x}</button>)}</nav>}
+      </header>
       <div class="settings-body" ref={body}><div class="settings-inner">
       <h1>{page}</h1>{about && <p class="lead">{about}</p>}
       {page === "Appearance" && <Appearance s={s} set={set} />}
@@ -179,7 +184,8 @@ export function SettingsView() {
       {page === "Chat" && <>
         <Box title="While you chat">
           <Setting title="Suggest the next message" detail="In grey in the message box, Tab takes it. A cloud AI reads the end of the chat once more for it. With a local model it costs nothing."><Toggle label="Suggest the next message" on={s.suggestions} onChange={(v) => set({ suggestions: v })} /></Setting>
-          <Setting title="Updates while working" detail="Local AIs tell you when a part is ready and what they start on next."><Toggle label="Updates while working" on={s.narrate} onChange={(v) => set({ narrate: v })} /></Setting>
+          <Setting title="Simple view" detail="You read what is finished and what comes next. The single steps are one grey line, and a click shows them."><Toggle label="Simple view" on={s.simple} onChange={(v) => set({ simple: v })} /></Setting>
+          <Setting title="Updates while working" detail="AIs tell you when a part is finished and what they start on next."><Toggle label="Updates while working" on={s.narrate} onChange={(v) => set({ narrate: v })} /></Setting>
           <Setting title="Status line" detail="A shell command of your own. What it prints is shown under the message box. Type /statusline there for ready-made ones."><input class="field mono" aria-label="Status line command" placeholder="off" value={s.statusLine} spellcheck={false} onChange={(e) => set({ statusLine: e.currentTarget.value })} /></Setting></Box>
         <Box title="Umbra's own model">
           <Setting title="Read my messages first" detail="A very small model inside Umbra decides whether a message to a local AI needs files, the internet or nothing, and does simple things in the app at once. It learns when you correct it. It uses almost no memory, and nothing leaves this computer."><Toggle label="Umbra's own model" on={s.guide} onChange={(v) => set({ guide: v })} /></Setting>
@@ -196,7 +202,7 @@ export function SettingsView() {
         <Box title="This app"><Updates />
           <Setting title="Quick key" detail={`${quick?.key ?? "A key"} brings Umbra forward from any app, and puts it away again.${s.quickKey && quick && !quick.active ? " It does not work right now, probably because another app uses the same key." : ""}`}><Toggle label="Quick key" on={s.quickKey} onChange={(v) => set({ quickKey: v })} /></Setting></Box>
         <Box title="Your data"><p class="lead">Chats are in each project, in a hidden folder named .umbra. Settings are in the app's own folder. Both are unencrypted files; API keys are stored separately.</p></Box></>}
-    </div></div></div>
+    </div></div><p class="keys">←→ sections · ↑↓ to move · enter to change · esc to go back</p></div>
   );
 }
 

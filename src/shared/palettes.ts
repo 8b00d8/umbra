@@ -2,6 +2,7 @@
 export interface Palette { name: string; hint: string; bg: string; fg: string; accent: string; red: string; green: string; amber: string }
 const p = (name: string, hint: string, bg: string, fg: string, accent: string, red: string, green: string, amber: string): Palette => ({ name, hint, bg: `#${bg}`, fg: `#${fg}`, accent: `#${accent}`, red: `#${red}`, green: `#${green}`, amber: `#${amber}` });
 export const PALETTES = {
+  terminal: p("Terminal", "Like Claude Code: charcoal with orange", "161615", "e8e6df", "d97757", "f07a72", "7fbf7f", "e2b45c"),
   dark: p("Dark", "Black with violet", "000000", "dcdce4", "a78bfa", "f0717a", "6fcf8b", "e5b96a"),
   midnight: p("Midnight", "Deep blue night sky", "0b1020", "d6def5", "7aa2ff", "ff7a90", "6fd6a8", "f2c572"),
   graphite: p("Graphite", "Grey, almost no colour", "151617", "dedfe2", "ced3dc", "f07f7f", "8ccf95", "e3bd78"),

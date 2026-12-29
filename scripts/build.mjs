@@ -1,12 +1,13 @@
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { glyphs } from "./glyphs.mjs";
 
 const production = process.argv.includes("--production");
 const root = join(import.meta.dirname, "..");
 // The style sheets hold the dark theme. Every colour in them gets a name, and the other themes give these names other values.
 const HEX = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})\b(?=[^{}]*\})/gi;
-const COLORS = [...new Set(["src/shared/term.css", "src/renderer/styles.css", "src/phone/styles.css"].flatMap((f) => readFileSync(join(root, f), "utf8").match(HEX) ?? []).map((c) => c.toLowerCase()))];
+const COLORS = [...new Set(["src/shared/term.css", "src/renderer/styles.css", "src/renderer/frame.css", "src/phone/styles.css"].flatMap((f) => readFileSync(join(root, f), "utf8").match(HEX) ?? []).map((c) => c.toLowerCase()))];
 const themes = { name: "themes", setup(b) {
   b.onLoad({ filter: /[\\/]src[\\/].*\.css$/ }, ({ path }) => ({ loader: "css", contents: `${readFileSync(path, "utf8").replace(HEX, (c) => `var(--c${c.slice(1).toLowerCase()}, ${c})`).replace(/var\(--ai\b/g, "var(--tint")}
 /* An AI's own colour, made darker on light themes. Umbra's is the colour of the theme. */
@@ -26,12 +27,12 @@ if (process.argv.includes("--tests")) {
   await Promise.all([
     build({ ...node, entryPoints: { main: "src/main/main.ts", preload: "src/preload/preload.ts" }, outdir: "dist" }),
     build({
-      ...common, entryPoints: { app: "src/renderer/main.tsx" }, outdir: "dist/ui", format: "esm", splitting: true, target: "chrome140",
+      ...common, plugins: [themes, glyphs(false)], entryPoints: { app: "src/renderer/main.tsx" }, outdir: "dist/ui", format: "esm", splitting: true, target: "chrome140",
       jsx: "automatic", jsxImportSource: "preact", loader: { ".ttf": "file", ".woff2": "file" }, assetNames: "assets/[name]-[hash]", chunkNames: "chunks/[name]-[hash]",
       alias: { react: "preact/compat", "react-dom": "preact/compat" },
     }),
     build({
-      ...common, sourcemap: false, entryPoints: { app: "src/phone/main.tsx" }, outdir: "dist/phone", format: "esm", target: "safari16.4",
+      ...common, plugins: [themes, glyphs(true)], sourcemap: false, entryPoints: { app: "src/phone/main.tsx" }, outdir: "dist/phone", format: "esm", target: "safari16.4",
       jsx: "automatic", jsxImportSource: "preact", loader: { ".woff2": "file" }, assetNames: "assets/[name]-[hash]",
     }),
     build({

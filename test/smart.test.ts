@@ -144,8 +144,8 @@ test("a local model tells what it did and goes on with what it announced", async
     openaiText("The theme is done. Now I start on the backend."), openaiCall("4", "write_file", { path: "server.js", content: "1" }), openaiCall("5", "update_plan", plan("completed", "completed")), openaiText("Both are done.")]);
   await t.ask("build the theme and the backend");
   assert.match(t.said(), /Now I start on the backend\.[\s\S]*Both are done\./); assert.ok(await t.ws.exists("server.js"));
-  assert.ok(t.events.some((e) => e.type === "notice" && e.text === "Theme: done. Now starting on: Backend.")); // it had not said anything itself
-  assert.match(JSON.stringify(t.bodies()[0].messages[0]), /When a whole part of the work is finished/);
+  assert.ok(t.events.some((e) => e.type === "text" && e.delta === "The theme is finished. Now I'm starting on the backend.\n\n")); // it had not said anything itself
+  assert.match(JSON.stringify(t.bodies()[0].messages[0]), /When a whole part is finished/);
   t.server.close();
 });
 test("a finished answer is not pushed on, and an open plan only once", async () => {

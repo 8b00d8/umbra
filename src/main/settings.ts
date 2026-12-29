@@ -39,9 +39,11 @@ export const DEFAULTS: Settings = {
     { name: "check", text: "Check your last answer for mistakes. Correct anything that is wrong and say what you changed." },
     { name: "page", text: "Create a one-page website and show it to me. It is about: " },
   ],
-  theme: "dark",
+  look: 1,
+  simple: true,
+  theme: "terminal",
   dayTheme: "light",
-  nightTheme: "dark",
+  nightTheme: "terminal",
   accent: "",
   textSize: 13,
   statusLine: "",
@@ -69,6 +71,8 @@ export class SettingsStore {
     if (saved.smartCommands === undefined) this.data.editMode = "auto";
     // "Smart" was the start for everybody and still asked before most commands. Who chose to review everything keeps that.
     if (Object.keys(saved).length && saved.news === undefined && this.data.editMode === "auto" && this.data.smartCommands) { if (saved.trust !== true) this.data.news = "own"; this.data.trust = true; }
+    // The first look was violet on black. Who never chose another one gets the terminal.
+    if (Object.keys(saved).length && saved.look === undefined) { if (this.data.theme === "dark") this.data.theme = "terminal"; if (this.data.nightTheme === "dark") this.data.nightTheme = "terminal"; }
     // Presets added in later versions appear for existing users.
     for (const p of DEFAULTS.providers) if (!this.data.providers.some((q) => q.id === p.id) && !(this.data.ownOnly && OTHER_APPS.includes(p.id))) { if (p.id === "umbra") this.data.providers.unshift({ ...p }); else this.data.providers.push({ ...p }); }
   }
@@ -112,7 +116,7 @@ function pick(input: Record<string, any>): Partial<Settings> {
     } else if (key === "news") {
       out[key] = value === "own" ? value : "";
     } else if (key === "theme") {
-      out[key] = isTheme(value) ? value : "dark";
+      out[key] = isTheme(value) ? value : "terminal";
     } else if (key === "dayTheme" || key === "nightTheme") {
       out[key] = isTheme(value) && value !== "auto" ? value : DEFAULTS[key];
     } else if (key === "accent") {

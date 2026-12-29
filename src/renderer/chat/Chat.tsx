@@ -3,10 +3,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { useSignalEffect } from "@preact/signals";
 import { ArrowUp, Bookmark, ChevronDown, CircleAlert, Copy, Ellipsis, History, MessageSquarePlus, Square, X } from "lucide-preact";
 import { version } from "../../../package.json";
-import { THINKS, changeOf } from "../../shared/chat";
+import { THINKS, changeOf, foldSteps } from "../../shared/chat";
 import { diff, type Row as DiffRow } from "../../shared/diff";
 import { CHOICES, INTENTS } from "../../shared/guide";
-import { End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../../shared/term";
+import { End, Fold, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../../shared/term";
 import type { Approval, ApprovalDecision, Attachment } from "../../shared/types";
 import { call, isMac } from "../api";
 import { run } from "../commands";
@@ -306,7 +306,7 @@ export function Chat() {
   // A click on an empty place goes to the message box, as in a terminal.
   const toBox = (e: MouseEvent) => { if (!record.value && !getSelection()?.toString() && !(e.target as Element).closest("button, a, textarea, input, pre, .md, .edited")) focusRequest.value++; };
   return (
-    <section class={`panel chat tty ${list.length ? "" : "fresh"}`} aria-label="AI chat" style={persona ? { "--ai": persona.color } : undefined} onClick={toBox}>
+    <section class={`panel chat tty ${list.length ? "" : "fresh"}`} aria-label="AI chat" style={{ "--ai": "var(--violet)" }} onClick={toBox}>
       {!ai && <header class="panel-head">
         {persona && <button class="who" onClick={pickAi} title="Switch to another AI"><h2>{persona.name}</h2><ChevronDown size={12} /></button>}
         {chat.value && <><span class="chat-title">{chat.value.title}</span><IconButton small label="Chat options" onClick={(e) => openMenu(e, chatMenu(chat.value!))}><Ellipsis size={15} /></IconButton></>}
@@ -314,7 +314,9 @@ export function Chat() {
       {record.value && <Record keyName={MORE_KEY} row={(item, last) => <Row item={item} last={last} all />} />}
       <div class="messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; if (left < 60) pinned.current = true; else if (el.scrollTop < scrolled.current) pinned.current = false; scrolled.current = el.scrollTop; }}>
         <Hail />
-        {list.map((item, i) => <Row key={i} item={item} last={i === list.length - 1} />)}
+        {settings.value?.simple ? foldSteps(list).map((g, n, all) => g.kind === "one" ? <Row key={g.at} item={g.item} last={g.at === list.length - 1} />
+          : <Fold key={g.at} group={g} live={busy.value && n === all.length - 1} hint="click to see the steps">{() => g.items.map((t) => <ToolRow key={t.id} item={t} />)}</Fold>)
+          : list.map((item, i) => <Row key={i} item={item} last={i === list.length - 1} />)}
         {busy.value && !approvals.value.length && <Working text={plan.value.find((s) => s.status === "in_progress")?.title ?? (activity.value || "Working")} since={w.since} written={w.written + w.more} about={w.more > 0}>{jobs.value.waiting && <><button onClick={moveToBackground}>{BACK_KEY} to run in the background</button> · </>}<button onClick={cancel}>esc to stop</button></Working>}
         {plan.value.length > 0 && (busy.value || plan.value.some((s) => s.status !== "completed")) && (layout.steps.value ? <Todo steps={plan.value} /> : <button class="note steps-hidden" onClick={() => { layout.steps.value = true; }}>{plan.value.filter((s) => s.status === "completed").length} of {plan.value.length} steps done · ctrl+t to show them</button>)}
       </div>

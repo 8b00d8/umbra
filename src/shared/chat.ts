@@ -81,3 +81,26 @@ export const THINKS: Record<Think, [string, string]> = {
   never: ["Fast", "Never thinks first: fastest, with more mistakes on hard work"],
 };
 export const NEXT_THINK: Record<Think, Think> = { auto: "always", always: "never", never: "auto" };
+
+/** Steps between two texts, folded into one line. */
+export interface Folded { kind: "folded"; items: ToolItem[]; at: number }
+export function foldSteps(items: ChatItem[]): (Folded | { kind: "one"; item: ChatItem; at: number })[] {
+  const out: ReturnType<typeof foldSteps> = [];
+  items.forEach((item, at) => {
+    const last = out.at(-1);
+    if (item.kind === "thinking" || (item.kind === "tool" && item.name === "update_plan" && item.status !== "error")) return;
+    if (item.kind === "tool" && item.name !== "ask_ai" && !item.id.startsWith("user_")) { if (last?.kind === "folded") last.items.push(item); else out.push({ kind: "folded", items: [item], at }); }
+    else if (item.kind !== "text" || item.text.trim()) out.push({ kind: "one", item, at });
+  });
+  return out;
+}
+/** "Read 5 files, edited 3 files, ran 2 commands" */
+export function sumUp(items: ToolItem[]): string {
+  const good = items.filter((i) => i.status !== "error" && i.status !== "denied" && i.status !== "cancelled"), of = (...names: string[]) => good.filter((i) => names.includes(i.name)), files = (list: ToolItem[]) => new Set(list.map((i) => callOf(i)[1] || i.title)).size;
+  const n = (k: number, one: string, more = `${one}s`) => `${k} ${k === 1 ? one : more}`, live = items.some((i) => i.status === "running");
+  const reads = files(of("read_file")), wrote = files(of("write_file", "edit_file")), gone = files(of("delete_file")), looks = of("search", "list_files", "git_diff").length, ran = of("run_command", "background_commands").length, web = of("web_search", "read_page").length;
+  const known = ["read_file", "write_file", "edit_file", "delete_file", "search", "list_files", "git_diff", "run_command", "background_commands", "web_search", "read_page"], other = good.filter((i) => !known.includes(i.name)), missed = items.filter((i) => i.status === "error").length, no = items.filter((i) => i.status === "denied").length;
+  const parts = [wrote && `${live ? "editing" : "edited"} ${n(wrote, "file")}`, gone && `${live ? "deleting" : "deleted"} ${n(gone, "file")}`, reads && `${live ? "reading" : "read"} ${n(reads, "file")}`, looks && `${live ? "looking" : "looked"} around ${n(looks, "time")}`, ran && `${live ? "running" : "ran"} ${n(ran, "command")}`, web && `${live ? "looking" : "looked"} at ${n(web, "web page")}`,
+    other.length === 1 ? other[0]!.title.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : other.length > 1 && `did ${other.length} things in the app`, missed && `${n(missed, "try", "tries")} failed`, no && `you said no to ${n(no, "step")}`].filter(Boolean) as string[];
+  return parts.join(", ").replace(/^./, (c) => c.toUpperCase());
+}

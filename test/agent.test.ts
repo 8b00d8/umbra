@@ -399,3 +399,42 @@ test("what may come next, long pasted text and the status line", async () => {
   const long = Array.from({ length: 120 }, (_, i) => `line ${i}`).join("\n"), line = fold(long)!; assert.match(line, /^\[Pasted text #\d+ \+120 lines\]$/); assert.equal(unfold(`Look: ${line}!`), `Look: ${long}!`); assert.equal(fold("a\nb\nc"), null); assert.ok(!known("[Pasted text #99 +5 lines]")); assert.equal(unfold("[Pasted text #99 +5 lines]"), "[Pasted text #99 +5 lines]");
   assert.equal(await statusLine("cat; echo; pwd", { a: 1 }, "/tmp"), '{"a":1}\n/tmp'); assert.equal(await statusLine("echo no; exit 1", {}, "/tmp"), null); assert.equal(await statusLine("sleep 9", {}, "/tmp", 200), null); assert.equal(await statusLine("true", {}, "/tmp"), "");
 });
+
+const pageWith = (body: string) => `<!doctype html><html><style>b { color: red }</style><body>${body}</body></html>`;
+test("big work goes part by part, is checked, and every finished part is told", async () => {
+  const t = await setup([
+    openaiText("GOAL: You want a site for the bakery\n1. Start page | a page with a menu\n2. Security | a login\n3. Themes | light and dark"),
+    openaiCall("1", "write_file", { path: "index.html", content: pageWith('<button id="buy"></button><script src="app.js"></script>') }), openaiText("Part 1 is now complete. The page shows the menu with prices."),
+    openaiCall("2", "write_file", { path: "app.js", content: 'document.getElementById("buy").onclick = () => {};' }), openaiText("The page shows the menu with prices."),
+    openaiCall("3", "write_file", { path: "login.html", content: pageWith("<form></form>") }), openaiText("Visitors log in with a password."),
+    openaiText("Themes are a good idea."), openaiCall("4", "write_file", { path: "theme.css", content: "a { color: red; }" }), openaiText("There is a light and a dark look."),
+    openaiText("You have a site for the bakery now. Open index.html to see it."),
+  ], { local: true, editMode: "auto" });
+  await t.ask("build a big website for my bakery with a menu, a login and themes");
+  const said = t.events.flatMap((e) => e.type === "text" ? [e.delta] : []).join("");
+  assert.equal(t.end().reason, "done");
+  for (const m of [/I'll do it in 3 parts:\n\n1\. Start page\n2\. Security\n3\. Themes\n\nI'm starting with the start page\./, /The start page is finished\. The page shows the menu with prices\. Now I'm starting on the security\./, /The security is finished\. Visitors log in with a password\. Now I'm starting on the themes\./, /The themes are finished\. There is a light and a dark look\./, /You have a site for the bakery now/]) assert.match(said, m);
+  assert.doesNotMatch(said, /Part 1|good idea/); // single steps stay quiet
+  const heard = t.server.requests.map((r) => String(r.body.messages.at(-1).content));
+  assert.ok(heard.some((h) => /index\.html uses app\.js, but there is no such file/.test(h))); assert.ok(heard.some((h) => /Nothing has been changed for this part yet/.test(h)));
+  assert.ok(t.disk("theme.css")); const plan = t.events.findLast((e) => e.type === "plan") as Extract<AgentEvent, { type: "plan" }>;
+  assert.deepEqual(plan.steps.map((s) => s.status), ["completed", "completed", "completed"]);
+  t.server.close();
+});
+test("a part that does not get done is said, and stays open in the list", async () => {
+  const t = await setup([openaiText("GOAL: A site\n1. Start page | a page\n2. Security | a login"),
+    openaiCall("1", "write_file", { path: "index.html", content: pageWith("Hello") }), openaiText("It greets the visitor."),
+    openaiText("I like logins."), openaiText("Logins are useful."), openaiText("You have a start page. The login is missing.")], { local: true, editMode: "auto" });
+  await t.ask("build a complete website for my bakery with a login");
+  const said = t.events.flatMap((e) => e.type === "text" ? [e.delta] : []).join("");
+  assert.match(said, /I could not finish the security: the model made no change for it\./); assert.doesNotMatch(said, /security is finished/);
+  assert.deepEqual((t.events.findLast((e) => e.type === "plan") as Extract<AgentEvent, { type: "plan" }>).steps.map((s) => s.status), ["completed", "pending"]);
+  assert.ok(t.events.some((e) => e.type === "notice" && /^Not finished: Security/.test(e.text)));
+  t.server.close();
+});
+
+test("a picture is not written as text", async () => {
+  const t = await setup([openaiCall("1", "write_file", { path: "bread.jpg", content: "https://example.com/bread" }), openaiText("I'll draw it instead.")], { editMode: "auto" });
+  await t.ask("add a picture of bread"); assert.equal(t.disk("bread.jpg") ?? null, null); assert.match(JSON.stringify(t.server.requests.at(-1)!.body.messages), /write an \.svg file/);
+  t.server.close();
+});

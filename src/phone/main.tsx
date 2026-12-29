@@ -6,13 +6,13 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { ArrowUp, ArrowUpCircle, Bell, BellOff, Check, ChevronLeft, ChevronRight, Ellipsis, File, Folder, LoaderCircle, LogOut, Paperclip, Plus, Share, Square, Trash2, X } from "lucide-preact";
-import { NEXT_THINK, THINKS, changeOf } from "../shared/chat";
+import { NEXT_THINK, THINKS, changeOf, foldSteps } from "../shared/chat";
 import { diff, type Row } from "../shared/diff";
 import { CHOICES, INTENTS, type Intent } from "../shared/guide";
 import { markdown } from "../shared/markdown";
 import { CLAUDE_CODE, personaOf, type Persona } from "../shared/personas";
 import type { PhoneProject } from "../shared/phone";
-import { lasted, DiffLines, End, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
+import { lasted, DiffLines, End, Fold, Logo, Step, Thought, Todo, Took, Working, isProgress } from "../shared/term";
 import type { Approval, ApprovalDecision, Change, ChatItem, ChatMeta, Entry, FileData, GroupAnswer, ModelInfo } from "../shared/types";
 import { apple, installed, notify, start, turnOff, turnOn } from "./device";
 import { atHome, doors, keep, near } from "./near";
@@ -40,7 +40,7 @@ const Markdown = markdown({
   Link: ({ url, children }) => /^https?:\/\//.test(url) ? <a href={url} target="_blank" rel="noreferrer noopener">{children}</a> : <span>{children}</span>,
   CodeBlock: ({ code, language }) => <div class="codeblock"><header><span>{language || "text"}</span><button onClick={() => copy(code)}>Copy</button></header><pre>{code}</pre></div>,
 });
-const Avatar = ({ of, size = 24 }: { of: Persona; size?: number }) => <span class="mark" style={{ width: `${size}px`, height: `${size}px`, fontSize: `${size * 0.44}px`, "--ai": of.color }} aria-hidden="true">{of.mark}</span>;
+const Avatar = ({ of }: { of: Persona; size?: number }) => <span class="mark" style={{ "--ai": of.color }} aria-hidden="true">●</span>;
 const TOGETHER: Persona = { name: "Together", color: "var(--violet)", mark: "∞", about: "Every AI answers the same question.", starters: [] };
 
 // ---- sheets ----------------------------------------------------------------
@@ -319,7 +319,8 @@ function Chat() {
     {finding.value && <Find />}
     <Scroll deps={[list, s.approvals, s.plan, queued.value, all.value]}>
       <Hail of={who} model={a?.model || "No model chosen"} place={s.name}>{!list.length && <>{a?.ready ? who.starters.filter((t) => !t.startsWith("Remember")).slice(0, 3).map((t) => <button key={t} class="try" onClick={() => void send(t)}><i aria-hidden="true">&gt;</i>{t}</button>) : <button class="try" onClick={showModels}>Choose a model<ChevronRight size={15} /></button>}<p class="tips">Type <b>/</b> for everything you can do, <b>@</b> to add a file.</p><Tip /></>}</Hail>
-      {list.map((i, n) => <Item key={n} item={i} last={n === list.length - 1} />)}
+      {all.value ? list.map((i, n) => <Item key={n} item={i} last={n === list.length - 1} />)
+        : foldSteps(list).map((g, n, groups) => g.kind === "one" ? <Item key={g.at} item={g.item} last={g.at === list.length - 1} /> : <Fold key={g.at} group={g} live={s.busy && n === groups.length - 1} hint="show">{() => g.items.map((t) => <Item key={t.id} item={t} last={false} />)}</Fold>)}
       {s.busy && !s.approvals.length && <Working text={plan.find((p) => p.status === "in_progress")?.title ?? (activity.value || "Working")} since={w.since || Date.now()} written={w.written + w.more} about={w.more > 0}>{s.jobs.waiting && <button onClick={() => void attempt(() => call("jobs:move"))}>to the background</button>}</Working>}
       {plan.length > 0 && (s.busy || open) && <button class="steps" aria-expanded={steps.value} onClick={toggleSteps}>{steps.value ? <Todo steps={plan} /> : <span class="note">{plan.filter((p) => p.status === "completed").length} of {plan.length} steps done · tap to show them</span>}</button>}
       {queued.value.map((t, i) => <button key={i} class="queued" onClick={() => { queued.value = queued.value.filter((_, n) => n !== i); draft.value = t; }}>&gt; {t}<small>sent when it is done</small></button>)}

@@ -8,9 +8,9 @@ export { hintOf, nameOf } from "./palettes";
 
 const system = matchMedia("(prefers-color-scheme: light)");
 const read = (): Looks => {
-  const none: Looks = { theme: "dark", day: "light", night: "dark", accent: "" };
+  const none: Looks = { theme: "terminal", day: "light", night: "terminal", accent: "" };
   try { const raw = localStorage.getItem("theme") ?? "", l = (raw.startsWith("{") ? JSON.parse(raw) : { theme: raw }) as Record<keyof Looks, unknown>;
-    return { theme: isTheme(l.theme) ? l.theme : "dark", day: isTheme(l.day) && l.day !== "auto" ? l.day : "light", night: isTheme(l.night) && l.night !== "auto" ? l.night : "dark", accent: isAccent(l.accent) ? l.accent : "" }; } catch { return none; }
+    return { theme: isTheme(l.theme) ? l.theme : "terminal", day: isTheme(l.day) && l.day !== "auto" ? l.day : "light", night: isTheme(l.night) && l.night !== "auto" ? l.night : "terminal", accent: isAccent(l.accent) ? l.accent : "" }; } catch { return none; }
 };
 let chosen = read();
 const now = () => { const name: PaletteName = chosen.theme !== "auto" ? chosen.theme : system.matches ? chosen.day : chosen.night; return { name, accent: chosen.accent, light: isLight(PALETTES[name]), paint: painter(name, chosen.accent) }; };

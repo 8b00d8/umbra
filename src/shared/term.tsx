@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { callOf, sizeOf } from "./chat";
+import { callOf, sizeOf, sumUp, type Folded } from "./chat";
 import type { Row } from "./diff";
 import type { Change, ChatItem, PlanStep } from "./types";
 
@@ -67,3 +67,9 @@ const ENDS = { cancelled: "Stopped by you. What should it do instead?", "step-li
 export const End = ({ item, children }: { item: Extract<ChatItem, { kind: "end" }>; children?: ComponentChildren }) => <div class={`end ${item.reason}`}><p>{item.reason === "cancelled" ? item.message ?? ENDS.cancelled : <><b>{ENDS[item.reason]}</b>{item.message && `: ${item.message}`}</>}</p>{children}</div>;
 /** Lines that Umbra writes when the AI finished a step without a word. */
 export const isProgress = (text: string): boolean => /^Done: |: done\.( Now starting on: |$)/.test(text);
+
+/** What was done between two texts, in one line. A click shows every step. */
+export function Fold({ group, live, hint, children }: { group: Folded; live?: boolean; hint?: string; children: () => ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  return <div class={`fold ${live ? "live" : ""}`}><button aria-expanded={open} onClick={() => setOpen(!open)}><span>{sumUp(group.items)}{live && "…"}</span><small>{open ? "show less" : hint ?? "show"}</small></button>{open && <div class="folded">{children()}</div>}</div>;
+}

@@ -24,7 +24,7 @@ function project(files) {
 async function launch(name, dir, settings = {}, onStart, env = {}, files = {}, args = []) {
   const data = temp("data");
   for (const [f, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(data, f)), { recursive: true }); writeFileSync(path.join(data, f), text, { mode: 0o755 }); }
-  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, trust: false, news: "", ...settings }));
+  writeFileSync(path.join(data, "settings.json"), JSON.stringify({ layout: "code", smartCommands: true, trust: false, news: "", look: 1, simple: false, ...settings }));
   const app = await _electron.launch({
     executablePath: process.env.UMBRA_BIN ?? require("electron"), args: [...(process.env.UMBRA_BIN ? [] : [root]), ...(dir ? [dir] : []), ...(process.platform === "linux" ? ["--no-sandbox"] : []), ...args],
     env: { ...process.env, UMBRA_USER_DATA: data, SHELL: "/bin/bash", ...env },
@@ -555,7 +555,7 @@ scenarios.local = async (started) => {
   await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Asks first" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "plan mode" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Read only" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "On its own" }).waitFor(); await page.keyboard.press("Shift+Tab"); await page.getByRole("button", { name: "Smart" }).waitFor();
   await box.fill("/"); await page.getByRole("option", { name: /new/ }).waitFor(); await shot("console-slash"); await box.fill("/iph"); await page.getByRole("option", { name: /iphone/ }).waitFor(); await box.fill("/perm"); await page.keyboard.press("Enter"); await page.locator(".picker button", { hasText: "Read only" }).waitFor(); await page.keyboard.press("Escape");
   // "!" runs a command at once, ctrl+e shows every line, "?" the keys
-  await box.fill("! ls -1 /usr && echo own$((40+4))"); await shot("console-own"); await page.keyboard.press("Enter"); await page.locator(".tool", { hasText: "Run(ls -1 /usr" }).last().waitFor(); await page.locator(".user.shell").waitFor(); await until("short", async () => await page.locator(".tool", { hasText: "own44" }).count() === 0);
+  await box.fill("! ls -1 /usr && echo own$((40+4))"); await shot("console-own"); await page.keyboard.press("Enter"); await page.locator(".tool", { hasText: "Run(ls -1 /usr" }).last().waitFor(); await page.locator(".user.shell").waitFor(); await page.locator(".tool.ok", { hasText: "Run(ls -1 /usr &&" }).waitFor(); await until("short", async () => await page.locator(".tool", { hasText: "own44" }).count() === 0);
   await page.keyboard.press("Control+e"); await page.locator(".tool", { hasText: "own44" }).waitFor(); await shot("console-all"); await page.keyboard.press("Control+e"); await until("short again", async () => await page.locator(".tool", { hasText: "own44" }).count() === 0);
   await box.fill(""); await box.press("?"); await page.locator(".help").waitFor(); await shot("console-help"); await page.keyboard.press("Escape"); await page.locator(".help").waitFor({ state: "detached" });
   await box.fill("/status"); await page.keyboard.press("Enter"); await page.locator(".picker", { hasText: dir }).waitFor(); await shot("console-status"); await page.keyboard.press("Escape"); await page.locator(".composer").waitFor();
@@ -566,6 +566,24 @@ scenarios.local = async (started) => {
 };
 // The app on an iPhone, next to the same app on the Mac.
 // Everything that came with 0.18: plans, comments, the background, the side, suggestions, the record, going back, long text, the status line and themes.
+// A big wish in the simple view: only what is finished and what comes next, and the steps in one line. Old settings move to the terminal look once.
+scenarios.simple = async (started) => {
+  const dir = project({ "README.md": "# Bakery\n" }); let part = 0;
+  const NAMES = ["Start page", "Security", "Themes"], ai = await mock((text, last, body) => {
+    if (/^You split work into parts/.test(body.messages[0].content)) return "GOAL: A website for a bakery\n1. Start page | The bread with prices\n2. Security | A login\n3. Themes | Dark and light";
+    if (last.role !== "tool" && part < 3) { const n = part++; return [["write_file", { path: `${NAMES[n].split(" ")[0].toLowerCase()}.html`, content: `<h1 class="top">${NAMES[n]}</h1>\n` }]]; }
+    return "It works.";
+  });
+  const x = await launch("simple", dir, { layout: "ai", look: undefined, simple: undefined, theme: "dark", editMode: "auto", trust: true, providers: [ai.provider], activeProvider: "qwen" }, started), { page, until, shot } = x;
+  const saved = async () => (await page.evaluate(() => window.umbra.invoke("settings:get", []))).value; assert.equal((await saved()).theme, "terminal"); assert.equal((await saved()).simple, true);
+  await page.getByLabel("Message", { exact: true }).fill("make me a big website for my bakery with a start page and security and themes"); await page.keyboard.press("Enter");
+  await page.getByText(/themes (are|is) finished/i).waitFor(); await until("idle", async () => await page.getByRole("button", { name: "Send" }).count() === 1);
+  const said = await page.locator(".messages").innerText(); assert.match(said, /start page is finished[\s\S]*security[\s\S]*security is finished[\s\S]*themes/i);
+  for (const n of ["start", "security", "themes"]) assert.ok(existsSync(path.join(dir, `${n}.html`)), n);
+  assert.equal(await page.locator(".tool").count(), 0); assert.ok(await page.locator(".fold").count() >= 3); await shot("simple");
+  await page.locator(".fold > button").first().click(); await page.locator(".tool", { hasText: "start.html" }).waitFor(); await shot("simple-open");
+  ai.close(); return x;
+};
 scenarios.console = async (started) => {
   const dir = project({ ...FILES, "test/math.test.js": "// checks\n" }), PLAN = "Subtracting will work.\n\n1. Change `src/math.ts`: minus in place of plus.\n2. Read it once more.";
   const edit = [["edit_file", { path: "src/math.ts", old_text: "return a + b", new_text: "return a - b" }]]; let slow; const wait = new Promise((r) => { slow = r; });

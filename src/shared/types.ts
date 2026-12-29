@@ -113,6 +113,10 @@ export interface Settings {
   profiles: Record<string, AiProfile>;
   /** Texts the user reuses, offered after typing "/". */
   prompts: SavedPrompt[];
+  /** Which redesign the settings know, for moving to a new look once. */
+  look: number;
+  /** The chat shows what is finished and what comes next. Single steps are folded into one line. */
+  simple: boolean;
   theme: ThemeName;
   /** The two themes that "auto" changes between. */
   dayTheme: PaletteName; nightTheme: PaletteName;

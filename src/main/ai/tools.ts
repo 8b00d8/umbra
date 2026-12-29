@@ -244,6 +244,7 @@ async function execute(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome> {
       return ctx.seen && done.status === "ok" ? { ...done, content: done.content + twice(text, from, to) + await leftOver(ctx, from, to) } : done;
     }
     case "write_file": {
+      if (/\.(png|jpe?g|gif|webp|avif|bmp|ico|icns|pdf|zip|mp[34]|mov|wav|woff2?|ttf|otf|docx?|xlsx?|pptx?)$/i.test(input.path ?? "")) throw new UserError(`${input.path} cannot be written as text, so nothing was written. For a picture on a page, write an .svg file that you draw yourself, and use that name in the page. Do not try this file again.`);
       if (!ctx.seen) return stage(ctx, input.path, input.content);
       // Small models replace files they have not looked at, or write "rest of the code stays the same" into them.
       const path = ctx.ws.rel(input.path), old = await ctx.changes.read(path).catch(() => null);
